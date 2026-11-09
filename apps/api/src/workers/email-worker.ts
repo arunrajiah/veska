@@ -17,13 +17,16 @@ async function insertEmailLog(
   return ((rows as unknown as unknown[])[0] as Record<string, unknown>)['id'] as string;
 }
 
-async function sendEmail(
+export type EmailDelivery = 'sent' | 'skipped' | 'failed';
+
+/** Send through the tenant's SMTP settings, logging to emailLog. Never throws. */
+export async function sendEmail(
   tenantId: string,
   to: string,
   subject: string,
   html: string,
   jobName: string,
-): Promise<void> {
+): Promise<EmailDelivery> {
   const logId = await insertEmailLog(tenantId, to, subject, jobName);
 
   try {
@@ -41,7 +44,7 @@ async function sendEmail(
       console.log(
         `[email-worker] SMTP not configured for tenant ${tenantId}, skipped: ${to} — ${subject}`,
       );
-      return;
+      return 'skipped';
     }
 
     // Try to dynamically import nodemailer (graceful degradation if not installed)
@@ -59,7 +62,7 @@ async function sendEmail(
         sql`UPDATE "emailLog" SET status='skipped', "sentAt"=now() WHERE id=${logId}`,
       );
       console.log(`[email-worker] nodemailer not available, skipped: ${to}`);
-      return;
+      return 'skipped';
     }
 
     // Decrypt SMTP password
@@ -96,12 +99,14 @@ async function sendEmail(
     await sharedDb.execute(
       sql`UPDATE "emailLog" SET status='sent', "sentAt"=now() WHERE id=${logId}`,
     );
+    return 'sent';
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await sharedDb.execute(
       sql`UPDATE "emailLog" SET status='failed', "errorMessage"=${msg} WHERE id=${logId}`,
     );
     console.error(`[email-worker] Failed to send email to ${to}:`, msg);
+    return 'failed';
   }
 }
 

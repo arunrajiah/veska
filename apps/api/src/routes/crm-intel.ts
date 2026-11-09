@@ -21,6 +21,7 @@ import {
   type DealLike,
   type ActivityLike,
 } from '../lib/crm-intelligence.js';
+import { verifyUnsubscribe } from '../lib/sequences.js';
 
 export const crmIntelRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -647,6 +648,29 @@ async function loadForm(publicKey: string) {
   const r = await sharedDb.execute(sql`SELECT * FROM "crmWebForms" WHERE "publicKey" = ${publicKey} AND active = true`);
   return rowsOf(r)[0];
 }
+
+// One-click unsubscribe from sequence emails. The signature binds the link to
+// one contact, so it cannot be used to opt out anyone else.
+publicFormsRouter.get('/u/:contactId/:sig', async (c) => {
+  const contactId = c.req.param('contactId');
+  if (!verifyUnsubscribe(contactId, c.req.param('sig'))) return c.text('This unsubscribe link is invalid.', 400);
+  const contact = rowsOf(await sharedDb.execute(sql`
+    UPDATE "crmContacts" SET "doNotContact" = true, "updatedAt" = now() WHERE id = ${contactId} RETURNING id, "tenantId", "doNotContact"
+  `))[0];
+  if (contact) {
+    const tenantId = String(contact['tenantId']);
+    await sharedDb.execute(sql`
+      UPDATE "crmSequenceEnrollments" SET status = 'stopped', "stoppedReason" = 'do_not_contact', "nextRunAt" = NULL,
+        "finishedAt" = now(), "updatedAt" = now()
+      WHERE "tenantId" = ${tenantId} AND "contactId" = ${contactId} AND status IN ('active', 'paused')
+    `);
+    await insertActivity(tenantId, {
+      type: 'note', subject: 'Unsubscribed from emails', contactId, completedAt: new Date().toISOString(),
+      metadata: { direction: 'inbound', unsubscribe: true },
+    });
+  }
+  return c.html('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unsubscribed</title></head><body style="font-family:system-ui,sans-serif;padding:32px;text-align:center"><h1 style="font-size:20px">You have been unsubscribed</h1><p>You will not receive further emails from this sender.</p></body></html>');
+});
 
 // Embeddable form (iframe src). Plain HTML so it works on any website builder.
 publicFormsRouter.get('/:publicKey', async (c) => {

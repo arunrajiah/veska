@@ -253,6 +253,13 @@
       "when": 1747000035000,
       "tag": "0035_crm_unify",
       "breakpoints": false
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1747000036000,
+      "tag": "0036_crm_sequences",
+      "breakpoints": false
     }
   ]
 }

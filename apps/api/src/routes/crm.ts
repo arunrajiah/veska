@@ -110,6 +110,7 @@ export function contactRecord(r: Row) {
       lifecycle_stage: r['lifecycleStage'] ?? 'contact',
       score: r['score'] ?? null,
       score_grade: r['scoreGrade'] ?? null,
+      do_not_contact: r['doNotContact'] ?? false,
       assigned_to: r['ownerId'] ?? null,
       last_contacted: iso(r['lastContacted']),
     },
@@ -275,6 +276,7 @@ function contactFields(b: Row) {
     ownerId: str(pick(b, 'assigned_to', 'assignedTo', 'ownerId', 'owner_id')),
     tags: pick(b, 'tags') as unknown[] | undefined,
     leadStatus: status,
+    doNotContact: pick(b, 'do_not_contact', 'doNotContact') as boolean | undefined,
   };
 }
 
@@ -332,6 +334,7 @@ async function updateContact(c: C, lifecycle: 'lead' | 'contact' | null) {
       tags = COALESCE(${f.tags ? JSON.stringify(f.tags) : null}::jsonb, tags),
       "leadStatus" = COALESCE(${f.leadStatus ?? null}, "leadStatus"),
       "lifecycleStage" = COALESCE(${lc ?? null}, "lifecycleStage"),
+      "doNotContact" = COALESCE(${typeof f.doNotContact === 'boolean' ? f.doNotContact : null}::boolean, "doNotContact"),
       "updatedAt" = now()
     WHERE id = ${id} AND "tenantId" = ${tenantId}
       AND ${lifecycle === 'lead' ? sql`"lifecycleStage" = 'lead'` : sql`true`}

@@ -309,6 +309,24 @@ export const ERP_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'list_sequences',
+    description: 'List sales sequences (automated multi-step email, WhatsApp, call and task follow-ups) with enrolled, active, replied counts and reply rate.',
+    input_schema: { type: 'object' as const, properties: {} },
+  },
+  {
+    name: 'enroll_in_sequence',
+    description: 'Enroll one or more CRM contacts in a sales sequence. Contacts who opted out, are already enrolled, or lack the email or phone the sequence needs are skipped and reported.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        sequenceId: { type: 'string', description: 'Sequence ID from list_sequences' },
+        contactIds: { type: 'array', items: { type: 'string' }, description: 'CRM contact IDs' },
+        dealId: { type: 'string', description: 'Optional deal to attach activities to' },
+      },
+      required: ['sequenceId', 'contactIds'],
+    },
+  },
+  {
     name: 'send_invoice_reminder',
     description: 'Enqueue an email reminder for an outstanding invoice.',
     input_schema: {

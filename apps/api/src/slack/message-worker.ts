@@ -1,3 +1,4 @@
+import { recordInboundReply } from '../lib/sequence-runner.js';
 import type { Job } from 'bullmq';
 import type {
   Database,
@@ -106,6 +107,11 @@ export function registerMessageWorker(
         );
         const inbound = await adapter.parseInbound(rawMessage);
 
+        // A reply from a CRM contact goes on their timeline and stops their sequences.
+        await recordInboundReply(tenantId, 'email', inbound.senderChannelId, inbound.text).catch((err: unknown) =>
+          console.error('[Worker] CRM reply tracking failed:', err),
+        );
+
         const emailIdentity = await resolveEmailIdentity(db, inbound.tenantId, inbound.senderChannelId);
         inbound.senderIdentityId = emailIdentity.id;
 
@@ -142,6 +148,11 @@ export function registerMessageWorker(
           JSON.parse(channelConfig.credentialsRef) as WhatsAppChannelConfig,
         );
         const inbound = await adapter.parseInbound(rawMessage);
+
+        // A reply from a CRM contact goes on their timeline and stops their sequences.
+        await recordInboundReply(tenantId, 'whatsapp', inbound.senderChannelId, inbound.text).catch((err: unknown) =>
+          console.error('[Worker] CRM reply tracking failed:', err),
+        );
 
         const whatsappIdentity = await resolveWhatsAppIdentity(db, inbound.tenantId, inbound.senderChannelId);
         inbound.senderIdentityId = whatsappIdentity.id;

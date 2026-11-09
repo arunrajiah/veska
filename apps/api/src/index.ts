@@ -94,6 +94,8 @@ import { SlackAppManager } from './slack/slack-app.js';
 import { registerMessageWorker } from './slack/message-worker.js';
 import { registerEnrichmentWorker } from './workers/enrichment-worker.js';
 import { registerAnomalyWorker } from './workers/anomaly-worker.js';
+import { registerSequenceWorker } from './workers/sequence-worker.js';
+import { crmSequencesRouter } from './routes/crm-sequences.js';
 import { WorkflowEngine } from '@veska/core';
 
 // ── App setup ─────────────────────────────────────────────────
@@ -284,6 +286,7 @@ api.route('/time', timeRouter);
 api.route('/time-tracking', timeTrackingRouter);
 api.route('/crm-tables', crmTablesRouter);
 api.route('/crm-intel', crmIntelRouter);
+api.route('/crm-sequences', crmSequencesRouter);
 api.route('/payroll', payrollRouter);
 api.route('/payroll-runs', payrollRunsRouter);
 api.route('/contracts', contractsRouter);
@@ -369,6 +372,9 @@ registerAnomalyWorker(sharedQueueService, sharedDb, sharedLlm);
 
 // Email delivery worker (portal invites, invoice reminders)
 registerEmailWorker(sharedQueueService);
+
+// Sales sequences: run due steps every 5 minutes
+registerSequenceWorker(sharedQueueService);
 
 // Recurring invoice scheduler (runs every hour)
 startRecurringInvoiceJob(sharedDb);

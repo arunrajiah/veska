@@ -33,9 +33,22 @@ Migration `0035_crm_unify.sql`. `/crm`, `/crm-tables` and `/crm-intel` now all r
 - Global search, analytics, the dashboard, CSV contact import (now skips emails that already exist) and the demo seed all use the tables.
 - The migration copies existing generic CRM records into the tables, keeping their ids, and leaves the originals in place. It is safe to run twice.
 
+## Shipped: sales sequences
+
+API at `/api/v1/crm-sequences`, UI at **CRM > Sequences**, migration `0036_crm_sequences.sql`. Comparable to HubSpot Sequences, Salesforce Cadences, Outreach and Apollo.
+
+- **Steps:** email, WhatsApp, SMS, call task and to-do task, up to 30 per sequence, each with a delay in days. Templates fill in `{{first_name}}`, `{{company}}` and `{{sender_name}}`, and accept fallbacks such as `{{first_name | there}}`. Unknown placeholders are rejected when you save.
+- **Send window:** set days, hours and an IANA timezone for each sequence. Steps that fall outside the window move to its next opening. Scheduling is correct across DST changes and in half-hour and 45-minute timezones (India, Nepal).
+- **Automatic stops:** an email or WhatsApp reply is matched to the contact by address or phone, logged on their timeline, and stops their sequences. Sequences also stop when a meeting is logged, when the contact unsubscribes, or after 3 failed delivery attempts.
+- **Compliance:** every sequence email carries a signed one-click unsubscribe link (`/forms/u/:contactId/:sig`). It sets `doNotContact`, which enrollment and the runner both respect.
+- **Fallbacks:** WhatsApp steps with no connected channel, and SMS steps (no SMS adapter yet), become tasks for the owner instead of being dropped.
+- **Enrollment:** add up to 1000 contacts at a time. Contacts are skipped, with the reason reported, when they opted out, are already enrolled, or lack the email or phone the steps need. Each enrollment can be paused, resumed or stopped, and each sequence reports enrolled, replied, meetings, unsubscribed and reply rate.
+- **Running:** a repeatable `crm.run_sequences` job runs every 5 minutes, and `POST /crm-sequences/run` runs due steps on demand. Due steps are claimed under a lease with `FOR UPDATE SKIP LOCKED`, so overlapping runs never send twice.
+- **Starter templates:** inbound lead follow-up, cold outreach, post-demo, re-engage, renewal, real estate showing, clinic consultation and quote follow-up.
+- **AI tools:** `list_sequences`, `enroll_in_sequence`.
+
 ## Next, in priority order
 
-1. **Sequences and cadences**: multi-step email, WhatsApp and task sequences with auto-stop on reply.
 3. **Two-way email sync and tracking**: Gmail and IMAP sync onto the activity timeline, open and click tracking.
 4. **Quotes linked to deals**: line items from the existing product catalog and price lists, discounts, PDF via document templates, e-signature, won quote to invoice.
 5. **Meeting scheduler**: public booking links on the existing Google Calendar plugin, booked meetings logged as activities.

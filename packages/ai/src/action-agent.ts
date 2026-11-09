@@ -293,6 +293,18 @@ export class ActionAgent {
           });
           return r.ok ? r.json() : { error: 'fetch failed' };
         }
+        case 'list_sequences': {
+          const r = await fetch(`${base}/crm-sequences?${new URLSearchParams({ tenantId: tid })}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'enroll_in_sequence': {
+          const r = await fetch(`${base}/crm-sequences/${encodeURIComponent(String(input['sequenceId']))}/enroll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId: tid, contactIds: input['contactIds'], dealId: input['dealId'] }),
+          });
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
         case 'create_crm_note': {
           const r = await fetch(`${base}/crm-intel/notes`, {
             method: 'POST',
