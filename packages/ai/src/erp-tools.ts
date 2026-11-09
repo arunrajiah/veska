@@ -260,6 +260,55 @@ export const ERP_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'get_sales_forecast',
+    description: 'Weighted sales forecast by expected close month (pipeline, weighted, commit, best case, won) plus win rate, average deal size and sales cycle length.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        pipelineId: { type: 'string', description: 'Limit to one pipeline' },
+        ownerId: { type: 'string', description: 'Limit to one sales rep' },
+      },
+    },
+  },
+  {
+    name: 'get_deal_health',
+    description: 'Open deals ranked from least to most healthy, each with risk signals and a recommended next best action. Use to answer "which deals need attention?".',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        dealId: { type: 'string', description: 'Assess a single deal instead of all open deals' },
+        ownerId: { type: 'string', description: 'Limit to one sales rep' },
+      },
+    },
+  },
+  {
+    name: 'score_leads',
+    description: 'Re-score all CRM contacts (0-100, grade A-D) from fit and engagement and return the grade distribution and top leads.',
+    input_schema: { type: 'object' as const, properties: {} },
+  },
+  {
+    name: 'find_duplicate_contacts',
+    description: 'Find likely duplicate CRM contacts (same email, phone, or name and company) for review before merging.',
+    input_schema: { type: 'object' as const, properties: {} },
+  },
+  {
+    name: 'log_crm_activity',
+    description: 'Log a call, email, meeting, message or follow-up task on a CRM contact or deal. For tasks, set dueAt.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        type: { type: 'string', enum: ['call', 'email', 'meeting', 'task', 'sms', 'whatsapp', 'note'] },
+        subject: { type: 'string' },
+        body: { type: 'string' },
+        contactId: { type: 'string' },
+        dealId: { type: 'string' },
+        dueAt: { type: 'string', description: 'ISO date-time, for tasks' },
+        outcome: { type: 'string', description: 'e.g. connected, voicemail, no answer' },
+      },
+      required: ['type'],
+    },
+  },
+  {
     name: 'send_invoice_reminder',
     description: 'Enqueue an email reminder for an outstanding invoice.',
     input_schema: {

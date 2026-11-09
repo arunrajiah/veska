@@ -257,8 +257,44 @@ export class ActionAgent {
           });
           return r.ok ? r.json() : { error: 'fetch failed' };
         }
+        case 'get_sales_forecast': {
+          const params = new URLSearchParams({ tenantId: tid });
+          if (input['pipelineId']) params.set('pipelineId', String(input['pipelineId']));
+          if (input['ownerId']) params.set('ownerId', String(input['ownerId']));
+          const r = await fetch(`${base}/crm-intel/forecast?${params}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'get_deal_health': {
+          const params = new URLSearchParams({ tenantId: tid });
+          if (input['ownerId']) params.set('ownerId', String(input['ownerId']));
+          const path = input['dealId']
+            ? `/crm-intel/deals/${encodeURIComponent(String(input['dealId']))}/health`
+            : '/crm-intel/deals/health';
+          const r = await fetch(`${base}${path}?${params}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'score_leads': {
+          const r = await fetch(`${base}/crm-intel/contacts/score-all`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId: tid }),
+          });
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'find_duplicate_contacts': {
+          const r = await fetch(`${base}/crm-intel/duplicates?${new URLSearchParams({ tenantId: tid })}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'log_crm_activity': {
+          const r = await fetch(`${base}/crm-intel/activities`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId: tid, ...input }),
+          });
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
         case 'create_crm_note': {
-          const r = await fetch(`${base}/crm/notes`, {
+          const r = await fetch(`${base}/crm-intel/notes`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tenantId: tid, ...input }),

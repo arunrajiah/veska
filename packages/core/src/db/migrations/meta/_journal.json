@@ -239,6 +239,13 @@
       "when": 1747000033000,
       "tag": "0033_rls_tenant_policies",
       "breakpoints": false
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1747000034000,
+      "tag": "0034_crm_intelligence",
+      "breakpoints": false
     }
   ]
 }

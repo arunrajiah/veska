@@ -34,6 +34,7 @@ import {
   ClipboardList,
   TrendingUp,
   Users2,
+  Sparkles,
   BarChart3,
   PieChart,
   Activity,
@@ -97,6 +98,7 @@ const NAV_SECTIONS: NavSection[] = [
     label: 'CRM',
     items: [
       { href: '/dashboard/crm', icon: Users2, label: 'CRM Dashboard' },
+      { href: '/dashboard/crm/insights', icon: Sparkles, label: 'Revenue Intelligence' },
       { href: '/dashboard/crm/leads', icon: Users, label: 'Leads' },
       { href: '/dashboard/crm/contacts', icon: Users, label: 'Contacts' },
       { href: '/dashboard/crm/companies', icon: Building2, label: 'Companies' },

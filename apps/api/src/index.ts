@@ -35,6 +35,7 @@ import { budgetsRouter } from './routes/budgets.js';
 import { timeRouter } from './routes/time.js';
 import { timeTrackingRouter } from './routes/time-tracking.js';
 import { crmTablesRouter } from './routes/crm-tables.js';
+import { crmIntelRouter, publicFormsRouter } from './routes/crm-intel.js';
 import { payrollRouter } from './routes/payroll.js';
 import { aiRouter } from './routes/ai.js';
 import { analyticsRouter } from './routes/analytics.js';
@@ -98,6 +99,26 @@ import { WorkflowEngine } from '@veska/core';
 // ── App setup ─────────────────────────────────────────────────
 const app = new Hono();
 app.use('*', logger());
+// Public web-to-lead forms are embedded on customer websites (iframe or fetch),
+// so they need any-origin CORS and must be frameable. Registered before
+// secureHeaders so this runs after it and can relax its frame headers.
+app.use('/forms/*', async (c, next) => {
+  if (c.req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+      },
+    });
+  }
+  await next();
+  c.res.headers.delete('X-Frame-Options');
+  c.res.headers.set('Content-Security-Policy', "frame-ancestors *");
+  c.res.headers.set('Access-Control-Allow-Origin', '*');
+  c.res.headers.delete('Access-Control-Allow-Credentials');
+});
 app.use('*', secureHeaders());
 
 // CORS — allow same-origin and localhost dev origins
@@ -143,6 +164,11 @@ app.route('/api/v1/tenants', tenantsRouter);
 app.route('/', docsRouter);
 app.route('/ml', magicLinksRouter);
 app.route('/portal', portalRouter);
+
+// Public web-to-lead forms: GET renders an embeddable form, POST captures a lead.
+// Identified by an unguessable form key; rate limited per client IP.
+app.use('/forms/*', inMemoryRateLimit({ windowMs: 60_000, max: 20 }));
+app.route('/forms', publicFormsRouter);
 
 // Inbound channel webhooks — authenticate via signing secrets, NOT Bearer tokens.
 // Must be mounted BEFORE the requireSession() middleware on the `api` sub-app.
@@ -257,6 +283,7 @@ api.route('/budgets', budgetsRouter);
 api.route('/time', timeRouter);
 api.route('/time-tracking', timeTrackingRouter);
 api.route('/crm-tables', crmTablesRouter);
+api.route('/crm-intel', crmIntelRouter);
 api.route('/payroll', payrollRouter);
 api.route('/payroll-runs', payrollRunsRouter);
 api.route('/contracts', contractsRouter);
