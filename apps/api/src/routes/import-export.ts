@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and, isNull, sql } from 'drizzle-orm';
 import { schema } from '@veska/core';
 import { randomUUID } from 'node:crypto';
 import type { TenantContext } from '../middleware/tenant-context.js';
@@ -251,22 +251,20 @@ importExportRouter.post('/import/contacts', async (c) => {
       const lastName = parts.slice(1).join(' ') || '';
 
       try {
-        await db.insert(schema.entityRecords).values({
-          id: randomUUID(),
-          tenantId,
-          entityType: 'Contact',
-          data: {
-            firstName,
-            lastName,
-            email,
-            phone: row['phone'] ?? '',
-            company: row['company'] ?? '',
-            title: row['role'] ?? '',
-            source: 'csv_import',
-            status: 'active',
-          },
-          createdBy: identityId,
-        });
+        // Skip emails that already exist so re-importing a file is idempotent.
+        const inserted = await db.execute(sql`
+          INSERT INTO "crmContacts" ("tenantId", name, email, phone, company, title, source, "lifecycleStage")
+          SELECT ${tenantId}, ${[firstName, lastName].filter(Boolean).join(' ')}, ${email.toLowerCase()},
+            ${row['phone'] || null}, ${row['company'] || null}, ${row['role'] || row['title'] || null}, 'csv_import', 'contact'
+          WHERE NOT EXISTS (
+            SELECT 1 FROM "crmContacts" WHERE "tenantId" = ${tenantId} AND lower(email) = ${email.toLowerCase()}
+          )
+          RETURNING id
+        `);
+        if ((inserted as unknown as unknown[]).length === 0) {
+          skipped++;
+          continue;
+        }
         imported++;
       } catch (err) {
         errors.push(`Row "${name}" (${email}): ${String(err)}`);

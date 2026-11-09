@@ -196,11 +196,10 @@ dashboardRouter.get('/stats', async (c) => {
       const res = await db.execute(sql`
         SELECT
           COUNT(*) AS count,
-          COALESCE(SUM((data->>'value')::numeric), 0) AS total_value
-        FROM "entityRecords"
+          COALESCE(SUM(value), 0) AS total_value
+        FROM "crmDeals"
         WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'Deal'
-          AND COALESCE(data->>'stage', '') NOT IN ('closed_won', 'closed_lost')
+          AND status = 'open'
       `);
       return firstRow(res);
     }, undefined),

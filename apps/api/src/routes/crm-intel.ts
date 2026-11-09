@@ -326,7 +326,7 @@ crmIntelRouter.post('/contacts/merge', async (c) => {
 
 async function loadDeals(tenantId: string, pipelineId: string | null, ownerId: string | null) {
   const result = await sharedDb.execute(sql`
-    SELECT d.*, s.probability, s.name AS "stageName", ct.name AS "contactName"
+    SELECT d.*, COALESCE(d.probability, s.probability) AS probability, s.name AS "stageName", ct.name AS "contactName"
     FROM "crmDeals" d
     LEFT JOIN "dealStages" s ON s.id = d."stageId"
     LEFT JOIN "crmContacts" ct ON ct.id = d."contactId"
@@ -387,7 +387,7 @@ crmIntelRouter.get('/deals/:id/health', async (c) => {
     const { tenantId } = c.get('tenantCtx');
     const id = c.req.param('id');
     const result = await sharedDb.execute(sql`
-      SELECT d.*, s.probability FROM "crmDeals" d LEFT JOIN "dealStages" s ON s.id = d."stageId"
+      SELECT d.*, COALESCE(d.probability, s.probability) AS probability FROM "crmDeals" d LEFT JOIN "dealStages" s ON s.id = d."stageId"
       WHERE d.id = ${id} AND d."tenantId" = ${tenantId}
     `);
     const deal = rowsOf(result)[0] as unknown as DealLike | undefined;

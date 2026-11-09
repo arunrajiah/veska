@@ -245,28 +245,49 @@ async function seed() {
     },
   ];
 
+  // CRM lives in real tables (crmCompanies, crmContacts, dealStages, crmDeals).
+  const companyIds = new Map<string, string>();
+  for (const name of [...new Set(contacts.map((c) => c.company))]) {
+    const id = randomUUID();
+    companyIds.set(name, id);
+    const domain = contacts.find((c) => c.company === name)?.email.split('@')[1] ?? null;
+    await db.execute(sql`
+      INSERT INTO "crmCompanies" (id, "tenantId", name, domain, website, "ownerId")
+      VALUES (${id}, ${tenantId}, ${name}, ${domain}, ${domain ? `https://${domain}` : null}, ${adminId})
+    `);
+  }
+  console.log(`  Companies created: ${companyIds.size}`);
+
   const contactIds: string[] = [];
   for (const c of contacts) {
     const id = randomUUID();
     contactIds.push(id);
-    await db.insert(schema.entityRecords).values({
-      id,
-      tenantId,
-      entityType: 'Contact',
-      data: {
-        ...c,
-        status: 'active',
-        source: 'manual',
-        lastContacted: isoDate(days(-Math.floor(Math.random() * 30))),
-        notes: `Key contact at ${c.company}`,
-      },
-      createdBy: adminId,
-    });
+    await db.execute(sql`
+      INSERT INTO "crmContacts" (id, "tenantId", name, email, phone, company, "companyId", title, notes, source, "ownerId", "lifecycleStage")
+      VALUES (${id}, ${tenantId}, ${`${c.firstName} ${c.lastName}`}, ${c.email}, ${c.phone}, ${c.company},
+        ${companyIds.get(c.company) ?? null}, ${c.title}, ${`Key contact at ${c.company}`}, 'manual', ${adminId}, 'contact')
+    `);
+    await db.execute(sql`
+      INSERT INTO "crmActivities" ("tenantId", type, subject, "contactId", "ownerId", "completedAt", "createdAt")
+      VALUES (${tenantId}, 'call', 'Intro call', ${id}, ${adminId}, ${days(-Math.floor(Math.random() * 30)).toISOString()}::timestamptz, now())
+    `);
   }
   console.log(`  Contacts created: ${contacts.length}`);
 
   // ── Deals (CRM) ────────────────────────────────────────────────────────────
-  const dealStages = ['prospecting', 'qualification', 'proposal', 'negotiation', 'closed_won'];
+  const stageDefs = [
+    ['Prospecting', 10, '#94a3b8'], ['Qualification', 25, '#60a5fa'], ['Proposal', 50, '#818cf8'],
+    ['Negotiation', 75, '#f59e0b'], ['Closed won', 100, '#22c55e'], ['Closed lost', 0, '#ef4444'],
+  ] as const;
+  const stageIds = new Map<string, string>();
+  for (const [i, [name, probability, color]] of stageDefs.entries()) {
+    const id = randomUUID();
+    stageIds.set(name.toLowerCase().replace(/ /g, '_'), id);
+    await db.execute(sql`
+      INSERT INTO "dealStages" (id, "tenantId", name, "order", probability, color)
+      VALUES (${id}, ${tenantId}, ${name}, ${i}, ${probability}, ${color})
+    `);
+  }
   const deals = [
     { title: 'Globex Enterprise Licence', value: 85000, stage: 'closed_won', contactIndex: 0 },
     { title: 'Initech Software Suite', value: 42000, stage: 'negotiation', contactIndex: 1 },
@@ -276,23 +297,16 @@ async function seed() {
   ];
 
   for (const deal of deals) {
-    await db.insert(schema.entityRecords).values({
-      id: randomUUID(),
-      tenantId,
-      entityType: 'Deal',
-      data: {
-        title: deal.title,
-        value: deal.value,
-        currency: 'USD',
-        stage: deal.stage,
-        contactId: contactIds[deal.contactIndex],
-        probability: dealStages.indexOf(deal.stage) * 20 + 10,
-        expectedCloseDate: isoDate(days(deal.stage === 'closed_won' ? -15 : 30)),
-        assignedTo: adminId,
-        notes: `High-priority deal with ${deals[deal.contactIndex]?.title ?? deal.title}`,
-      },
-      createdBy: adminId,
-    });
+    const won = deal.stage === 'closed_won';
+    const contact = contacts[deal.contactIndex];
+    await db.execute(sql`
+      INSERT INTO "crmDeals" ("tenantId", title, value, currency, "stageId", "contactId", "companyId", "ownerId",
+        "expectedCloseDate", status, notes, "closedAt")
+      VALUES (${tenantId}, ${deal.title}, ${deal.value}, 'USD', ${stageIds.get(deal.stage) ?? null},
+        ${contactIds[deal.contactIndex] ?? null}, ${contact ? (companyIds.get(contact.company) ?? null) : null}, ${adminId},
+        ${isoDate(days(won ? -15 : 30))}, ${won ? 'won' : 'open'}, ${`Priority deal with ${contact?.company ?? 'customer'}`},
+        ${won ? days(-15).toISOString() : null}::timestamptz)
+    `);
   }
   console.log(`  Deals created: ${deals.length}`);
 

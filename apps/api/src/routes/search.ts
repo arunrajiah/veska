@@ -63,10 +63,33 @@ function summarize(
   }
 }
 
+// CRM records live in their own tables; present them to search in the same
+// (id, entityType, data, createdAt, tenantId) shape as entityRecords.
+const SEARCH_SOURCE = sql`(
+  SELECT id::text AS id, "entityType", data, "createdAt", "tenantId"::text AS "tenantId"
+  FROM "entityRecords"
+  WHERE "deletedAt" IS NULL AND "entityType" NOT IN ('Contact', 'Lead', 'Company', 'Deal')
+  UNION ALL
+  SELECT id, CASE WHEN "lifecycleStage" = 'lead' THEN 'Lead' ELSE 'Contact' END,
+    jsonb_strip_nulls(jsonb_build_object('name', name, 'email', email, 'phone', phone, 'company', company, 'title', title)),
+    "createdAt", "tenantId"
+  FROM "crmContacts"
+  UNION ALL
+  SELECT id, 'Company', jsonb_strip_nulls(jsonb_build_object('name', name, 'domain', domain, 'industry', industry, 'city', city)),
+    "createdAt", "tenantId"
+  FROM "crmCompanies"
+  UNION ALL
+  SELECT id, 'Deal', jsonb_strip_nulls(jsonb_build_object('name', title, 'value', value, 'status', status, 'notes', notes)),
+    "createdAt", "tenantId"
+  FROM "crmDeals"
+) AS records`;
+
 function hrefFor(entityType: string, id: string): string {
   const map: Record<string, string> = {
     Invoice: `/dashboard/finance/invoices/${id}`,
     Contact: `/dashboard/crm/contacts/${id}`,
+    Lead: `/dashboard/crm/leads/${id}`,
+    Company: `/dashboard/crm/companies/${id}`,
     Employee: `/dashboard/hr/employees/${id}`,
     Ticket: `/dashboard/support/tickets/${id}`,
     Expense: `/dashboard/expenses/${id}`,
@@ -77,7 +100,7 @@ function hrefFor(entityType: string, id: string): string {
 }
 
 // ── GET /search ───────────────────────────────────────────────
-// Full-text search across entityRecords using PostgreSQL FTS.
+// Full-text search across entityRecords and the CRM tables using PostgreSQL FTS.
 // Query params:
 //   q      - search query string (required, min 2 chars)
 //   types  - comma-separated entity types to filter (optional)
@@ -112,10 +135,9 @@ searchRouter.get('/', async (c) => {
             to_tsvector('english', data::text),
             plainto_tsquery('english', ${q})
           ) AS rank
-        FROM "entityRecords"
+        FROM ${SEARCH_SOURCE}
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = ANY(${filterTypes}::text[])
-          AND "deletedAt" IS NULL
           AND to_tsvector('english', data::text) @@ plainto_tsquery('english', ${q})
         ORDER BY rank DESC
         LIMIT ${limit}
@@ -132,9 +154,8 @@ searchRouter.get('/', async (c) => {
             to_tsvector('english', data::text),
             plainto_tsquery('english', ${q})
           ) AS rank
-        FROM "entityRecords"
+        FROM ${SEARCH_SOURCE}
         WHERE "tenantId" = ${tenantId}
-          AND "deletedAt" IS NULL
           AND to_tsvector('english', data::text) @@ plainto_tsquery('english', ${q})
         ORDER BY rank DESC
         LIMIT ${limit}

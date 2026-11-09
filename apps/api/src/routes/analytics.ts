@@ -197,7 +197,7 @@ analyticsRouter.get('/headcount', async (c) => {
 });
 
 // ── GET /analytics/pipeline ───────────────────────────────────
-// Uses "entityRecords" for deals (Deal entity type)
+// Deals come from the crmDeals table
 
 analyticsRouter.get('/pipeline', async (c) => {
   const { db, tenantId } = c.get('tenantCtx');
@@ -205,15 +205,14 @@ analyticsRouter.get('/pipeline', async (c) => {
   try {
     const result = await db.execute(sql`
       SELECT
-        COALESCE(data->>'stage', data->>'status', 'Unknown') AS stage,
+        COALESCE(s.name, 'No stage') AS stage,
         COUNT(*) AS deal_count,
-        COALESCE(SUM(CAST(COALESCE(data->>'value', data->>'amount') AS numeric)), 0) AS pipeline_value
-      FROM "entityRecords"
-      WHERE "tenantId" = ${tenantId}
-        AND "entityType" = 'Deal'
-        AND data->>'status' NOT IN ('won', 'lost')
-        AND "deletedAt" IS NULL
-      GROUP BY stage
+        COALESCE(SUM(d.value), 0) AS pipeline_value
+      FROM "crmDeals" d
+      LEFT JOIN "dealStages" s ON s.id = d."stageId"
+      WHERE d."tenantId" = ${tenantId}
+        AND d.status = 'open'
+      GROUP BY 1
       ORDER BY pipeline_value DESC
     `);
 
@@ -374,12 +373,10 @@ analyticsRouter.get('/summary', async (c) => {
           AND "deletedAt" IS NULL
       `), null),
       safeQuery(() => db.execute(sql`
-        SELECT COALESCE(SUM(CAST(COALESCE(data->>'value', data->>'amount') AS numeric)), 0) AS total
-        FROM "entityRecords"
+        SELECT COALESCE(SUM(value), 0) AS total
+        FROM "crmDeals"
         WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'Deal'
-          AND data->>'status' NOT IN ('won', 'lost')
-          AND "deletedAt" IS NULL
+          AND status = 'open'
       `), null),
     ]);
 
