@@ -370,6 +370,41 @@ export const ERP_TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object' as const, properties: {} },
   },
   {
+    name: 'draft_follow_up_email',
+    description: 'Draft a follow-up email for a contact or deal from its CRM history. Returns subject and body for the user to review; it does not send anything.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        contactId: { type: 'string' },
+        dealId: { type: 'string' },
+        goal: { type: 'string', description: 'What the email should achieve, e.g. "book a demo next week"' },
+        tone: { type: 'string', description: 'e.g. friendly, formal, brief' },
+      },
+    },
+  },
+  {
+    name: 'summarize_account',
+    description: 'Summarise the relationship with a contact or deal: where it stands, next steps and risks. Set save=true to store the summary as a note.',
+    input_schema: {
+      type: 'object' as const,
+      properties: { contactId: { type: 'string' }, dealId: { type: 'string' }, save: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'log_meeting_notes',
+    description: 'Turn raw meeting notes or a call transcript into a summary note, decisions and follow-up tasks on a contact or deal.',
+    input_schema: {
+      type: 'object' as const,
+      properties: { contactId: { type: 'string' }, dealId: { type: 'string' }, notes: { type: 'string' } },
+      required: ['notes'],
+    },
+  },
+  {
+    name: 'get_pipeline_digest',
+    description: "Today's pipeline digest: deals at risk with next best actions, tasks due and overdue, hot leads and deals closing this week.",
+    input_schema: { type: 'object' as const, properties: { ownerId: { type: 'string' } } },
+  },
+  {
     name: 'send_invoice_reminder',
     description: 'Enqueue an email reminder for an outstanding invoice.',
     input_schema: {

@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { sharedDb, sharedQueueService } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
-import { computeQuote, validateQuoteItems, formatMoney, type QuoteItemInput } from '../lib/quotes.js';
+import { computeQuote, validateQuoteItems, formatMoney, resolveUnitPrice, type QuoteItemInput, type PriceList, type PriceListItem } from '../lib/quotes.js';
 import { emailHtml } from '../lib/sequences.js';
 import { sendEmail } from '../workers/email-worker.js';
 
@@ -132,13 +132,74 @@ crmQuotesRouter.get('/catalog', wrap('GET /crm-quotes/catalog', async (c) => {
       WHERE "tenantId" = ${tenantId} AND status = 'active' ORDER BY "isDefault" DESC, name
     `),
   ]);
-  return c.json({ products: rowsOf(products), taxRates: rowsOf(taxRates) });
+  const dealId = c.req.query('dealId') ?? null;
+  const companyId = dealId
+    ? ((rowsOf(await sharedDb.execute(sql`SELECT "companyId" FROM "crmDeals" WHERE id = ${dealId} AND "tenantId" = ${tenantId}`))[0]?.['companyId'] as string) ?? null)
+    : (c.req.query('companyId') ?? null);
+  const pl = await pickPriceList(tenantId, c.req.query('priceListId') ?? null, companyId);
+  const list = rowsOf(products).map((p) => ({
+    ...p,
+    listPrice: Number(p['unitPrice']),
+    unitPrice: resolveUnitPrice(Number(p['unitPrice']), String(p['id']), 1, pl?.list ?? null, pl?.items),
+  }));
+  return c.json({ products: list, taxRates: rowsOf(taxRates), priceList: pl ? { id: pl.id, name: pl.name } : null });
 }));
 
 crmQuotesRouter.get('/:id', wrap('GET /crm-quotes/:id', async (c) => {
   const q = await getQuote(c.get('tenantCtx').tenantId, c.req.param('id')!);
   return q ? c.json(q) : c.json({ error: 'Not found' }, 404);
 }));
+
+// ── Price lists ───────────────────────────────────────────────
+
+/** Price list for a quote: explicit, else the company's, else the tenant default that is in date. */
+async function pickPriceList(tenantId: string, explicit: string | null, companyId: string | null) {
+  const r = rowsOf(await sharedDb.execute(sql`
+    SELECT pl.* FROM "priceLists" pl
+    WHERE pl."tenantId" = ${tenantId} AND pl.status = 'active'
+      AND (pl."startDate" IS NULL OR pl."startDate" <= CURRENT_DATE) AND (pl."endDate" IS NULL OR pl."endDate" >= CURRENT_DATE)
+      AND (
+        (${explicit}::text IS NOT NULL AND pl.id = ${explicit})
+        OR (${explicit}::text IS NULL AND pl.id = (SELECT "priceListId" FROM "crmCompanies" WHERE id = ${companyId} AND "tenantId" = ${tenantId}))
+        OR (${explicit}::text IS NULL AND pl."isDefault")
+      )
+    ORDER BY (pl.id = ${explicit ?? ''}) DESC,
+      (pl.id = (SELECT "priceListId" FROM "crmCompanies" WHERE id = ${companyId} AND "tenantId" = ${tenantId})) DESC NULLS LAST
+    LIMIT 1
+  `))[0];
+  if (!r) return null;
+  const items = rowsOf(await sharedDb.execute(sql`
+    SELECT "productId", "fixedPrice", "percentageAdj", "minQuantity" FROM "priceListItems"
+    WHERE "priceListId" = ${r['id'] as string} AND "tenantId" = ${tenantId} AND "variantId" IS NULL
+  `)).map((i): PriceListItem => ({
+    productId: (i['productId'] as string) ?? null,
+    fixedPrice: i['fixedPrice'] != null ? Number(i['fixedPrice']) : null,
+    percentageAdj: i['percentageAdj'] != null ? Number(i['percentageAdj']) : null,
+    minQuantity: Number(i['minQuantity'] ?? 1),
+  }));
+  return { id: String(r['id']), name: String(r['name']), list: { type: String(r['type']), adjustment: r['adjustment'] != null ? Number(r['adjustment']) : null } as PriceList, items };
+}
+
+async function basePrices(tenantId: string, productIds: string[]) {
+  if (!productIds.length) return new Map<string, number>();
+  const rows = rowsOf(await sharedDb.execute(sql`
+    SELECT id::text AS id, COALESCE(NULLIF(data->>'unit_price', '')::numeric, 0)::float AS price FROM "entityRecords"
+    WHERE "tenantId"::text = ${tenantId} AND "entityType" = 'Product'
+      AND id::text IN (SELECT jsonb_array_elements_text(${JSON.stringify(productIds)}::jsonb))
+  `));
+  return new Map(rows.map((r) => [String(r['id']), Number(r['price'])]));
+}
+
+/** Fill in unit prices for catalog items that did not set one, using the price list. */
+async function priceItems(tenantId: string, items: QuoteItemInput[], pl: Awaited<ReturnType<typeof pickPriceList>>) {
+  const need = items.filter((i) => i.productId && i.unitPrice === undefined).map((i) => String(i.productId));
+  const base = await basePrices(tenantId, need);
+  return items.map((i) => {
+    if (!i.productId || i.unitPrice !== undefined) return i;
+    const b = base.get(String(i.productId)) ?? 0;
+    return { ...i, unitPrice: resolveUnitPrice(b, String(i.productId), Number(i.quantity ?? 1), pl?.list ?? null, pl?.items) };
+  });
+}
 
 // ── Writes ────────────────────────────────────────────────────
 
@@ -185,24 +246,27 @@ async function createQuote(tenantId: string, identityId: string, b: Row): Promis
   if (contactId && !contact) return { status: 404, json: { error: 'Contact not found' } };
   const companyId = (deal?.['companyId'] as string | null) ?? (contact?.['companyId'] as string | null) ?? null;
   const validUntil = (b['validUntil'] as string | undefined) ?? new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const pl = await pickPriceList(tenantId, typeof b['priceListId'] === 'string' ? b['priceListId'] : null, companyId);
+  if (typeof b['priceListId'] === 'string' && !pl) return { status: 404, json: { error: 'Price list not found or not active' } };
+  const items = await priceItems(tenantId, b['items'] as QuoteItemInput[], pl);
 
   let id: string | undefined;
   for (let attempt = 0; attempt < 3 && !id; attempt++) {
     try {
       id = String(rowsOf(await sharedDb.execute(sql`
-        INSERT INTO "crmQuotes" ("tenantId", number, title, "dealId", "contactId", "companyId", currency, "validUntil", notes, terms, "createdBy")
+        INSERT INTO "crmQuotes" ("tenantId", number, title, "dealId", "contactId", "companyId", currency, "validUntil", notes, terms, "createdBy", "priceListId")
         VALUES (${tenantId},
           'Q-' || to_char(now(), 'YYYY') || '-' || lpad(((SELECT count(*) FROM "crmQuotes" WHERE "tenantId" = ${tenantId}) + 1 + ${attempt})::text, 4, '0'),
           ${(b['title'] as string) ?? (deal?.['title'] as string) ?? null}, ${dealId}, ${contactId}, ${companyId},
           ${(b['currency'] as string) ?? (deal?.['currency'] as string) ?? 'USD'}, ${validUntil}::date,
-          ${(b['notes'] as string) ?? null}, ${(b['terms'] as string) ?? null}, ${identityId})
+          ${(b['notes'] as string) ?? null}, ${(b['terms'] as string) ?? null}, ${identityId}, ${pl?.id ?? null})
         RETURNING id
       `))[0]!['id']);
     } catch (e) {
       if (!String((e as Error).message).includes('duplicate key') || attempt === 2) throw e;
     }
   }
-  await writeItems(tenantId, id!, b['items'] as QuoteItemInput[], Number(b['discountPct'] ?? 0));
+  await writeItems(tenantId, id!, items, Number(b['discountPct'] ?? 0));
   return { status: 201, json: await getQuote(tenantId, id!) };
 }
 

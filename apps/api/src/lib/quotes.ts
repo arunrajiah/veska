@@ -94,3 +94,36 @@ export function formatMoney(n: number, currency: string): string {
     return `${currency} ${n.toFixed(2)}`;
   }
 }
+
+// ── Price lists ───────────────────────────────────────────────
+
+export interface PriceList {
+  type: string; // fixed | percentage
+  adjustment: number | null; // percentage lists: -10 = 10% off everything
+}
+export interface PriceListItem {
+  productId: string | null; // null = applies to every product
+  fixedPrice: number | null;
+  percentageAdj: number | null;
+  minQuantity: number;
+}
+
+/**
+ * Unit price for a product on a price list. The most specific entry wins:
+ * a product-specific entry beats an all-products entry, and within those the
+ * highest quantity break that the quantity reaches. Falls back to the list's
+ * own percentage adjustment, then to the base price.
+ */
+export function resolveUnitPrice(base: number, productId: string, quantity: number, list: PriceList | null, items: PriceListItem[] = []): number {
+  if (!list) return cents(base);
+  const eligible = items
+    .filter((i) => (i.productId === productId || i.productId == null) && quantity >= (i.minQuantity || 1))
+    .sort((a, b) => Number(b.productId != null) - Number(a.productId != null) || b.minQuantity - a.minQuantity);
+  const hit = eligible[0];
+  if (hit) {
+    if (hit.fixedPrice != null) return cents(Number(hit.fixedPrice));
+    if (hit.percentageAdj != null) return cents(base * (1 + Number(hit.percentageAdj) / 100));
+  }
+  if (list.type === 'percentage' && list.adjustment) return cents(base * (1 + Number(list.adjustment) / 100));
+  return cents(base);
+}

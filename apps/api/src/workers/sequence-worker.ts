@@ -1,12 +1,15 @@
 // CRM background jobs on the "crm" queue:
 //  - crm.run_sequences    every 5 minutes: run due sales-sequence steps
 //  - crm.rescore_contacts daily: refresh lead scores so engagement decay shows up
+//  - crm.daily_digest     daily: pipeline digest to channels routed for 'crm.daily_digest'
 
 import type { Job, Queue } from 'bullmq';
 import type { QueueService } from '@veska/core';
 import { sql } from 'drizzle-orm';
 import { runDueEnrollments } from '../lib/sequence-runner.js';
 import { scoreAndPersist } from '../routes/crm-intel.js';
+import { buildDigest } from '../lib/crm-ai.js';
+import { notifyEvent } from '../lib/notify.js';
 import { sharedDb } from '../shared.js';
 
 export const SEQUENCE_INTERVAL_MS = 5 * 60 * 1000;
@@ -21,6 +24,8 @@ export function registerSequenceWorker(queueService: QueueService): void {
         typeof svc.getQueue === 'function' ? (svc.getQueue('crm') as Queue) : (svc.queues?.get('crm') as Queue | undefined);
       await queue?.add('crm.run_sequences', {}, { repeat: { every: SEQUENCE_INTERVAL_MS }, jobId: 'crm-sequences-repeatable' });
       await queue?.add('crm.rescore_contacts', {}, { repeat: { every: 24 * 60 * 60 * 1000 }, jobId: 'crm-rescore-repeatable' });
+      // 03:00 UTC is morning across Asia and Europe, before the US day starts.
+      await queue?.add('crm.daily_digest', {}, { repeat: { pattern: '0 3 * * *' }, jobId: 'crm-digest-repeatable' });
     } catch (err) {
       console.warn('[SequenceWorker] Could not register repeatable job:', err);
     }
@@ -39,6 +44,20 @@ export function registerSequenceWorker(queueService: QueueService): void {
             await scoreAndPersist(t.tenantId, null);
           } catch (err) {
             console.error(`[SequenceWorker] rescoring failed for ${t.tenantId}:`, err instanceof Error ? err.message : err);
+          }
+        }
+      } else if (job.name === 'crm.daily_digest') {
+        // Only tenants that routed the digest to a channel receive it.
+        const tenants = (await sharedDb.execute(sql`
+          SELECT DISTINCT "tenantId" FROM "notificationRoutes" WHERE event IN ('crm.daily_digest', '*')
+        `)) as unknown as Array<{ tenantId: string }>;
+        for (const t of tenants) {
+          try {
+            const d = await buildDigest(t.tenantId, null);
+            if (!d.atRisk.length && !d.overdueTasks && !d.dueToday && !d.hotLeads.length && !d.closingThisWeek.length) continue;
+            await notifyEvent(t.tenantId, 'crm.daily_digest', { title: 'Your pipeline today', text: d.text, link: '/dashboard/crm/insights' });
+          } catch (err) {
+            console.error(`[SequenceWorker] digest failed for ${t.tenantId}:`, err instanceof Error ? err.message : err);
           }
         }
       }

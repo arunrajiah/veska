@@ -324,6 +324,23 @@ export class ActionAgent {
           const r = await fetch(`${base}/crm-scheduler/pages?${new URLSearchParams({ tenantId: tid })}`);
           return r.ok ? r.json() : { error: 'fetch failed' };
         }
+        case 'draft_follow_up_email':
+        case 'summarize_account':
+        case 'log_meeting_notes': {
+          const path = name === 'draft_follow_up_email' ? 'draft-email' : name === 'summarize_account' ? 'summarize' : 'meeting-notes';
+          const r = await fetch(`${base}/crm-ai/${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId: tid, ...input }),
+          });
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'get_pipeline_digest': {
+          const params = new URLSearchParams({ tenantId: tid });
+          if (input['ownerId']) params.set('ownerId', String(input['ownerId']));
+          const r = await fetch(`${base}/crm-ai/digest?${params}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
         case 'create_crm_note': {
           const r = await fetch(`${base}/crm-intel/notes`, {
             method: 'POST',

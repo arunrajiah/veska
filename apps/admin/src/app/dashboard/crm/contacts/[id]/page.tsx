@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api.js';
 import { ContactDetailClient } from './_components.js';
+import { CrmAiPanel } from '@/components/crm-ai-panel';
 
 interface ContactRecord {
   id: string;
@@ -66,6 +67,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
       </div>
 
       <ContactDetailClient contactId={id} data={d} aiSummary={aiSummary} deals={deals} />
+      <CrmAiPanel contactId={id} />
     </div>
   );
 }

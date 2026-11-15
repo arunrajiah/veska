@@ -22,6 +22,8 @@ import {
   type ActivityLike,
 } from '../lib/crm-intelligence.js';
 import { verifyUnsubscribe } from '../lib/sequences.js';
+import { autoAssign } from '../lib/assign-runner.js';
+import { notifyEvent } from '../lib/notify.js';
 
 export const crmIntelRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -219,10 +221,35 @@ async function loadScoringInputs(tenantId: string, contactIds: string[] | null) 
   return { contacts: rowsOf(contacts) as unknown as ContactLike[], actBy, dealBy };
 }
 
+const GRADE_ORDER = { D: 0, C: 1, B: 2, A: 3 } as const;
+
+/** Workflow events for grade changes, and an alert when a lead becomes grade A. */
+async function announceGradeChanges(
+  tenantId: string,
+  scored: Array<{ id: string; name: string; previousGrade: string | null; grade: keyof typeof GRADE_ORDER; score: number; lifecycle: unknown }>,
+) {
+  // The first scoring of a contact is a baseline, not a change.
+  const changed = scored.filter((s) => s.previousGrade && s.previousGrade !== s.grade);
+  for (const s of changed.slice(0, 200)) {
+    await triggerWorkflow(tenantId, 'lead_grade_changed', { contactId: s.id, from: s.previousGrade, to: s.grade, score: s.score });
+  }
+  const hot = changed.filter((s) => s.grade === 'A' && s.lifecycle === 'lead' && GRADE_ORDER[s.previousGrade as keyof typeof GRADE_ORDER] < 3);
+  if (hot.length) {
+    await notifyEvent(tenantId, 'crm.hot_lead', {
+      title: hot.length === 1 ? `Hot lead: ${hot[0]!.name}` : `${hot.length} leads just became hot`,
+      text: hot.slice(0, 10).map((h) => `${h.name} reached grade A (score ${h.score})`).join('\n'),
+      link: hot.length === 1 ? `/dashboard/crm/leads/${hot[0]!.id}` : '/dashboard/crm/leads',
+    }).catch(() => undefined);
+  }
+}
+
 export async function scoreAndPersist(tenantId: string, contactIds: string[] | null) {
   const { contacts, actBy, dealBy } = await loadScoringInputs(tenantId, contactIds);
   const now = Date.now();
-  const out = contacts.map((ct) => ({ id: ct.id, name: ct.name, ...scoreContact(ct, actBy.get(ct.id), dealBy.get(ct.id), now) }));
+  const out = contacts.map((ct) => ({
+    id: ct.id, name: ct.name, previousGrade: (ct['scoreGrade'] as string | null) ?? null, lifecycle: ct['lifecycleStage'],
+    ...scoreContact(ct, actBy.get(ct.id), dealBy.get(ct.id), now),
+  }));
   if (out.length) {
     const payload = JSON.stringify(out.map(({ id, score, grade }) => ({ id, score, grade })));
     await sharedDb.execute(sql`
@@ -230,6 +257,7 @@ export async function scoreAndPersist(tenantId: string, contactIds: string[] | n
       FROM jsonb_array_elements(${payload}::jsonb) x
       WHERE c.id = x->>'id' AND c."tenantId" = ${tenantId}
     `);
+    await announceGradeChanges(tenantId, out);
   }
   return out;
 }
@@ -744,6 +772,8 @@ publicFormsRouter.post('/:publicKey', async (c) => {
       `))[0]!;
       contactId = String(ins['id']);
       await sharedDb.execute(sql`UPDATE "crmWebForms" SET "rrIndex" = ${rr.nextIndex} WHERE id = ${form['id'] as string}`);
+      // Forms without their own owner pool fall back to the tenant's assignment rules.
+      if (!ownerId) ownerId = await autoAssign(tenantId, contactId);
     }
     await sharedDb.execute(sql`UPDATE "crmWebForms" SET submissions = submissions + 1 WHERE id = ${form['id'] as string}`);
 

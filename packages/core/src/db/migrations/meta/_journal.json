@@ -267,6 +267,13 @@
       "when": 1747000037000,
       "tag": "0037_crm_quotes_scheduler",
       "breakpoints": false
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1747000038000,
+      "tag": "0038_crm_assignment_pricing",
+      "breakpoints": false
     }
   ]
 }

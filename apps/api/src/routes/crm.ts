@@ -13,6 +13,7 @@ import { schema } from '@veska/core';
 import { sharedDb, sharedQueueService } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
+import { autoAssign } from '../lib/assign-runner.js';
 
 export const crmRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -111,6 +112,8 @@ export function contactRecord(r: Row) {
       score: r['score'] ?? null,
       score_grade: r['scoreGrade'] ?? null,
       do_not_contact: r['doNotContact'] ?? false,
+      country: r['country'] ?? null,
+      region: r['region'] ?? null,
       assigned_to: r['ownerId'] ?? null,
       last_contacted: iso(r['lastContacted']),
     },
@@ -137,6 +140,7 @@ export function companyRecord(r: Row) {
       tags: r['tags'] ?? [],
       notes: r['notes'] ?? null,
       assigned_to: r['ownerId'] ?? null,
+      price_list_id: r['priceListId'] ?? null,
       contact_count: Number(r['contactCount'] ?? 0),
       deal_count: Number(r['dealCount'] ?? 0),
       open_pipeline: Number(r['openPipeline'] ?? 0),
@@ -277,6 +281,8 @@ function contactFields(b: Row) {
     tags: pick(b, 'tags') as unknown[] | undefined,
     leadStatus: status,
     doNotContact: pick(b, 'do_not_contact', 'doNotContact') as boolean | undefined,
+    country: str(pick(b, 'country')),
+    region: str(pick(b, 'region')),
   };
 }
 
@@ -298,14 +304,16 @@ async function createContact(c: C, lifecycle: 'lead' | 'contact') {
   if (err) return c.json({ error: err }, 400);
   const companyId = (await companyIdFor(tenantId, b)) ?? null;
   const row = rowsOf(await sharedDb.execute(sql`
-    INSERT INTO "crmContacts" ("tenantId", name, email, phone, company, "companyId", title, notes, source, "ownerId", tags, "lifecycleStage", "leadStatus")
+    INSERT INTO "crmContacts" ("tenantId", name, email, phone, company, "companyId", title, notes, source, "ownerId", tags, "lifecycleStage", "leadStatus", country, region)
     VALUES (${tenantId}, ${f.name ?? f.email!}, ${f.email ?? null}, ${f.phone ?? null},
       COALESCE(${f.company ?? null}, (SELECT name FROM "crmCompanies" WHERE id = ${companyId} AND "tenantId" = ${tenantId})),
       (SELECT id FROM "crmCompanies" WHERE id = ${companyId} AND "tenantId" = ${tenantId}),
       ${f.title ?? null}, ${f.notes ?? null}, ${f.source ?? null}, ${f.ownerId ?? null},
-      ${JSON.stringify(f.tags ?? [])}::jsonb, ${lifecycle}, ${f.leadStatus ?? 'new'})
+      ${JSON.stringify(f.tags ?? [])}::jsonb, ${lifecycle}, ${f.leadStatus ?? 'new'}, ${f.country ?? null}, ${f.region ?? null})
     RETURNING id
   `))[0]!;
+  // No owner given: route it through the tenant's assignment rules (territories).
+  if (!f.ownerId) await autoAssign(tenantId, String(row['id']));
   if (lifecycle === 'lead') await triggerWorkflow(tenantId, 'lead_created', { leadId: row['id'] });
   return c.json(contactRecord((await getContact(tenantId, String(row['id'])))!), 201);
 }
@@ -334,6 +342,8 @@ async function updateContact(c: C, lifecycle: 'lead' | 'contact' | null) {
       tags = COALESCE(${f.tags ? JSON.stringify(f.tags) : null}::jsonb, tags),
       "leadStatus" = COALESCE(${f.leadStatus ?? null}, "leadStatus"),
       "lifecycleStage" = COALESCE(${lc ?? null}, "lifecycleStage"),
+      country = CASE WHEN ${f.country !== undefined} THEN ${f.country ?? null} ELSE country END,
+      region = CASE WHEN ${f.region !== undefined} THEN ${f.region ?? null} ELSE region END,
       "doNotContact" = COALESCE(${typeof f.doNotContact === 'boolean' ? f.doNotContact : null}::boolean, "doNotContact"),
       "updatedAt" = now()
     WHERE id = ${id} AND "tenantId" = ${tenantId}
@@ -448,6 +458,7 @@ function companyFields(b: Row) {
     notes: str(pick(b, 'notes')),
     ownerId: str(pick(b, 'assigned_to', 'assignedTo', 'ownerId')),
     tags: pick(b, 'tags') as unknown[] | undefined,
+    priceListId: str(pick(b, 'price_list_id', 'priceListId')),
   };
 }
 
@@ -510,6 +521,8 @@ const updateCompany = wrap('PATCH /crm/companies/:id', async (c) => {
       notes = CASE WHEN ${set(f.notes)} THEN ${f.notes ?? null} ELSE notes END,
       "ownerId" = CASE WHEN ${set(f.ownerId)} THEN ${f.ownerId ?? null} ELSE "ownerId" END,
       tags = COALESCE(${f.tags ? JSON.stringify(f.tags) : null}::jsonb, tags),
+      "priceListId" = CASE WHEN ${set(f.priceListId)}
+        THEN (SELECT id FROM "priceLists" WHERE id = ${f.priceListId ?? null} AND "tenantId" = ${tenantId}) ELSE "priceListId" END,
       "updatedAt" = now()
     WHERE id = ${id} AND "tenantId" = ${tenantId}
     RETURNING id
