@@ -96,6 +96,8 @@ import { registerEnrichmentWorker } from './workers/enrichment-worker.js';
 import { registerAnomalyWorker } from './workers/anomaly-worker.js';
 import { registerSequenceWorker } from './workers/sequence-worker.js';
 import { crmSequencesRouter } from './routes/crm-sequences.js';
+import { crmQuotesRouter, publicQuotesRouter } from './routes/crm-quotes.js';
+import { crmSchedulerRouter, publicBookingRouter, trackingRouter } from './routes/crm-scheduler.js';
 import { WorkflowEngine } from '@veska/core';
 
 // ── App setup ─────────────────────────────────────────────────
@@ -170,7 +172,13 @@ app.route('/portal', portalRouter);
 // Public web-to-lead forms: GET renders an embeddable form, POST captures a lead.
 // Identified by an unguessable form key; rate limited per client IP.
 app.use('/forms/*', inMemoryRateLimit({ windowMs: 60_000, max: 20 }));
+app.route('/forms/q', publicQuotesRouter);
+app.route('/forms/book', publicBookingRouter);
 app.route('/forms', publicFormsRouter);
+
+// Email open/click tracking. Higher limit: mail-client image proxies fetch in bursts.
+app.use('/track/*', inMemoryRateLimit({ windowMs: 60_000, max: 600 }));
+app.route('/track', trackingRouter);
 
 // Inbound channel webhooks — authenticate via signing secrets, NOT Bearer tokens.
 // Must be mounted BEFORE the requireSession() middleware on the `api` sub-app.
@@ -287,6 +295,8 @@ api.route('/time-tracking', timeTrackingRouter);
 api.route('/crm-tables', crmTablesRouter);
 api.route('/crm-intel', crmIntelRouter);
 api.route('/crm-sequences', crmSequencesRouter);
+api.route('/crm-quotes', crmQuotesRouter);
+api.route('/crm-scheduler', crmSchedulerRouter);
 api.route('/payroll', payrollRouter);
 api.route('/payroll-runs', payrollRunsRouter);
 api.route('/contracts', contractsRouter);

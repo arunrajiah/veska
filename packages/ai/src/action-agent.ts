@@ -305,6 +305,25 @@ export class ActionAgent {
           });
           return r.ok ? r.json() : { error: 'fetch failed' };
         }
+        case 'list_quotes': {
+          const params = new URLSearchParams({ tenantId: tid });
+          if (input['dealId']) params.set('dealId', String(input['dealId']));
+          if (input['status']) params.set('status', String(input['status']));
+          const r = await fetch(`${base}/crm-quotes?${params}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'create_quote': {
+          const r = await fetch(`${base}/crm-quotes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tenantId: tid, ...input }),
+          });
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
+        case 'get_booking_links': {
+          const r = await fetch(`${base}/crm-scheduler/pages?${new URLSearchParams({ tenantId: tid })}`);
+          return r.ok ? r.json() : { error: 'fetch failed' };
+        }
         case 'create_crm_note': {
           const r = await fetch(`${base}/crm-intel/notes`, {
             method: 'POST',

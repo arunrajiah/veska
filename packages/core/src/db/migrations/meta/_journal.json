@@ -260,6 +260,13 @@
       "when": 1747000036000,
       "tag": "0036_crm_sequences",
       "breakpoints": false
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1747000037000,
+      "tag": "0037_crm_quotes_scheduler",
+      "breakpoints": false
     }
   ]
 }

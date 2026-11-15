@@ -160,20 +160,61 @@ export function verifyUnsubscribe(contactId: string, sig: string): boolean {
 }
 
 export function unsubscribeUrl(contactId: string): string {
-  const base = (process.env['PUBLIC_API_URL'] ?? process.env['API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
-  return `${base}/forms/u/${encodeURIComponent(contactId)}/${unsubscribeSignature(contactId)}`;
+  return `${publicBase()}/forms/u/${encodeURIComponent(contactId)}/${unsubscribeSignature(contactId)}`;
 }
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
-/** Plain-text body to simple HTML, with the unsubscribe footer email law requires. */
-export function emailHtml(body: string, contactId: string): string {
-  const paragraphs = escapeHtml(body)
+const publicBase = () => (process.env['PUBLIC_API_URL'] ?? process.env['API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
+
+/** Signature binding a tracking id (and, for clicks, the target URL) so links cannot be forged into open redirects. */
+export function trackingSignature(trackingId: string, url = ''): string {
+  return createHmac('sha256', secret()).update(`track:${trackingId}:${url}`).digest('base64url').slice(0, 22);
+}
+
+export function verifyTracking(trackingId: string, url: string, sig: string): boolean {
+  const expected = Buffer.from(trackingSignature(trackingId, url));
+  const given = Buffer.from(sig);
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+export function openPixelUrl(trackingId: string): string {
+  return `${publicBase()}/track/o/${encodeURIComponent(trackingId)}/${trackingSignature(trackingId)}.gif`;
+}
+
+export function clickUrl(trackingId: string, url: string): string {
+  return `${publicBase()}/track/c/${encodeURIComponent(trackingId)}?u=${encodeURIComponent(url)}&s=${trackingSignature(trackingId, url)}`;
+}
+
+const URL_RE = /https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?]/g;
+
+/** Escape text and turn bare URLs into links (tracked when a tracking id is given). */
+function linkify(text: string, trackingId?: string): string {
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    const url = m[0];
+    out += escapeHtml(text.slice(last, m.index));
+    const href = trackingId ? clickUrl(trackingId, url) : url;
+    out += `<a href="${escapeHtml(href)}">${escapeHtml(url)}</a>`;
+    last = (m.index ?? 0) + url.length;
+  }
+  return out + escapeHtml(text.slice(last));
+}
+
+/**
+ * Plain-text body to simple HTML with the unsubscribe footer email law
+ * requires. With a tracking id, links go through the click redirect and a
+ * 1x1 open pixel is appended.
+ */
+export function emailHtml(body: string, contactId: string, trackingId?: string): string {
+  const paragraphs = body
     .split(/\n{2,}/)
-    .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
+    .map((p) => `<p>${linkify(p, trackingId).replace(/\n/g, '<br>')}</p>`)
     .join('');
-  return `${paragraphs}<p style="color:#888;font-size:12px;margin-top:24px">Not interested? <a href="${unsubscribeUrl(contactId)}">Unsubscribe</a>.</p>`;
+  const pixel = trackingId ? `<img src="${escapeHtml(openPixelUrl(trackingId))}" width="1" height="1" alt="" style="display:none">` : '';
+  return `${paragraphs}<p style="color:#888;font-size:12px;margin-top:24px">Not interested? <a href="${unsubscribeUrl(contactId)}">Unsubscribe</a>.</p>${pixel}`;
 }
 
 // ── Phone normalisation (matches crm-intelligence normPhone) ──

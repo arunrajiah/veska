@@ -219,7 +219,7 @@ async function loadScoringInputs(tenantId: string, contactIds: string[] | null) 
   return { contacts: rowsOf(contacts) as unknown as ContactLike[], actBy, dealBy };
 }
 
-async function scoreAndPersist(tenantId: string, contactIds: string[] | null) {
+export async function scoreAndPersist(tenantId: string, contactIds: string[] | null) {
   const { contacts, actBy, dealBy } = await loadScoringInputs(tenantId, contactIds);
   const now = Date.now();
   const out = contacts.map((ct) => ({ id: ct.id, name: ct.name, ...scoreContact(ct, actBy.get(ct.id), dealBy.get(ct.id), now) }));

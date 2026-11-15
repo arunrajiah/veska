@@ -2,6 +2,7 @@
 // contact replies, books a meeting or opts out. Called by the repeatable
 // "crm.run_sequences" job (every 5 minutes) and the manual run endpoint.
 
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { WhatsAppChannelAdapter, type WhatsAppChannelConfig, type ChannelConfig, type OutgoingMessage } from '@veska/core';
 import { sharedDb } from '../shared.js';
@@ -166,9 +167,10 @@ async function runOne(e: Row, now: Date, senders: Senders): Promise<'sent' | 'ta
     await finish(e, 'stopped', 'missing_email');
     return 'stopped';
   }
-    const delivery = await senders.email(tenantId, String(ctx['email']), subject, emailHtml(body, contactId));
+    const trackingId = randomUUID();
+    const delivery = await senders.email(tenantId, String(ctx['email']), subject, emailHtml(body, contactId, trackingId));
     if (delivery === 'failed') return deliveryFailed(e);
-    await logActivity(tenantId, e, 'email', subject, body, { ...meta, delivery });
+    await logActivity(tenantId, e, 'email', subject, body, { ...meta, delivery, trackingId, opens: 0, clicks: 0 });
   } else if (type === 'whatsapp' || type === 'sms') {
     if (!ctx['phone'] || !phoneKey(ctx['phone'] as string)) {
     await finish(e, 'stopped', 'missing_phone');

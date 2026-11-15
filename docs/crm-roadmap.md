@@ -47,12 +47,40 @@ API at `/api/v1/crm-sequences`, UI at **CRM > Sequences**, migration `0036_crm_s
 - **Starter templates:** inbound lead follow-up, cold outreach, post-demo, re-engage, renewal, real estate showing, clinic consultation and quote follow-up.
 - **AI tools:** `list_sequences`, `enroll_in_sequence`.
 
+## Shipped: quotes, meeting scheduler, email tracking, daily rescoring
+
+Migration `0037_crm_quotes_scheduler.sql`. UI at **CRM > Quotes** and **CRM > Scheduler**.
+
+**Quotes** (`/api/v1/crm-quotes`, public page `/forms/q/:token`). Comparable to HubSpot Quotes, Pipedrive Smart Docs and Salesforce CPQ basics.
+- Line items can come from the product catalog or be typed freely. Each line has quantity, unit price, line discount, tax rate (from the tenant's tax rates) and an optional recurring period.
+- A whole-quote discount is spread across lines before tax. Totals are rounded per line, so they always add up. Quotes are numbered `Q-YYYY-NNNN` per tenant.
+- Email the quote with a tracked link, copy the customer link, or duplicate a sent quote as a new revision. Only drafts can be edited or deleted; sent quotes are kept for the record.
+- On the public page the customer reviews the quote and accepts it by typing their name and email and agreeing to the terms. Veska records the signer's IP address. They can also decline with a reason. First view, acceptance and decline are logged on the timeline, and acceptance cannot happen twice.
+- Accepting a quote:
+  - marks the deal won and sets its value to the quote amount before tax;
+  - drafts an invoice whose line items reproduce the quote totals exactly;
+  - triggers the `quote_accepted` and `deal_won` workflows.
+- A quote accepted offline (signed on paper) can be recorded with `POST /crm-quotes/:id/mark-accepted`.
+
+**Meeting scheduler** (`/api/v1/crm-scheduler`, public page `/forms/book/:key`). Comparable to HubSpot Meetings and Calendly.
+- Each booking page sets meeting length, buffer, minimum notice, how many days ahead people can book, and working days and hours in an IANA timezone.
+- Free slots are the working hours minus the owner's CRM meetings (plus the buffer). Slots line up with the start of the working day in the page's timezone.
+- When a visitor books, Veska matches or creates the contact, logs a meeting activity, and stops that contact's meeting-sensitive sequences. It also emails a confirmation with a signed calendar invite (.ics) and triggers the `meeting_booked` workflow.
+- Bookings for the same owner are serialised with an advisory lock, so two visitors cannot take the same slot.
+- The public page works without JavaScript. `/forms/book/:key/slots` returns the free slots as JSON for custom widgets.
+
+**Email open and click tracking.** Sequence emails and quote emails include an open pixel. Their links go through signed redirects at `/track/*`. Opens, clicks, first-open and first-click times are stored on the email activity. Unsigned or forged links are refused, so the redirect can't be abused to send people to other sites.
+
+**Daily rescoring.** A daily `crm.rescore_contacts` job re-scores every tenant's contacts, so scores drop when engagement goes quiet.
+
+**AI tools:** `list_quotes`, `create_quote`, `get_booking_links`.
+
 ## Next, in priority order
 
-3. **Two-way email sync and tracking**: Gmail and IMAP sync onto the activity timeline, open and click tracking.
-4. **Quotes linked to deals**: line items from the existing product catalog and price lists, discounts, PDF via document templates, e-signature, won quote to invoice.
-5. **Meeting scheduler**: public booking links on the existing Google Calendar plugin, booked meetings logged as activities.
-6. **AI writing**: draft follow-ups from deal context, call and meeting summaries into the timeline, and a daily digest of deals at risk sent to Slack or WhatsApp.
-7. **Territories and assignment rules** beyond round-robin (by region, industry, deal size).
-8. **Calling**: click to call and call logging through a telephony plugin.
-9. **Scheduled rescoring** via the job queue, and score-change workflow triggers.
+1. **Two-way mailbox sync**: Gmail and IMAP sync of sent and received mail onto the timeline (inbound replies already arrive through the email channel).
+2. **Quote PDFs and price lists**: PDF export through document templates, and price-list based pricing per customer segment.
+3. **Calendar sync for the scheduler**: read Google Calendar busy times so personal events also block slots.
+4. **AI writing**: draft follow-ups from deal context, call and meeting summaries into the timeline, and a daily digest of deals at risk sent to Slack or WhatsApp.
+5. **Territories and assignment rules** beyond round-robin (by region, industry, deal size).
+6. **Calling**: click to call and call logging through a telephony plugin.
+7. **Score-change workflow triggers** (for example, alert the owner when a lead reaches grade A).

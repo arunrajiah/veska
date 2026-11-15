@@ -327,6 +327,49 @@ export const ERP_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'list_quotes',
+    description: 'List CRM quotes with status (draft, sent, viewed, accepted, declined), totals and the deal they belong to.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        dealId: { type: 'string', description: 'Only quotes for this deal' },
+        status: { type: 'string', enum: ['draft', 'sent', 'viewed', 'accepted', 'declined'] },
+      },
+    },
+  },
+  {
+    name: 'create_quote',
+    description: 'Create a draft quote on a deal. Prices are per unit; taxRate is a fraction (0.18 = 18%). Returns the quote with totals and a public link to send.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        dealId: { type: 'string' },
+        discountPct: { type: 'number', description: 'Whole-quote discount, 0-100' },
+        validUntil: { type: 'string', description: 'YYYY-MM-DD, defaults to 30 days' },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              quantity: { type: 'number' },
+              unitPrice: { type: 'number' },
+              discountPct: { type: 'number' },
+              taxRate: { type: 'number' },
+            },
+            required: ['description', 'quantity', 'unitPrice'],
+          },
+        },
+      },
+      required: ['dealId', 'items'],
+    },
+  },
+  {
+    name: 'get_booking_links',
+    description: 'List public meeting booking pages (name, duration, link) that can be shared with prospects.',
+    input_schema: { type: 'object' as const, properties: {} },
+  },
+  {
     name: 'send_invoice_reminder',
     description: 'Enqueue an email reminder for an outstanding invoice.',
     input_schema: {
