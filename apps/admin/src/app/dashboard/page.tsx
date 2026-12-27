@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/api.js';
 import { DashboardClientCurrency } from './_dashboard-client.js';
 import { DashboardBody } from './_dashboard-body.js';
 import { getTranslations } from 'next-intl/server';
@@ -64,9 +65,8 @@ export default async function DashboardOverviewPage() {
   let activity: ActivityItem[] = [];
 
   const [statsResult, activityResult] = await Promise.allSettled([
-    fetch(
-      (process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-        `/api/v1/dashboard/stats?tenantId=${tenantId}`,
+    serverFetch(
+      `/api/v1/dashboard/stats?tenantId=${tenantId}`,
       {
         cache: 'no-store',
         headers: authHeaders,
@@ -75,9 +75,8 @@ export default async function DashboardOverviewPage() {
       if (!r.ok) throw new Error(`stats ${r.status}`);
       return r.json() as Promise<DashboardStats>;
     }),
-    fetch(
-      (process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-        `/api/v1/dashboard/activity?tenantId=${tenantId}&limit=15`,
+    serverFetch(
+      `/api/v1/dashboard/activity?tenantId=${tenantId}&limit=15`,
       {
         cache: 'no-store',
         headers: authHeaders,

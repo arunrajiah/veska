@@ -208,12 +208,13 @@ function linkify(text: string, trackingId?: string): string {
  * requires. With a tracking id, links go through the click redirect and a
  * 1x1 open pixel is appended.
  */
-export function emailHtml(body: string, contactId: string, trackingId?: string): string {
+export function emailHtml(body: string, contactId: string, trackingId?: string, opts: { unsubscribe?: boolean } = {}): string {
   const paragraphs = body
     .split(/\n{2,}/)
     .map((p) => `<p>${linkify(p, trackingId).replace(/\n/g, '<br>')}</p>`)
     .join('');
   const pixel = trackingId ? `<img src="${escapeHtml(openPixelUrl(trackingId))}" width="1" height="1" alt="" style="display:none">` : '';
+  if (opts.unsubscribe === false) return `${paragraphs}${pixel}`; // person-to-person mail
   return `${paragraphs}<p style="color:#888;font-size:12px;margin-top:24px">Not interested? <a href="${unsubscribeUrl(contactId)}">Unsubscribe</a>.</p>${pixel}`;
 }
 

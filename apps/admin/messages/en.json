@@ -149,7 +149,16 @@
     "title": "HR & People",
     "employees": "Employees",
     "leaveRequests": "Leave Requests",
-    "department": "Departments"
+    "department": "Departments",
+    "approveAll": "Approve all",
+    "rejectAll": "Reject all",
+    "newLeaveRequest": "New leave request",
+    "newEmployee": "New employee",
+    "leaveStatus": {
+      "approved": "Approved",
+      "pending": "Pending",
+      "rejected": "Rejected"
+    }
   },
   "support": {
     "title": "Support",
@@ -158,7 +167,14 @@
     "open": "Open",
     "inProgress": "In Progress",
     "resolved": "Resolved",
-    "closed": "Closed"
+    "closed": "Closed",
+    "assignee": "Assignee",
+    "priority": "Priority",
+    "status": {
+      "open": "Open",
+      "in_progress": "In Progress",
+      "resolved": "Resolved"
+    }
   },
   "approvals": {
     "title": "Approvals",
@@ -173,14 +189,22 @@
     "newProject": "New Project",
     "tasks": "Tasks",
     "members": "Members",
-    "status": "Status"
+    "status": "Status",
+    "statusActive": "Active",
+    "statusCompleted": "Completed"
   },
   "payroll": {
     "title": "Payroll",
     "runPayroll": "Run Payroll",
     "period": "Pay Period",
     "employees": "Employees",
-    "totalGross": "Total Gross"
+    "totalGross": "Total Gross",
+    "lastRun": "Last run",
+    "nextRun": "Next run",
+    "payrollRuns": "Payroll runs",
+    "payslips": "Payslips",
+    "totalCost": "Total cost",
+    "totalHeadcount": "Total headcount"
   },
   "onboarding": {
     "title": "Set up your workspace",
@@ -199,6 +223,11 @@
     "title": "Customer Portal",
     "invite": "Invite Customer",
     "active": "Active",
-    "expired": "Expired"
+    "expired": "Expired",
+    "invoices": "Invoices",
+    "noInvoices": "No invoices yet",
+    "payNow": "Pay now",
+    "paymentCancelled": "Payment cancelled",
+    "paymentSuccess": "Payment received. Thank you!"
   }
 }

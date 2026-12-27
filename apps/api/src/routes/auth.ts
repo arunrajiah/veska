@@ -14,7 +14,18 @@ function getRedis(): Redis {
 }
 import QRCode from 'qrcode';
 import { sharedDb } from '../shared.js';
-import { sendPasswordResetEmail } from '../lib/password-reset-mailer.js';
+import {
+  acceptInvite,
+  createCompany,
+  needsFirstAdmin,
+  normaliseEmail,
+  openSession,
+  passwordProblem,
+  peekInvite,
+  requestPasswordReset,
+  resetPassword,
+  signupAllowed,
+} from '../lib/accounts.js';
 
 export const authRouter = new Hono();
 
@@ -130,6 +141,11 @@ function generateBackupCodes(n = 8): string[] {
   );
 }
 
+const clientMeta = (c: { req: { header: (name: string) => string | undefined } }) => ({
+  ip: c.req.header('x-forwarded-for') ?? null,
+  userAgent: c.req.header('user-agent') ?? null,
+});
+
 /** Read the session token from the Authorization header. */
 function getTokenFromHeader(c: { req: { header: (name: string) => string | undefined } }): string | null {
   const auth = c.req.header('authorization') ?? c.req.header('Authorization');
@@ -139,6 +155,8 @@ function getTokenFromHeader(c: { req: { header: (name: string) => string | undef
 
 /** Resolve the authenticated session from a Bearer token.  Returns null if invalid/expired. */
 async function resolveSession(token: string): Promise<Record<string, unknown> | null> {
+  // A temporary two-factor token must never work as a session.
+  if (token.startsWith('mfa_')) return null;
   const result = await sharedDb.execute(sql`
     SELECT id, "tenantId", "userId", token, "ipAddress", "userAgent",
            "expiresAt", "createdAt", "lastSeenAt"
@@ -166,9 +184,9 @@ authRouter.post('/login', async (c) => {
     const requestedTenantId = body.tenantId ?? null;
 
     const userResult = await sharedDb.execute(sql`
-      SELECT id, email, "tenantId", "passwordHash", "isActive"
+      SELECT id, email, "tenantId", "passwordHash", ("isActive" AND status = 'active') AS "isActive"
       FROM users
-      WHERE email = ${email}
+      WHERE lower(email) = ${normaliseEmail(email)}
         AND (${requestedTenantId}::text IS NULL OR "tenantId" = ${requestedTenantId}::text)
     `);
 
@@ -194,16 +212,15 @@ authRouter.post('/login', async (c) => {
     const user = matches[0]!;
     const tenantId = user.tenantId;
 
-    if (!user.isActive) {
-      return c.json({ error: 'Account is not active' }, 403);
-    }
-
     // Compare password using bcrypt
     const storedHash = user.passwordHash ?? '';
     const passwordMatch = storedHash ? await bcrypt.compare(password, storedHash) : false;
 
     if (!passwordMatch) {
       return c.json({ error: 'Invalid credentials' }, 401);
+    }
+    if (!user.isActive) {
+      return c.json({ error: 'Account is not active' }, 403);
     }
 
     // Check MFA
@@ -232,48 +249,7 @@ authRouter.post('/login', async (c) => {
       return c.json({ mfaRequired: true, requires2fa: true, tempToken });
     }
 
-    // Create full session
-    const token = generateSessionToken();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-    await sharedDb.execute(sql`
-      INSERT INTO sessions ("tenantId", "userId", token, "expiresAt", "ipAddress", "userAgent")
-      VALUES (
-        ${tenantId}, ${user.id}, ${token},
-        ${expiresAt.toISOString()},
-        ${c.req.header('x-forwarded-for') ?? null},
-        ${c.req.header('user-agent') ?? null}
-      )
-    `);
-
-    // The Admin UI needs two more things to land the user on a working dashboard:
-    // the identity to send as X-Veska-Identity-Id, and whether this tenant has
-    // already been configured. Without the latter the middleware bounces every
-    // login into the setup wizard, even for a fully seeded company.
-    const identityResult = await sharedDb.execute(sql`
-      SELECT id FROM "identities"
-      WHERE "tenantId" = ${tenantId}::uuid
-        AND "channelIds"->>'email' = ${user.email}
-      LIMIT 1
-    `);
-    const identityId = (identityResult.rows[0] as { id: string } | undefined)?.id ?? user.id;
-
-    const configuredResult = await sharedDb.execute(sql`
-      SELECT EXISTS (
-        SELECT 1 FROM "entityRecords" WHERE "tenantId" = ${tenantId}::uuid
-      ) AS "configured"
-    `);
-    const onboardingComplete = Boolean(
-      (configuredResult.rows[0] as { configured: boolean } | undefined)?.configured,
-    );
-
-    return c.json({
-      token,
-      expiresAt: expiresAt.toISOString(),
-      identityId,
-      onboardingComplete,
-      user: { id: user.id, email: user.email, tenantId },
-    });
+    return c.json(await openSession(tenantId, user.id, clientMeta(c)));
   } catch (err) {
     console.error('[auth/login]', err);
     return c.json({ error: 'Internal server error' }, 500);
@@ -777,7 +753,7 @@ authRouter.post('/2fa/challenge', async (c) => {
     const body = await c.req.json<{ sessionToken: string; token: string }>();
     const { sessionToken, token: totpToken } = body;
 
-    if (!sessionToken || !totpToken) {
+    if (!sessionToken?.startsWith('mfa_') || !totpToken) {
       return c.json({ error: 'sessionToken and token are required' }, 400);
     }
 
@@ -852,75 +828,55 @@ authRouter.post('/2fa/challenge', async (c) => {
       DELETE FROM sessions WHERE token = ${sessionToken}
     `);
 
-    const newToken = generateSessionToken();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-    await sharedDb.execute(sql`
-      INSERT INTO sessions ("tenantId", "userId", token, "expiresAt", "ipAddress", "userAgent")
-      VALUES (
-        ${tempSession.tenantId}, ${tempSession.userId}, ${newToken},
-        ${expiresAt.toISOString()},
-        ${c.req.header('x-forwarded-for') ?? null},
-        ${c.req.header('user-agent') ?? null}
-      )
-    `);
-
-    const userResult = await sharedDb.execute(sql`
-      SELECT email FROM users WHERE id = ${tempSession.userId}
-    `);
-    const email = (userResult.rows[0] as Record<string, unknown> | undefined)?.['email'] ?? '';
-
-    return c.json({
-      token: newToken,
-      expiresAt: expiresAt.toISOString(),
-      user: { id: tempSession.userId, email },
-    });
+    return c.json(await openSession(tempSession.tenantId, tempSession.userId, clientMeta(c)));
   } catch (err) {
     console.error('[auth/2fa/challenge]', err);
     return c.json({ error: 'Internal server error' }, 500);
   }
 });
 
-// ── POST /auth/forgot-password ────────────────────────────────────────────────
+// ── First run ─────────────────────────────────────────────────────────────────
+
+/** Whether the first-run screen should be offered. */
+authRouter.get('/setup', async (c) => {
+  try {
+    const needed = await needsFirstAdmin();
+    return c.json({ needed, signupAllowed: needed || signupAllowed() });
+  } catch (err) {
+    console.error('[auth/setup GET]', err);
+    return c.json({ error: 'Internal server error' }, 500);
+  }
+});
+
+/** Create the company and its first admin, then sign that admin in. */
+authRouter.post('/setup', async (c) => {
+  try {
+    const body = await c.req.json<{ companyName?: string; name?: string; email?: string; password?: string }>();
+    const companyName = String(body.companyName ?? '').trim();
+    const name = String(body.name ?? '').trim();
+    const email = String(body.email ?? '').trim();
+    if (!companyName || !name) return c.json({ error: 'Company name and your name are required' }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: 'Enter a valid email address' }, 400);
+    const problem = passwordProblem(body.password);
+    if (problem) return c.json({ error: problem }, 400);
+
+    const created = await createCompany({ companyName, name, email, password: body.password! });
+    if (!created) return c.json({ error: 'This installation is already set up. Ask an admin for an invite.' }, 403);
+    return c.json(await openSession(created.tenantId, created.userId, clientMeta(c)), 201);
+  } catch (err) {
+    console.error('[auth/setup]', err);
+    return c.json({ error: 'Internal server error' }, 500);
+  }
+});
+
+// ── Password reset ────────────────────────────────────────────────────────────
 
 authRouter.post('/forgot-password', async (c) => {
   try {
-    const body = await c.req.json<{ email?: string }>();
-    const { email } = body;
-
-    if (!email || typeof email !== 'string') {
-      return c.json({ error: 'email is required' }, 400);
-    }
-
-    const tenantId = c.req.header('x-tenant-id') ?? c.req.header('X-Veska-Tenant-Id') ?? '';
-
-    // Look up user to get their name (for the email greeting), but don't reveal if not found
-    const userResult = await sharedDb.execute(sql`
-      SELECT id, name FROM users
-      WHERE email = ${email}
-        AND "tenantId" = ${tenantId}
-      LIMIT 1
-    `);
-
-    if (userResult.rows.length) {
-      const user = userResult.rows[0] as { id: string; name?: string };
-      const token = randomBytes(32).toString('hex');
-      const expiresAt = new Date(Date.now() + 3600000); // 1 hour
-
-      await sharedDb.execute(sql`
-        INSERT INTO "passwordResetTokens" (token, email, "tenantId", "expiresAt", used)
-        VALUES (${token}, ${email}, ${tenantId}, ${expiresAt.toISOString()}, false)
-      `);
-
-      // Fire-and-forget
-      void sendPasswordResetEmail({
-        email,
-        token,
-        recipientName: typeof user.name === 'string' ? user.name : undefined,
-      });
-    }
-
-    // Always respond ok to prevent enumeration
+    const { email } = await c.req.json<{ email?: string }>();
+    if (!email || typeof email !== 'string') return c.json({ error: 'email is required' }, 400);
+    // Not awaited: the response, and how long it takes, must not reveal whether the account exists.
+    void requestPasswordReset(email).catch((err) => console.error('[auth/forgot-password]', err));
     return c.json({ ok: true });
   } catch (err) {
     console.error('[auth/forgot-password]', err);
@@ -928,165 +884,39 @@ authRouter.post('/forgot-password', async (c) => {
   }
 });
 
-// ── POST /auth/reset-password ─────────────────────────────────────────────────
-
 authRouter.post('/reset-password', async (c) => {
   try {
-    const body = await c.req.json<{ token?: string; password?: string }>();
-    const { token, password } = body;
-
-    if (!token || typeof token !== 'string') {
-      return c.json({ error: 'invalid_token' }, 400);
-    }
-    if (!password || typeof password !== 'string' || password.length < 8) {
-      return c.json({ error: 'password must be at least 8 characters' }, 400);
-    }
-
-    // Look up the token record
-    const tokenResult = await sharedDb.execute(sql`
-      SELECT id, email, "tenantId", "expiresAt", used
-      FROM "passwordResetTokens"
-      WHERE token = ${token}
-      LIMIT 1
-    `);
-
-    if (!tokenResult.rows.length) {
-      return c.json({ error: 'invalid_token' }, 400);
-    }
-
-    const record = tokenResult.rows[0] as {
-      id: string;
-      email: string;
-      tenantId: string;
-      expiresAt: string;
-      used: boolean;
-    };
-
-    if (record.used || new Date(record.expiresAt) < new Date()) {
-      return c.json({ error: 'invalid_token' }, 400);
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    // Update user password
-    await sharedDb.execute(sql`
-      UPDATE users
-      SET "passwordHash" = ${passwordHash}
-      WHERE email = ${record.email}
-        AND "tenantId" = ${record.tenantId}
-    `);
-
-    // Mark token as used
-    await sharedDb.execute(sql`
-      UPDATE "passwordResetTokens"
-      SET used = true
-      WHERE id = ${record.id}
-    `);
-
-    return c.json({ ok: true });
+    const { token, password } = await c.req.json<{ token?: string; password?: string }>();
+    if (!token || typeof token !== 'string') return c.json({ error: 'invalid_token' }, 400);
+    const problem = passwordProblem(password);
+    if (problem) return c.json({ error: problem }, 400);
+    return (await resetPassword(token, password!)) ? c.json({ ok: true }) : c.json({ error: 'invalid_token' }, 400);
   } catch (err) {
     console.error('[auth/reset-password]', err);
     return c.json({ error: 'Internal server error' }, 500);
   }
 });
 
-// ── GET /auth/invite ──────────────────────────────────────────────────────────
+// ── Invites ───────────────────────────────────────────────────────────────────
 
 authRouter.get('/invite', async (c) => {
   try {
-    const token = c.req.query('token');
-    if (!token) return c.json({ error: 'token is required' }, 400);
-
-    const result = await sharedDb.execute(sql`
-      SELECT it.email, it."expiresAt", it.used, t.name AS "tenantName"
-      FROM "inviteTokens" it
-      LEFT JOIN tenants t ON t.id = it."tenantId"
-      WHERE it.token = ${token}
-      LIMIT 1
-    `);
-
-    if (!result.rows.length) {
-      return c.json({ error: 'invalid_token' }, 404);
-    }
-
-    const record = result.rows[0] as {
-      email: string;
-      expiresAt: string;
-      used: boolean;
-      tenantName: string | null;
-    };
-
-    if (record.used || new Date(record.expiresAt) < new Date()) {
-      return c.json({ error: 'invalid_token' }, 404);
-    }
-
-    return c.json({ email: record.email, tenantName: record.tenantName ?? '' });
+    const invite = await peekInvite(c.req.query('token') ?? '');
+    return invite ? c.json(invite) : c.json({ error: 'invalid_token' }, 404);
   } catch (err) {
     console.error('[auth/invite GET]', err);
     return c.json({ error: 'Internal server error' }, 500);
   }
 });
 
-// ── POST /auth/accept-invite ──────────────────────────────────────────────────
-
 authRouter.post('/accept-invite', async (c) => {
   try {
-    const body = await c.req.json<{ token?: string; name?: string; password?: string }>();
-    const { token, name, password } = body;
-
-    if (!token || typeof token !== 'string') {
-      return c.json({ error: 'token is required' }, 400);
-    }
-    if (!name || typeof name !== 'string') {
-      return c.json({ error: 'name is required' }, 400);
-    }
-    if (!password || typeof password !== 'string' || password.length < 8) {
-      return c.json({ error: 'password must be at least 8 characters' }, 400);
-    }
-
-    const tokenResult = await sharedDb.execute(sql`
-      SELECT id, email, "tenantId", "expiresAt", used
-      FROM "inviteTokens"
-      WHERE token = ${token}
-      LIMIT 1
-    `);
-
-    if (!tokenResult.rows.length) {
-      return c.json({ error: 'invalid_token' }, 400);
-    }
-
-    const record = tokenResult.rows[0] as {
-      id: string;
-      email: string;
-      tenantId: string;
-      expiresAt: string;
-      used: boolean;
-    };
-
-    if (record.used || new Date(record.expiresAt) < new Date()) {
-      return c.json({ error: 'invalid_token' }, 400);
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    // Create the user
-    await sharedDb.execute(sql`
-      INSERT INTO users ("tenantId", email, name, "passwordHash", "isActive")
-      VALUES (${record.tenantId}, ${record.email}, ${name}, ${passwordHash}, true)
-      ON CONFLICT (email, "tenantId") DO UPDATE
-        SET name = EXCLUDED.name,
-            "passwordHash" = EXCLUDED."passwordHash",
-            "isActive" = true
-    `);
-
-    // Mark invite as used
-    await sharedDb.execute(sql`
-      UPDATE "inviteTokens"
-      SET used = true
-      WHERE id = ${record.id}
-    `);
-
-    return c.json({ ok: true });
+    const { token, name, password } = await c.req.json<{ token?: string; name?: string; password?: string }>();
+    if (!token || typeof token !== 'string') return c.json({ error: 'token is required' }, 400);
+    if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'name is required' }, 400);
+    const problem = passwordProblem(password);
+    if (problem) return c.json({ error: problem }, 400);
+    return (await acceptInvite(token, name, password!)) ? c.json({ ok: true }) : c.json({ error: 'invalid_token' }, 400);
   } catch (err) {
     console.error('[auth/accept-invite]', err);
     return c.json({ error: 'Internal server error' }, 500);
@@ -1100,7 +930,7 @@ authRouter.post('/mfa/login', async (c) => {
     const body = await c.req.json<{ tempToken: string; code: string }>();
     const { tempToken, code } = body;
 
-    if (!tempToken || !code) {
+    if (!tempToken?.startsWith('mfa_') || !code) {
       return c.json({ error: 'tempToken and code are required' }, 400);
     }
 
@@ -1181,31 +1011,7 @@ authRouter.post('/mfa/login', async (c) => {
       DELETE FROM sessions WHERE token = ${tempToken}
     `);
 
-    const token = generateSessionToken();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-    const sessionResult = await sharedDb.execute(sql`
-      INSERT INTO sessions ("tenantId", "userId", token, "expiresAt", "ipAddress", "userAgent")
-      VALUES (
-        ${tempSession.tenantId}, ${tempSession.userId}, ${token},
-        ${expiresAt.toISOString()},
-        ${c.req.header('x-forwarded-for') ?? null},
-        ${c.req.header('user-agent') ?? null}
-      )
-      RETURNING id
-    `);
-
-    // Fetch user email
-    const userResult = await sharedDb.execute(sql`
-      SELECT email FROM users WHERE id = ${tempSession.userId}
-    `);
-    const email = (userResult.rows[0] as Record<string, unknown> | undefined)?.['email'] ?? '';
-
-    return c.json({
-      token,
-      expiresAt: expiresAt.toISOString(),
-      user: { id: tempSession.userId, email },
-    });
+    return c.json(await openSession(tempSession.tenantId, tempSession.userId, clientMeta(c)));
   } catch (err) {
     console.error('[auth/mfa/login]', err);
     return c.json({ error: 'Internal server error' }, 500);

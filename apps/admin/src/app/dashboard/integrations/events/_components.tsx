@@ -11,7 +11,6 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 function apiHeaders(extra?: Record<string, string>) {
@@ -152,7 +151,7 @@ export function IntegrationEventsClient() {
   const fetchEvents = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/integrations/events`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/integrations/events`, { headers: apiHeaders() });
       const d = (await res.json()) as IntegrationEvent[] | { data?: IntegrationEvent[] };
       setEvents(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -169,7 +168,7 @@ export function IntegrationEventsClient() {
   async function handleClear() {
     setClearing(true);
     try {
-      const res = await fetch(`${API_BASE}/integrations/events`, {
+      const res = await fetch(`/api/veska/integrations/events`, {
         method: 'DELETE',
         headers: apiHeaders(),
       });

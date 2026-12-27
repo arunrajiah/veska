@@ -35,7 +35,6 @@ interface SearchResponse {
 
 // ── Constants ─────────────────────────────────────────────────
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
 const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
 const RECENT_KEY = 'veska_recent_searches';
@@ -159,7 +158,7 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
           : undefined;
       const token = cookieMatch ? decodeURIComponent(cookieMatch.split('=')[1] ?? '') : null;
       const authHeaders: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(`${API_BASE}/search?q=${encodeURIComponent(q.trim())}&limit=20`, {
+      const res = await fetch(`/api/veska/search?q=${encodeURIComponent(q.trim())}&limit=20`, {
         headers: {
           'Content-Type': 'application/json',
           'X-Veska-Tenant-Id': TENANT_ID,

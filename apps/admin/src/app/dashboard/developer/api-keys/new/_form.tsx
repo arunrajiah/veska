@@ -49,7 +49,7 @@ export default function ApiKeyForm() {
       const body: Record<string, unknown> = { tenantId: 'demo', name: name.trim(), scopes };
       if (expiresAt) body.expiresAt = new Date(expiresAt).toISOString();
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/api-keys',
+        '/api/veska/api-keys',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

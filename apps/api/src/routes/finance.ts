@@ -15,6 +15,14 @@ import { calculateNextRun } from '../services/recurring-invoice.service.js';
 
 export const financeRouter = new Hono<{ Variables: TenantContext }>();
 
+async function customerEmailOf(tenantId: string, customerId: unknown): Promise<string | undefined> {
+  if (typeof customerId !== 'string') return undefined;
+  const found = await sharedDb.execute(sql`
+    SELECT email FROM "crmContacts" WHERE "tenantId" = ${tenantId} AND (id::text = ${customerId} OR lower(email) = lower(${customerId})) LIMIT 1
+  `);
+  return (found.rows[0]?.['email'] as string | null) ?? undefined;
+}
+
 // ── Invoices ──────────────────────────────────────────────────
 
 const invoicesQuerySchema = z.object({
@@ -317,21 +325,6 @@ financeRouter.patch('/invoices/:id/send', async (c) => {
     diff: sendDiff,
   });
 
-  const customerId = invoiceData['customer_id'] as string | undefined;
-
-  await sharedQueueService.enqueue('channel.send_message', {
-    tenantId,
-    channelName: 'email',
-    recipientChannelId: customerId ?? '',
-    message: {
-      text: `Your invoice ${invoiceData['number'] as string} is ready. Please review and pay at your earliest convenience.`,
-      magicLink: {
-        label: 'View Invoice',
-        url: `${process.env['MAGIC_LINK_BASE_URL'] ?? 'http://localhost:3001'}/invoices/${id}`,
-      },
-    },
-  });
-
   dispatchWebhookEvent({
     tenantId,
     db,
@@ -346,7 +339,8 @@ financeRouter.patch('/invoices/:id/send', async (c) => {
       const customerEmail =
         (invoiceData['customerEmail'] as string | undefined) ??
         (invoiceData['customer_email'] as string | undefined) ??
-        ((invoiceData['customer'] as Record<string, unknown> | undefined)?.['email'] as string | undefined);
+        ((invoiceData['customer'] as Record<string, unknown> | undefined)?.['email'] as string | undefined) ??
+        (await customerEmailOf(tenantId, invoiceData['customer_id']));
 
       if (!customerEmail) return;
 
@@ -354,6 +348,7 @@ financeRouter.patch('/invoices/:id/send', async (c) => {
       const portalUrl = `${portalBaseUrl}/invoices/${id}`;
 
       await sendInvoiceSentEmail({
+        tenantId,
         to: customerEmail,
         customerName:
           (invoiceData['customer_name'] as string | undefined) ??

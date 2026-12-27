@@ -1,6 +1,7 @@
 import { createMiddleware } from 'hono/factory';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { Redis } from 'ioredis';
+import { clientAddress } from '../lib/client-address.js';
 
 interface RateLimitOptions {
   windowMs: number;    // e.g. 60_000 (1 minute)
@@ -26,7 +27,7 @@ export function inMemoryRateLimit(opts: InMemoryRateLimitOptions): MiddlewareHan
   const store = new Map<string, WindowEntry>();
 
   return async (c, next) => {
-    const key = opts.keyFn?.(c) ?? (c.req.header('x-forwarded-for') ?? 'unknown');
+    const key = opts.keyFn?.(c) ?? clientAddress(c);
     const now = Date.now();
     const entry = store.get(key);
 
@@ -51,7 +52,7 @@ export function inMemoryRateLimit(opts: InMemoryRateLimitOptions): MiddlewareHan
 
 export function rateLimit(redis: Redis, opts: RateLimitOptions) {
   return createMiddleware(async (c, next) => {
-    const ip = c.req.header('x-forwarded-for') ?? c.req.header('cf-connecting-ip') ?? 'unknown';
+    const ip = clientAddress(c);
     const tenantId = c.req.header('X-Veska-Tenant-Id') ?? 'anon';
     const key = `${opts.keyPrefix ?? 'rl'}:${tenantId}:${ip}:${Math.floor(Date.now() / opts.windowMs)}`;
 

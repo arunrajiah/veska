@@ -1,6 +1,6 @@
+import { serverFetch } from '@/lib/api.js';
 import { SearchPageClient } from './_components.js';
 
-const API_BASE = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 interface SearchResult {
   id: string;
@@ -26,14 +26,9 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 
   if (q.trim()) {
     try {
-      const url = new URL(`${API_BASE}/search`);
-      url.searchParams.set('q', q.trim());
-      if (types) url.searchParams.set('types', types);
+      const query = new URLSearchParams({ q: q.trim(), ...(types ? { types } : {}) });
 
-      const res = await fetch(url.toString(), {
-        cache: 'no-store',
-        headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-      });
+      const res = await serverFetch(`/search?${query}`);
       if (res.ok) {
         const json = (await res.json()) as SearchResponse | SearchResult[];
         results = Array.isArray(json) ? json : (json.results ?? []);

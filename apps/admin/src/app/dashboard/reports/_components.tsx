@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { BarChart2, Plus, Trash2, Edit2, Play, ChevronLeft, X, Wand2 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 const ENTITY_TYPES = [
   'invoice',
@@ -217,7 +216,7 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
     setError('');
     try {
       const method = savedId ? 'PUT' : 'POST';
-      const url = savedId ? `${API_BASE}/reports/${savedId}` : `${API_BASE}/reports`;
+      const url = savedId ? `/api/veska/reports/${savedId}` : `/api/veska/reports`;
       const res = await fetch(url, {
         method,
         headers: tenantHeaders(),
@@ -257,7 +256,7 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
     setError('');
     setRunResults(null);
     try {
-      const res = await fetch(`${API_BASE}/reports/${id}/run`, {
+      const res = await fetch(`/api/veska/reports/${id}/run`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({}),
@@ -547,7 +546,7 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
     setDeletingId(id);
     setError('');
     try {
-      await fetch(`${API_BASE}/reports/${id}`, {
+      await fetch(`/api/veska/reports/${id}`, {
         method: 'DELETE',
         headers: tenantHeaders(),
       });
@@ -564,7 +563,7 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
     setRunResults(null);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/reports/${id}/run`, {
+      const res = await fetch(`/api/veska/reports/${id}/run`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({}),

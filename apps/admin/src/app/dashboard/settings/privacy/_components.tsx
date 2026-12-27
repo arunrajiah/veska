@@ -12,7 +12,6 @@ import {
   Trash2,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 function apiHeaders(extra?: Record<string, string>) {
@@ -99,7 +98,7 @@ function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | '
   const fetchHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/export-request`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/privacy/export-request`, { headers: apiHeaders() });
       const d = (await res.json()) as ExportRequest[] | { data?: ExportRequest[] };
       setHistory(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -117,7 +116,7 @@ function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | '
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/export-request`, {
+      const res = await fetch(`/api/veska/privacy/export-request`, {
         method: 'POST',
         headers: apiHeaders(),
         body: JSON.stringify({ requestedBy: 'admin@demo.com', notes }),
@@ -286,7 +285,7 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
   const fetchHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/erasure-request`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/privacy/erasure-request`, { headers: apiHeaders() });
       const d = (await res.json()) as ErasureRequest[] | { data?: ErasureRequest[] };
       setHistory(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -308,7 +307,7 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
     }
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/erasure-request`, {
+      const res = await fetch(`/api/veska/privacy/erasure-request`, {
         method: 'POST',
         headers: apiHeaders(),
         body: JSON.stringify({ targetUserId, notes }),
@@ -509,7 +508,7 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
   const fetchSummary = useCallback(async () => {
     setSummaryLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/consent/summary`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/privacy/consent/summary`, { headers: apiHeaders() });
       const d = (await res.json()) as ConsentSummaryRow[] | { data?: ConsentSummaryRow[] };
       setSummary(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -522,7 +521,7 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
   const fetchLog = useCallback(async () => {
     setLogLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/consent`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/privacy/consent`, { headers: apiHeaders() });
       const d = (await res.json()) as ConsentRecord[] | { data?: ConsentRecord[] };
       setLog(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -541,7 +540,7 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/consent`, {
+      const res = await fetch(`/api/veska/privacy/consent`, {
         method: 'POST',
         headers: apiHeaders(),
         body: JSON.stringify({ userId, purpose, granted }),
@@ -777,7 +776,7 @@ function DataRetentionTab({
   const fetchPolicies = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/retention`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/privacy/retention`, { headers: apiHeaders() });
       const d = (await res.json()) as RetentionPolicy[] | { data?: RetentionPolicy[] };
       setPolicies(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -795,7 +794,7 @@ function DataRetentionTab({
     const next = { ...policy, autoDelete: !policy.autoDelete };
     setPolicies((p) => p.map((x) => (x.id === policy.id ? next : x)));
     try {
-      await fetch(`${API_BASE}/privacy/retention/${policy.id}`, {
+      await fetch(`/api/veska/privacy/retention/${policy.id}`, {
         method: 'PUT',
         headers: apiHeaders(),
         body: JSON.stringify({ autoDelete: next.autoDelete }),
@@ -809,7 +808,7 @@ function DataRetentionTab({
   async function deletePolicy(id: string) {
     setPolicies((p) => p.filter((x) => x.id !== id));
     try {
-      await fetch(`${API_BASE}/privacy/retention/${id}`, {
+      await fetch(`/api/veska/privacy/retention/${id}`, {
         method: 'DELETE',
         headers: apiHeaders(),
       });
@@ -824,7 +823,7 @@ function DataRetentionTab({
     e.preventDefault();
     setAdding(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/retention`, {
+      const res = await fetch(`/api/veska/privacy/retention`, {
         method: 'POST',
         headers: apiHeaders(),
         body: JSON.stringify({ entityType, retainDays: parseInt(retainDays, 10), autoDelete }),
@@ -848,7 +847,7 @@ function DataRetentionTab({
   async function handleEnforceNow() {
     setEnforcing(true);
     try {
-      const res = await fetch(`${API_BASE}/privacy/retention/enforce`, {
+      const res = await fetch(`/api/veska/privacy/retention/enforce`, {
         method: 'POST',
         headers: apiHeaders(),
       });

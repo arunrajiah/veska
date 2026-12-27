@@ -104,6 +104,7 @@ export function checkPermission(
 function matchesCapability(granted: Capability[], requested: Capability): boolean {
   const [reqResource, reqAction] = requested.split('.');
   return granted.some((cap) => {
+    if ((cap as string) === '*' || (cap as string) === '*.*') return true;
     const [grantedResource, grantedAction] = cap.split('.');
     if (grantedResource !== reqResource) return false;
     return grantedAction === '*' || grantedAction === reqAction;

@@ -1,64 +1,35 @@
-import { sql } from 'drizzle-orm';
-import type { Context, Next } from 'hono';
-import { sharedDb } from '../shared.js';
+import type { Context, MiddlewareHandler, Next } from 'hono';
 import type { SessionContext } from './session.js';
+import { requiredPermission, userCan } from '../lib/permissions.js';
 
-// Checks that the authenticated session user has the required permission for the tenant.
-// Reads userId and tenantId from the session set by requireSession() middleware.
+async function check(c: Context<{ Variables: SessionContext }>, permission: string): Promise<Response | null> {
+  const session = c.get('session');
+  if (!session) return c.json({ error: 'Unauthorized' }, 401);
+  let allowed = false;
+  try {
+    allowed = await userCan(session.tenantId, session.userId, permission);
+  } catch (err) {
+    // Fail closed: a permission lookup that errors is not a permission.
+    console.error('[rbac] permission lookup failed:', err);
+  }
+  return allowed ? null : c.json({ error: 'Insufficient permissions', required: permission }, 403);
+}
+
+/** Checks that the signed-in user holds `permission` in their tenant. */
 export function requirePermission(permission: string) {
   return async (c: Context<{ Variables: SessionContext }>, next: Next) => {
-    const session = c.get('session');
-    if (!session) {
-      return c.json({ error: 'Unauthorized' }, 401);
-    }
-
-    const userId = session.userId;
-    const tenantId = session.tenantId;
-
-    try {
-      const rows = await sharedDb.execute(sql`
-        SELECT r."capabilities"
-        FROM "userRoles" ur
-        JOIN "roles" r ON r."id" = ur."roleId"
-        JOIN "users" u ON u."id" = ur."userId"
-        WHERE u."id" = ${userId}::uuid
-          AND u."tenantId" = ${tenantId}
-          AND u."status" = 'active'
-      `);
-
-      const rowsArray: any[] = Array.isArray(rows) ? rows : (rows as any).rows ?? [];
-      const allPerms: string[] = rowsArray.flatMap(
-        (r: any) => (r.capabilities as string[]) ?? [],
-      );
-      const hasPermission = allPerms.includes('*') || allPerms.includes(permission);
-
-      if (!hasPermission) {
-        return c.json({ error: 'Insufficient permissions' }, 403);
-      }
-    } catch {
-      // If RBAC tables don't exist yet, allow only admins (users with '*' permission)
-      // through via a lightweight role-name check
-      try {
-        const adminCheck = await sharedDb.execute(sql`
-          SELECT r."name"
-          FROM "userRoles" ur
-          JOIN "roles" r ON r."id" = ur."roleId"
-          JOIN "users" u ON u."id" = ur."userId"
-          WHERE u."id" = ${userId}::uuid
-            AND u."tenantId" = ${tenantId}
-            AND u."status" = 'active'
-            AND r."name" = 'Admin'
-        `);
-        const adminRows = Array.isArray(adminCheck) ? adminCheck : (adminCheck as any).rows ?? [];
-        if (!adminRows.length) {
-          return c.json({ error: 'Insufficient permissions' }, 403);
-        }
-      } catch {
-        // If even the admin check fails (tables truly missing), block access
-        return c.json({ error: 'Insufficient permissions' }, 403);
-      }
-    }
-
+    const denied = await check(c, permission);
+    if (denied) return denied;
     await next();
   };
 }
+
+/** Applies ROUTE_POLICY to every API request. */
+export const enforceRoutePolicy: MiddlewareHandler<{ Variables: SessionContext }> = async (c, next) => {
+  const permission = requiredPermission(c.req.method, c.req.path);
+  if (permission) {
+    const denied = await check(c, permission);
+    if (denied) return denied;
+  }
+  await next();
+};

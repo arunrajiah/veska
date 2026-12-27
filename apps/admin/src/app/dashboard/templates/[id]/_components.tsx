@@ -4,7 +4,6 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ChevronRight, Eye, Printer } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(): HeadersInit {
   return {
@@ -63,7 +62,7 @@ export function TemplateDetailClient({ template, documents: initialDocs }: Props
     setRendering(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/document-templates/${template.id}/render`, {
+      const res = await fetch(`/api/veska/document-templates/${template.id}/render`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({ variables: varValues }),

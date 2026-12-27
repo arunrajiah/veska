@@ -1,7 +1,7 @@
+import { serverFetch } from '@/lib/api.js';
 import { cookies } from 'next/headers';
 import { AnalyticsClient } from './_components.js';
 
-const API_BASE = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 interface AnalyticsSummary {
   revenue30d?: number;
@@ -23,7 +23,7 @@ export default async function AnalyticsPage() {
   let summary: AnalyticsSummary = {};
 
   try {
-    const res = await fetch(`${API_BASE}/api/v1/analytics/summary`, {
+    const res = await serverFetch(`/api/v1/analytics/summary`, {
       cache: 'no-store',
       headers: {
         'X-Veska-Tenant-Id': tenantId,

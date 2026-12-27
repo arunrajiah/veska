@@ -1,6 +1,7 @@
 // CRM background jobs on the "crm" queue:
 //  - crm.run_sequences    every 5 minutes: run due sales-sequence steps
 //  - crm.rescore_contacts daily: refresh lead scores so engagement decay shows up
+//  - crm.sync_mailboxes   every 5 minutes, on its own "crm-mail" queue so slow mail servers never delay sequences
 //  - crm.daily_digest     daily: pipeline digest to channels routed for 'crm.daily_digest'
 
 import type { Job, Queue } from 'bullmq';
@@ -10,6 +11,7 @@ import { runDueEnrollments } from '../lib/sequence-runner.js';
 import { scoreAndPersist } from '../routes/crm-intel.js';
 import { buildDigest } from '../lib/crm-ai.js';
 import { notifyEvent } from '../lib/notify.js';
+import { syncDueMailboxes } from '../lib/mailbox.js';
 import { sharedDb } from '../shared.js';
 
 export const SEQUENCE_INTERVAL_MS = 5 * 60 * 1000;
@@ -26,6 +28,9 @@ export function registerSequenceWorker(queueService: QueueService): void {
       await queue?.add('crm.rescore_contacts', {}, { repeat: { every: 24 * 60 * 60 * 1000 }, jobId: 'crm-rescore-repeatable' });
       // 03:00 UTC is morning across Asia and Europe, before the US day starts.
       await queue?.add('crm.daily_digest', {}, { repeat: { pattern: '0 3 * * *' }, jobId: 'crm-digest-repeatable' });
+      const mail: Queue | undefined =
+        typeof svc.getQueue === 'function' ? (svc.getQueue('crm-mail') as Queue) : (svc.queues?.get('crm-mail') as Queue | undefined);
+      await mail?.add('crm.sync_mailboxes', {}, { repeat: { every: SEQUENCE_INTERVAL_MS }, jobId: 'crm-mail-repeatable' });
     } catch (err) {
       console.warn('[SequenceWorker] Could not register repeatable job:', err);
     }
@@ -63,5 +68,14 @@ export function registerSequenceWorker(queueService: QueueService): void {
       }
     },
     1, // one runner at a time; claims are also lease-protected
+  );
+
+  queueService.registerWorker(
+    'crm-mail',
+    async () => {
+      const r = await syncDueMailboxes();
+      if (r.logged || r.failed) console.info('[MailboxSync]', JSON.stringify(r));
+    },
+    1,
   );
 }

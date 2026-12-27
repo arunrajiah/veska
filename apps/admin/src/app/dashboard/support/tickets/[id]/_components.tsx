@@ -1,5 +1,6 @@
 'use client';
 
+import { LocalTime } from '@/components/local-time';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sparkles, MessageSquare } from 'lucide-react';
@@ -18,6 +19,7 @@ function apiHeaders() {
 const STATUS_COLORS: Record<string, string> = {
   open: 'bg-blue-100 text-blue-700',
   in_progress: 'bg-yellow-100 text-yellow-700',
+  waiting_customer: 'bg-violet-100 text-violet-700',
   resolved: 'bg-green-100 text-green-700',
   closed: 'bg-gray-100 text-gray-500',
 };
@@ -26,6 +28,7 @@ const PRIORITY_COLORS: Record<string, string> = {
   low: 'bg-gray-100 text-gray-500',
   medium: 'bg-blue-100 text-blue-600',
   high: 'bg-orange-100 text-orange-700',
+  urgent: 'bg-red-100 text-red-700',
   critical: 'bg-red-100 text-red-700',
 };
 
@@ -40,6 +43,10 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
   const [resSaving, setResSaving] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+
+  const [reply, setReply] = useState('');
+  const [replying, setReplying] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   const d = ticket.data;
 
@@ -84,6 +91,34 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
     }
   }
 
+  async function sendReply() {
+    setReplying(true);
+    setReplyError(null);
+    try {
+      const res = await fetch(`/api/veska/support/tickets/${ticket.id}/reply`, {
+        method: 'POST',
+        headers: apiHeaders(),
+        body: JSON.stringify({ message: reply.trim() }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+        setReplyError(typeof body.error === 'string' ? body.error : 'The reply could not be sent.');
+        return;
+      }
+      const sent = { from: 'team' as const, text: reply.trim(), at: new Date().toISOString() };
+      setTicket((prev) => ({
+        ...prev,
+        data: { ...prev.data, status: 'waiting_customer', messages: [...(prev.data.messages ?? []), sent] },
+      }));
+      setStatusValue('waiting_customer');
+      setReply('');
+    } catch {
+      setReplyError('The reply could not be sent.');
+    } finally {
+      setReplying(false);
+    }
+  }
+
   async function runAiSummarize() {
     setAiLoading(true);
     try {
@@ -114,7 +149,7 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
         </a>
         <span>/</span>
         <span className="text-gray-600 font-mono">
-          {d.ticketNumber ?? ticket.id.slice(0, 8).toUpperCase()}
+          {d.ticket_number ?? d.ticketNumber ?? ticket.id.slice(0, 8).toUpperCase()}
         </span>
       </div>
 
@@ -123,7 +158,7 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
         <div>
           <div className="flex items-center gap-2 mb-2 flex-wrap">
             <span className="font-mono text-sm bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-              #{d.ticketNumber ?? ticket.id.slice(0, 8).toUpperCase()}
+              #{d.ticket_number ?? d.ticketNumber ?? ticket.id.slice(0, 8).toUpperCase()}
             </span>
             <span
               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium capitalize ${PRIORITY_COLORS[d.priority ?? 'medium'] ?? 'bg-gray-100 text-gray-600'}`}
@@ -206,8 +241,41 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
                 Replies
               </h2>
             </div>
-            <div className="px-5 py-4">
-              <p className="text-sm text-gray-400 italic text-center py-4">No replies yet.</p>
+            <div className="px-5 py-4 space-y-3">
+              {!d.messages?.length && (
+                <p className="text-sm text-gray-400 italic text-center py-4">No replies yet.</p>
+              )}
+              {d.messages?.map((m, i) => (
+                <div
+                  key={`${m.at}-${i}`}
+                  className={`max-w-[85%] rounded-lg px-4 py-2.5 ${m.from === 'team' ? 'ml-auto bg-gray-900 text-white' : 'bg-gray-100 text-gray-800'}`}
+                >
+                  <p className="text-sm whitespace-pre-wrap break-words">{m.text}</p>
+                  <p className="text-[11px] mt-1 opacity-60">
+                    {m.from === 'team' ? 'Your team' : (m.name ?? 'Customer')}, <LocalTime value={m.at} />
+                  </p>
+                </div>
+              ))}
+              <textarea
+                value={reply}
+                onChange={(e) => setReply(e.target.value)}
+                rows={3}
+                aria-label="Reply to the customer"
+                placeholder={`Reply by ${d.channel ?? 'email'}`}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 resize-none"
+              />
+              {replyError && (
+                <p role="alert" className="text-xs text-red-700">
+                  {replyError}
+                </p>
+              )}
+              <button
+                onClick={() => void sendReply()}
+                disabled={replying || !reply.trim()}
+                className="bg-gray-900 text-white text-sm px-4 py-2 rounded-lg hover:bg-gray-700 disabled:opacity-50 transition-colors"
+              >
+                {replying ? 'Sending...' : 'Send reply'}
+              </button>
             </div>
           </div>
         </div>
@@ -224,11 +292,11 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
               { label: 'Category', value: d.category ?? '—' },
               {
                 label: 'Created',
-                value: d.createdAt ? new Date(d.createdAt).toLocaleString() : '—',
+                value: <LocalTime value={ticket.createdAt} />,
               },
               {
                 label: 'Updated',
-                value: d.updatedAt ? new Date(d.updatedAt).toLocaleString() : '—',
+                value: <LocalTime value={ticket.updatedAt} />,
               },
             ].map(({ label, value }) => (
               <div key={label}>
@@ -250,6 +318,7 @@ export function TicketDetailClient({ ticket: initial }: { ticket: TicketDetail }
             >
               <option value="open">Open</option>
               <option value="in_progress">In Progress</option>
+              <option value="waiting_customer">Waiting for customer</option>
               <option value="resolved">Resolved</option>
               <option value="closed">Closed</option>
             </select>

@@ -71,7 +71,7 @@ export function TicketRow({ ticket, selected, onClick }: TicketRowProps) {
               title={`Priority: ${priority}`}
             />
             <span className="text-sm font-medium text-gray-900 truncate">
-              {d.subject ?? d.ticketNumber ?? ticket.id.slice(0, 8)}
+              {d.subject ?? d.ticket_number ?? ticket.id.slice(0, 8)}
             </span>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -90,7 +90,7 @@ export function TicketRow({ ticket, selected, onClick }: TicketRowProps) {
           </div>
         </div>
         {/* Time */}
-        <span className="text-xs text-gray-400 flex-shrink-0 mt-0.5">{timeAgo(d.createdAt)}</span>
+        <span className="text-xs text-gray-400 flex-shrink-0 mt-0.5">{timeAgo(ticket.createdAt)}</span>
       </div>
     </button>
   );

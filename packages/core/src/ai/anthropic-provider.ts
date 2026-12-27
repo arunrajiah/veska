@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type {
   LLMProvider,
+  CompletionMessage,
   CompletionParams,
   CompletionResult,
   CompletionChunk,
@@ -11,6 +12,18 @@ export interface AnthropicProviderConfig {
   apiKey: string;
   defaultModel?: string;
   defaultOpusModel?: string;
+}
+
+function toAnthropicMessage(m: CompletionMessage): Anthropic.MessageParam {
+  if (!m.toolCalls?.length && !m.toolResults?.length) return { role: m.role, content: m.content };
+  const blocks: Array<Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam | Anthropic.ToolResultBlockParam> = [];
+  // Tool results have to come first in the turn that answers a tool call.
+  for (const r of m.toolResults ?? []) {
+    blocks.push({ type: 'tool_result', tool_use_id: r.toolUseId, content: r.content, ...(r.isError ? { is_error: true } : {}) });
+  }
+  if (m.content) blocks.push({ type: 'text', text: m.content });
+  for (const t of m.toolCalls ?? []) blocks.push({ type: 'tool_use', id: t.id, name: t.name, input: t.input });
+  return { role: m.role, content: blocks };
 }
 
 export class AnthropicProvider implements LLMProvider {
@@ -37,10 +50,7 @@ export class AnthropicProvider implements LLMProvider {
       model,
       max_tokens: params.maxTokens ?? 8096,
       system: params.system,
-      messages: params.messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
+      messages: params.messages.map(toAnthropicMessage),
       tools: tools && tools.length > 0 ? tools : undefined,
       ...(params.thinking
         ? { thinking: { type: 'enabled', budget_tokens: params.thinking.budgetTokens } }
@@ -82,7 +92,7 @@ export class AnthropicProvider implements LLMProvider {
       model,
       max_tokens: params.maxTokens ?? 8096,
       system: params.system,
-      messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: params.messages.map(toAnthropicMessage),
       tools: tools && tools.length > 0 ? tools : undefined,
     });
 

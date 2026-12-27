@@ -3,8 +3,10 @@ import { SupportClient } from './_client.js';
 
 export interface Ticket {
   id: string;
+  createdAt?: string;
+  updatedAt?: string;
   data: {
-    ticketNumber?: string;
+    ticket_number?: string;
     subject?: string;
     description?: string;
     status?: 'open' | 'in_progress' | 'waiting_customer' | 'resolved' | 'closed';
@@ -14,8 +16,6 @@ export interface Ticket {
     contactEmail?: string;
     assignedTo?: string;
     assignee_id?: string;
-    createdAt?: string;
-    updatedAt?: string;
   };
 }
 

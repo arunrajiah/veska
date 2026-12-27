@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api.js';
+import { apiFetch, serverFetch } from '@/lib/api.js';
 import Link from 'next/link';
 import { Lock, Plus, Eye, Trash2 } from 'lucide-react';
 import { revalidatePath } from 'next/cache';
@@ -24,13 +24,12 @@ async function getRoles(): Promise<Role[]> {
 async function seedSystemRoles() {
   'use server';
   try {
-    await fetch(
-      (process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-        '/api/v1/roles/seed',
+    await serverFetch(
+      '/api/v1/roles/seed',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenantId: 'demo' }),
+        body: '{}',
       },
     );
   } catch {

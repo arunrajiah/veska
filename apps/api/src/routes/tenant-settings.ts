@@ -2,37 +2,14 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import * as crypto from 'node:crypto';
 import * as net from 'node:net';
 import { sharedDb } from '../shared.js';
+import { encryptSecret } from '../lib/secrets.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 
 export const tenantSettingsRouter = new Hono<{ Variables: TenantContext }>();
 
 // ── Helpers ───────────────────────────────────────────────────
-
-const ENCRYPTION_KEY = () => {
-  const raw = process.env['SETTINGS_ENCRYPTION_KEY'] ?? 'veska-dev-key-32chars-padding!!';
-  return Buffer.from(raw.slice(0, 32));
-};
-
-function encryptPassword(plaintext: string): string {
-  const key = ENCRYPTION_KEY();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${iv.toString('hex')}:${tag.toString('hex')}:${ciphertext.toString('hex')}`;
-}
-
-function decryptPassword(encrypted: string): string {
-  const key = ENCRYPTION_KEY();
-  const [ivHex, tagHex, cipherHex] = encrypted.split(':');
-  if (!ivHex || !tagHex || !cipherHex) throw new Error('Invalid encrypted value');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
-  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-  return decipher.update(cipherHex, 'hex', 'utf8') + decipher.final('utf8');
-}
 
 const DEFAULT_SETTINGS = {
   tenantId: '',
@@ -122,7 +99,7 @@ export async function upsertSettings(
   // Compute encrypted password if provided
   let smtpPassEncrypted: string | null | undefined = undefined;
   if ('smtpPass' in body) {
-    smtpPassEncrypted = body.smtpPass ? encryptPassword(body.smtpPass) : null;
+    smtpPassEncrypted = body.smtpPass ? encryptSecret(body.smtpPass) : null;
   }
 
   const enabledModulesJson =
@@ -177,7 +154,7 @@ export async function upsertSettings(
       ${smtpPassEncrypted ?? null},
       ${body.smtpFromName ?? null},
       ${body.smtpFromEmail ?? null},
-      ${enabledModulesJson ? sql.raw(`'${enabledModulesJson}'::jsonb`) : sql`'["crm","finance","hr","inventory","projects"]'::jsonb`},
+      ${enabledModulesJson ?? '["crm","finance","hr","inventory","projects"]'}::jsonb,
       now()
     )
     ON CONFLICT ("tenantId") DO UPDATE SET
@@ -191,13 +168,13 @@ export async function upsertSettings(
       "logoUrl"           = CASE WHEN ${body.logoUrl !== undefined} THEN EXCLUDED."logoUrl"       ELSE "tenantSettings"."logoUrl" END,
       "website"           = CASE WHEN ${body.website !== undefined} THEN EXCLUDED."website"       ELSE "tenantSettings"."website" END,
       "taxId"             = CASE WHEN ${body.taxId !== undefined} THEN EXCLUDED."taxId"           ELSE "tenantSettings"."taxId" END,
-      timezone            = COALESCE(EXCLUDED.timezone,            "tenantSettings".timezone),
-      currency            = COALESCE(EXCLUDED.currency,            "tenantSettings".currency),
-      "dateFormat"        = COALESCE(EXCLUDED."dateFormat",        "tenantSettings"."dateFormat"),
-      "primaryColor"      = COALESCE(EXCLUDED."primaryColor",      "tenantSettings"."primaryColor"),
-      "accentColor"       = COALESCE(EXCLUDED."accentColor",       "tenantSettings"."accentColor"),
+      timezone            = CASE WHEN ${body.timezone !== undefined} THEN EXCLUDED.timezone ELSE "tenantSettings".timezone END,
+      currency            = CASE WHEN ${body.currency !== undefined} THEN EXCLUDED.currency ELSE "tenantSettings".currency END,
+      "dateFormat"        = CASE WHEN ${body.dateFormat !== undefined} THEN EXCLUDED."dateFormat" ELSE "tenantSettings"."dateFormat" END,
+      "primaryColor"      = CASE WHEN ${body.primaryColor !== undefined} THEN EXCLUDED."primaryColor" ELSE "tenantSettings"."primaryColor" END,
+      "accentColor"       = CASE WHEN ${body.accentColor !== undefined} THEN EXCLUDED."accentColor" ELSE "tenantSettings"."accentColor" END,
       "smtpHost"          = CASE WHEN ${body.smtpHost !== undefined} THEN EXCLUDED."smtpHost"     ELSE "tenantSettings"."smtpHost" END,
-      "smtpPort"          = COALESCE(EXCLUDED."smtpPort",          "tenantSettings"."smtpPort"),
+      "smtpPort"          = CASE WHEN ${body.smtpPort !== undefined} THEN EXCLUDED."smtpPort" ELSE "tenantSettings"."smtpPort" END,
       "smtpUser"          = CASE WHEN ${body.smtpUser !== undefined} THEN EXCLUDED."smtpUser"     ELSE "tenantSettings"."smtpUser" END,
       "smtpPassEncrypted" = CASE WHEN ${smtpPassEncrypted !== undefined} THEN EXCLUDED."smtpPassEncrypted" ELSE "tenantSettings"."smtpPassEncrypted" END,
       "smtpFromName"      = CASE WHEN ${body.smtpFromName !== undefined} THEN EXCLUDED."smtpFromName" ELSE "tenantSettings"."smtpFromName" END,

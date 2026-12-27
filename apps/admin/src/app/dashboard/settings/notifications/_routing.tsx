@@ -64,8 +64,7 @@ export default function RoutingTable({
 
     try {
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-          '/api/v1/notification-channels/routes',
+        '/api/veska/notification-channels/routes',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -89,7 +88,7 @@ export default function RoutingTable({
 
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/notification-channels/routes/${routeId}`,
+        `/api/veska/notification-channels/routes/${routeId}`,
         {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },

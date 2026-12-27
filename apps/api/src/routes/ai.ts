@@ -1,15 +1,26 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
-import type { CompletionMessage } from '@veska/core';
-import { AIUsageService, maskPII, unmaskPII } from '@veska/core';
+import { AIUsageService } from '@veska/core';
+import type { Context } from 'hono';
 import { aiLimit } from '../lib/rate-limiters.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import type { SessionContext } from '../middleware/session.js';
+import { runAgent } from '../lib/agent.js';
 import { sharedLlm, sharedQueueService } from '../shared.js';
 
-// LLMMessage is an alias for CompletionMessage (role + content)
-type LLMMessage = CompletionMessage;
+type Vars = { Variables: TenantContext & SessionContext };
 
-export const aiRouter = new Hono<{ Variables: TenantContext }>();
+export const aiRouter = new Hono<Vars>();
+
+/** Conversations are private to the person who had them. */
+async function ownConversation(c: Context<Vars>, conversationId: string): Promise<boolean> {
+  const { db, tenantId } = c.get('tenantCtx');
+  const found = await db.execute(sql`
+    SELECT 1 FROM "aiConversations"
+    WHERE id::text = ${conversationId} AND "tenantId" = ${tenantId} AND "userId" = ${c.get('userId')}
+  `);
+  return found.rows.length > 0;
+}
 
 // ── POST /insights — AI-generated KPI insights ────────────────
 
@@ -221,7 +232,7 @@ aiRouter.get('/conversations', async (c) => {
   const rows = await db.execute(sql`
     SELECT id, "tenantId", title, "createdAt", "updatedAt"
     FROM "aiConversations"
-    WHERE "tenantId" = ${tenantId}
+    WHERE "tenantId" = ${tenantId} AND "userId" = ${c.get('userId')}
     ORDER BY "updatedAt" DESC
   `);
 
@@ -236,8 +247,8 @@ aiRouter.post('/conversations', async (c) => {
   const title = body.title ?? null;
 
   const rows = await db.execute(sql`
-    INSERT INTO "aiConversations" ("tenantId", "title")
-    VALUES (${tenantId}, ${title})
+    INSERT INTO "aiConversations" ("tenantId", "title", "userId")
+    VALUES (${tenantId}, ${title}, ${c.get('userId')})
     RETURNING id, "tenantId", title, "createdAt", "updatedAt"
   `);
 
@@ -247,16 +258,10 @@ aiRouter.post('/conversations', async (c) => {
 // ── GET /conversations/:id/messages ───────────────────────────
 
 aiRouter.get('/conversations/:id/messages', async (c) => {
-  const { db, tenantId } = c.get('tenantCtx');
+  const { db } = c.get('tenantCtx');
   const conversationId = c.req.param('id');
 
-  // Verify conversation belongs to tenant
-  const conv = await db.execute(sql`
-    SELECT id FROM "aiConversations"
-    WHERE id = ${conversationId}::uuid AND "tenantId" = ${tenantId}
-  `);
-
-  if (!conv.rows.length) {
+  if (!(await ownConversation(c, conversationId))) {
     return c.json({ error: 'Conversation not found' }, 404);
   }
 
@@ -273,140 +278,21 @@ aiRouter.get('/conversations/:id/messages', async (c) => {
 // ── POST /conversations/:id/chat — send message + AI response ─
 
 aiRouter.post('/conversations/:id/chat', async (c) => {
-  const { db, tenantId } = c.get('tenantCtx');
+  const { tenantId } = c.get('tenantCtx');
   const conversationId = c.req.param('id');
+  const body = await c.req.json<{ message?: string }>().catch(() => ({ message: '' }));
+  const message = String(body.message ?? '').trim();
+  if (!message) return c.json({ error: 'message is required' }, 400);
+  if (message.length > 10_000) return c.json({ error: 'The message is too long' }, 400);
+  if (!(await ownConversation(c, conversationId))) return c.json({ error: 'Conversation not found' }, 404);
 
-  const body = await c.req.json<{ message: string }>().catch(() => ({ message: '' }));
-  const userMessage = body.message?.trim();
-
-  if (!userMessage) {
-    return c.json({ error: 'message is required' }, 400);
-  }
-
-  // Verify conversation belongs to tenant
-  const conv = await db.execute(sql`
-    SELECT id FROM "aiConversations"
-    WHERE id = ${conversationId}::uuid AND "tenantId" = ${tenantId}
-  `);
-
-  if (!conv.rows.length) {
-    return c.json({ error: 'Conversation not found' }, 404);
-  }
-
-  // Load conversation history
-  const historyRows = await db.execute(sql`
-    SELECT role, content
-    FROM "aiMessages"
-    WHERE "conversationId" = ${conversationId}::uuid
-    ORDER BY "createdAt" ASC
-  `);
-
-  const history: LLMMessage[] = (historyRows.rows as Array<{ role: string; content: string }>).map(
-    (row) => ({
-      role: row.role as 'user' | 'assistant',
-      content: row.content,
-    }),
-  );
-
-  // Check for API key — return mock if not configured
-  if (!process.env['ANTHROPIC_API_KEY']) {
-    // Save user message
-    await db.execute(sql`
-      INSERT INTO "aiMessages" ("conversationId", role, content, "toolsUsed")
-      VALUES (${conversationId}::uuid, 'user', ${userMessage}, '{}')
-    `);
-
-    const mockAnswer = 'AI responses require ANTHROPIC_API_KEY to be configured.';
-
-    // Save assistant response
-    await db.execute(sql`
-      INSERT INTO "aiMessages" ("conversationId", role, content, "toolsUsed")
-      VALUES (${conversationId}::uuid, 'assistant', ${mockAnswer}, '{}')
-    `);
-
-    // Update conversation timestamp
-    await db.execute(sql`
-      UPDATE "aiConversations" SET "updatedAt" = now() WHERE id = ${conversationId}::uuid
-    `);
-
-    return c.json({ answer: mockAnswer, toolsUsed: [], conversationId });
-  }
-
-  // Mask PII before sending to the agent — store the ORIGINAL in the DB
-  const { masked: maskedUserMessage, mappings: piiMappings } = maskPII(userMessage);
-  const piiDetected = Object.keys(piiMappings).length > 0;
-
-  // Also mask PII in history messages
-  const maskedHistory: LLMMessage[] = history.map((msg) => {
-    const { masked } = maskPII(msg.content);
-    return { role: msg.role, content: masked };
-  });
-
-  // Run the LLM with the masked message and masked history
-  const agentSystem =
-    'You are the Veska Action Agent. You help users accomplish tasks by reading and writing business data. ' +
-    'Respond concisely — this is a chat interface. Never assume; ask for confirmation before irreversible actions.';
-
-  const agentMessages: LLMMessage[] = [
-    ...maskedHistory,
-    { role: 'user', content: maskedUserMessage },
-  ];
-
-  let answer: string;
-  let toolsUsed: string[];
-
-  const chatStart = Date.now();
   try {
-    const result = await sharedLlm.complete({
-      system: agentSystem,
-      messages: agentMessages,
-      maxTokens: 2048,
-    });
-    // Unmask PII in the AI response so the UI sees real values
-    answer = unmaskPII(result.content, piiMappings);
-    toolsUsed = result.toolCalls.map((tc) => tc.name);
+    const reply = await runAgent({ tenantId, userId: c.get('userId'), conversationId, message });
+    return c.json({ ...reply, conversationId });
   } catch (err) {
-    return c.json({ error: `Agent error: ${String(err)}` }, 500);
+    console.error('[ai/chat]', err);
+    return c.json({ error: 'The assistant could not answer. Check that an AI provider is configured and reachable.' }, 502);
   }
-  const chatDuration = Date.now() - chatStart;
-
-  // Fire-and-forget usage log (includes piiDetected flag)
-  await new AIUsageService(db)
-    .log({
-      tenantId,
-      userId: c.get('tenantCtx').identityId,
-      sessionId: conversationId,
-      feature: 'action_agent',
-      model: process.env['ANTHROPIC_MODEL'] ?? process.env['OLLAMA_MODEL'] ?? 'claude-sonnet-4-5',
-      promptTokens: 0,
-      completionTokens: 0,
-      durationMs: chatDuration,
-      toolsUsed,
-      requestSummary: userMessage.slice(0, 100),
-      isLocal: ['ollama', 'local'].includes(process.env['LLM_PROVIDER'] ?? ''),
-      metadata: { piiDetected },
-    })
-    .catch(() => {});
-
-  // Save ORIGINAL (unmasked) user message in the DB
-  await db.execute(sql`
-    INSERT INTO "aiMessages" ("conversationId", role, content, "toolsUsed")
-    VALUES (${conversationId}::uuid, 'user', ${userMessage}, '{}')
-  `);
-
-  // Save assistant response
-  const toolsArray = `{${toolsUsed.map((t) => `"${t}"`).join(',')}}`;
-  await db.execute(sql`
-    INSERT INTO "aiMessages" ("conversationId", role, content, "toolsUsed")
-    VALUES (${conversationId}::uuid, 'assistant', ${answer}, ${toolsArray}::text[])
-  `);
-
-  // Update conversation timestamp
-  await db.execute(sql`
-    UPDATE "aiConversations" SET "updatedAt" = now() WHERE id = ${conversationId}::uuid
-  `);
-
-  return c.json({ answer, toolsUsed, conversationId });
 });
 
 // ── GET /usage/summary — AI usage analytics ───────────────────
@@ -455,15 +341,10 @@ aiRouter.get('/provider-info', async (c) => {
 // ── DELETE /conversations/:id ─────────────────────────────────
 
 aiRouter.delete('/conversations/:id', async (c) => {
-  const { db, tenantId } = c.get('tenantCtx');
+  const { db } = c.get('tenantCtx');
   const conversationId = c.req.param('id');
 
-  const conv = await db.execute(sql`
-    SELECT id FROM "aiConversations"
-    WHERE id = ${conversationId}::uuid AND "tenantId" = ${tenantId}
-  `);
-
-  if (!conv.rows.length) {
+  if (!(await ownConversation(c, conversationId))) {
     return c.json({ error: 'Conversation not found' }, 404);
   }
 

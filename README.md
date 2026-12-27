@@ -96,9 +96,9 @@ Once configured, almost nobody logs in. Employees, customers, and vendors intera
 Under the hood it is not a thin wrapper around a chat model:
 
 - **Real double-entry accounting** — an immutable ledger, invoices, expenses, budgets, recurring billing
-- **An AI action agent with 30 ERP tools** — create invoices, approve expenses, search contacts, forecast revenue — every action audit-logged with the AI's reasoning trace
+- **An AI action agent that works on your real data** — finds and updates contacts, deals, tickets, invoices and more, with the permissions of the person asking, and asks before it sends or deletes anything
 - **Multi-tenant by design** — every request is scoped to the tenant on its session, capability-based RBAC, TOTP 2FA
-- **A workflow engine** — triggers on any entity event, with approvals routed to Slack/Email
+- **A workflow engine** — starts on record changes, schedules, webhooks or by hand, with approval steps
 - **A plugin SDK** — Stripe, QuickBooks, Shopify, Xero, and Google Calendar plugins ship in-repo
 
 ## Screenshots

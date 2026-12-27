@@ -12,7 +12,7 @@
 # AI features need ANTHROPIC_API_KEY (or a local Ollama); everything else works
 # without it. Configure through a .env file next to this compose file; see
 # .env.example in the repo for every option. For real deployments set
-# POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, JWT_SECRET, and MAGIC_LINK_SECRET.
+# POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, and MAGIC_LINK_SECRET.
 #
 # Pin a release with VESKA_TAG (default: latest), e.g. VESKA_TAG=v0.2.0.
 
@@ -97,9 +97,12 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       NODE_ENV: production
       PORT: 3001
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
       # The default passes the 32-char minimum so a bare `up` works; set your own for real use.
-      MAGIC_LINK_SECRET: ${MAGIC_LINK_SECRET:-insecure-default-magic-link-secret-change-me}
+      MAGIC_LINK_SECRET: ${MAGIC_LINK_SECRET:?Set MAGIC_LINK_SECRET in .env (openssl rand -hex 32)}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+      ALLOW_PRIVATE_WEBHOOKS: ${ALLOW_PRIVATE_WEBHOOKS:-false}
       MAGIC_LINK_BASE_URL: ${MAGIC_LINK_BASE_URL:-http://localhost:3000}
       STORAGE_PROVIDER: local
       UPLOAD_DIR: /app/uploads

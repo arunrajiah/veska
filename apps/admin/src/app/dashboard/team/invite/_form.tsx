@@ -1,8 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Copy, CheckCheck } from 'lucide-react';
+import { apiRequest } from '@/lib/api-client';
+
+interface InviteResult {
+  name: string;
+  inviteUrl: string;
+  emailed: boolean;
+}
 
 export default function InviteForm() {
   const router = useRouter();
@@ -10,29 +17,30 @@ export default function InviteForm() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [inviteResult, setInviteResult] = useState<{ name: string; token: string } | null>(null);
+  const [inviteResult, setInviteResult] = useState<InviteResult | null>(null);
+  const [roles, setRoles] = useState<Array<{ id: string; name: string }>>([]);
+  const [roleId, setRoleId] = useState('');
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    void apiRequest('roles')
+      .then((r) => (r.ok ? r.json() : { roles: [] }))
+      .then((d: { roles?: Array<{ id: string; name: string }> }) => setRoles(d.roles ?? []))
+      .catch(() => undefined);
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/users',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tenantId: 'demo', name, email }),
-        },
-      );
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.message ?? 'Failed to invite user');
-      }
-      const data = await res.json();
-      const token = data.inviteToken ?? data.user?.inviteToken ?? data.token ?? '';
-      setInviteResult({ name, token });
+      const res = await apiRequest('users', {
+        method: 'POST',
+        body: JSON.stringify({ name, email, roleId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<InviteResult> & { error?: string };
+      if (!res.ok || !data.inviteUrl) throw new Error(data.error ?? 'Could not create the invite');
+      setInviteResult({ name, inviteUrl: data.inviteUrl, emailed: Boolean(data.emailed) });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
@@ -42,22 +50,22 @@ export default function InviteForm() {
 
   async function handleCopy() {
     if (!inviteResult) return;
-    const link = `/accept-invite?token=${inviteResult.token}`;
-    await navigator.clipboard.writeText(link);
+    await navigator.clipboard.writeText(inviteResult.inviteUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
 
   if (inviteResult) {
-    const link = `/accept-invite?token=${inviteResult.token}`;
     return (
       <div className="space-y-4">
         <div className="bg-green-50 border border-green-200 rounded-lg p-4">
           <p className="text-sm text-green-800 font-medium mb-2">
-            Invitation created! Share this invite link with {inviteResult.name}:
+            {inviteResult.emailed
+              ? `Invitation emailed. You can also share this link with ${inviteResult.name}:`
+              : `Email is not set up, so nothing was sent. Share this link with ${inviteResult.name}:`}
           </p>
           <div className="flex items-center gap-2 bg-white border border-green-200 rounded px-3 py-2">
-            <code className="text-xs text-gray-700 flex-1 break-all">{link}</code>
+            <code className="text-xs text-gray-700 flex-1 break-all">{inviteResult.inviteUrl}</code>
             <button
               onClick={handleCopy}
               className="flex-shrink-0 text-green-700 hover:text-green-900 transition-colors"
@@ -112,6 +120,25 @@ export default function InviteForm() {
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
           placeholder="jane@example.com"
         />
+      </div>
+      <div>
+        <label htmlFor="invite-role" className="block text-sm font-medium text-gray-700 mb-1">
+          Role <span className="text-red-500">*</span>
+        </label>
+        <select
+          id="invite-role"
+          required
+          value={roleId}
+          onChange={(e) => setRoleId(e.target.value)}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+        >
+          <option value="">Select a role</option>
+          {roles.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
       </div>
       <div className="flex items-center gap-3 pt-2">
         <button

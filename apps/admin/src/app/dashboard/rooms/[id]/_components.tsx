@@ -13,7 +13,6 @@ import {
   Clock,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(): HeadersInit {
   return {
@@ -116,7 +115,7 @@ function QuickBookingForm({
         attendeeCount: form.attendeeCount ? parseInt(form.attendeeCount) : undefined,
         notes: form.notes || undefined,
       };
-      const res = await fetch(`${API_BASE}/rooms/${roomId}/bookings`, {
+      const res = await fetch(`/api/veska/rooms/${roomId}/bookings`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify(body),
@@ -219,7 +218,7 @@ export function RoomDetailClient({
     async (d: string) => {
       setLoading(true);
       try {
-        const res = await fetch(`${API_BASE}/rooms/${roomId}/bookings?date=${d}`, {
+        const res = await fetch(`/api/veska/rooms/${roomId}/bookings?date=${d}`, {
           headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
         });
         if (res.ok) {
@@ -252,7 +251,7 @@ export function RoomDetailClient({
 
   async function cancelBooking(id: string) {
     try {
-      await fetch(`${API_BASE}/rooms/${roomId}/bookings/${id}`, {
+      await fetch(`/api/veska/rooms/${roomId}/bookings/${id}`, {
         method: 'DELETE',
         headers: tenantHeaders(),
       });

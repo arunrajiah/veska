@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/api.js';
 import Link from 'next/link';
 import { Mail, Hash, Globe, Plus, Pencil } from 'lucide-react';
 import DeleteChannelButton from './_delete-button';
@@ -21,8 +22,8 @@ const TENANT_ID = 'demo';
 
 async function fetchChannels(): Promise<Channel[]> {
   try {
-    const res = await fetch(
-      `${process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/notification-channels/channels?tenantId=${TENANT_ID}`,
+    const res = await serverFetch(
+      `/api/v1/notification-channels/channels?tenantId=${TENANT_ID}`,
       { cache: 'no-store' },
     );
     if (!res.ok) return [];
@@ -35,8 +36,8 @@ async function fetchChannels(): Promise<Channel[]> {
 
 async function fetchRoutes(): Promise<Route[]> {
   try {
-    const res = await fetch(
-      `${process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/notification-channels/routes?tenantId=${TENANT_ID}`,
+    const res = await serverFetch(
+      `/api/v1/notification-channels/routes?tenantId=${TENANT_ID}`,
       { cache: 'no-store' },
     );
     if (!res.ok) return [];

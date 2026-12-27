@@ -1,7 +1,7 @@
 'use client';
 
 import { VeskaMark } from '@/components/veska-mark.js';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Eye, EyeOff, Smartphone } from 'lucide-react';
@@ -35,6 +35,16 @@ export function LoginClient() {
     setToast(msg);
     setTimeout(() => setToast(''), 3500);
   }
+
+  // A fresh installation has nobody to sign in as, so start by creating the first admin.
+  useEffect(() => {
+    void fetch(`${API_BASE}/auth/setup`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { needed?: boolean } | null) => {
+        if (d?.needed) router.replace('/welcome' as any);
+      })
+      .catch(() => undefined);
+  }, [router]);
 
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault();

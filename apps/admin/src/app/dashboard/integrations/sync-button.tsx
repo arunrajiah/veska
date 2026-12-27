@@ -11,9 +11,8 @@ export default function SyncButton({ integrationName }: { integrationName: strin
     setSyncing(true);
     setStatus('idle');
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
       const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
-      const res = await fetch(`${apiUrl}/api/v1/integrations/${integrationName}/sync`, {
+      const res = await fetch(`/api/veska/integrations/${integrationName}/sync`, {
         method: 'POST',
         headers: { 'X-Veska-Tenant-Id': tenantId },
       });

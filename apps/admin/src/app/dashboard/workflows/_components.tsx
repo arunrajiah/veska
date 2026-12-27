@@ -1,5 +1,6 @@
 'use client';
 
+import { LocalTime } from '@/components/local-time';
 import { useState, useCallback } from 'react';
 import {
   Zap,
@@ -20,7 +21,6 @@ import {
   ArrowDown,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_HEADERS = {
   'Content-Type': 'application/json',
   'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
@@ -38,12 +38,14 @@ export interface Workflow {
   trigger?: WorkflowTrigger | undefined;
   conditions?: WorkflowCondition[] | undefined;
   actions?: WorkflowAction[] | undefined;
+  webhookUrl?: string | undefined;
   lastRunAt?: string | undefined;
   createdAt?: string | undefined;
 }
 
 interface WorkflowTrigger {
-  type: 'entity_created' | 'entity_updated' | 'schedule' | 'webhook' | 'manual';
+  type: 'entity_created' | 'entity_updated' | 'event' | 'schedule' | 'webhook' | 'manual';
+  event?: string;
   entityType?: string;
   fieldName?: string;
   newValue?: string;
@@ -65,14 +67,18 @@ interface WorkflowAction {
     | 'update_field'
     | 'create_record'
     | 'call_webhook'
-    | 'ai_analysis';
+    | 'ai_analysis'
+    | 'assign_record'
+    | 'require_approval'
+    | 'wait';
+  waitMinutes?: number;
   // send_email
   emailTemplate?: string;
+  emailTo?: string;
   emailSubject?: string;
   emailBody?: string;
   // send_notification
   message?: string;
-  userId?: string;
   // update_field
   fieldName?: string;
   fieldValue?: string;
@@ -90,7 +96,8 @@ interface WorkflowAction {
 
 interface WorkflowRun {
   id: string;
-  status: 'completed' | 'failed' | 'running' | 'pending';
+  status: 'completed' | 'failed' | 'running' | 'pending' | 'waiting' | 'awaiting_approval' | 'cancelled';
+  error?: string | null;
   triggeredAt: string;
   duration?: number;
   steps?: WorkflowRunStep[];
@@ -157,6 +164,7 @@ function triggerChip(type: string | undefined) {
   const labels: Record<string, string> = {
     entity_created: 'Entity Created',
     entity_updated: 'Entity Updated',
+    event: 'CRM Event',
     schedule: 'Schedule',
     webhook: 'Webhook',
     manual: 'Manual',
@@ -170,15 +178,29 @@ function triggerChip(type: string | undefined) {
 
 const ENTITY_TYPES = [
   'CRMContact',
+  'CRMDeal',
+  'Ticket',
   'Invoice',
   'Expense',
   'Employee',
-  'CRMDeal',
-  'ServiceTicket',
+  'LeaveRequest',
   'Contract',
   'Vendor',
   'Product',
+  'Task',
 ];
+
+const CRM_EVENTS = [
+  ['lead_created', 'A lead is created'],
+  ['lead_qualified', 'A lead is qualified'],
+  ['lead_grade_changed', 'A lead grade changes'],
+  ['deal_won', 'A deal is won'],
+  ['deal_lost', 'A deal is lost'],
+  ['web_form_submitted', 'A web form is submitted'],
+  ['quote_accepted', 'A quote is accepted'],
+  ['quote_declined', 'A quote is declined'],
+  ['meeting_booked', 'A meeting is booked'],
+] as const;
 
 const OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains'];
 
@@ -189,6 +211,9 @@ const ACTION_TYPES = [
   { value: 'create_record', label: 'Create Record' },
   { value: 'call_webhook', label: 'Call Webhook' },
   { value: 'ai_analysis', label: 'AI Analysis' },
+  { value: 'assign_record', label: 'Assign Owner' },
+  { value: 'require_approval', label: 'Ask for Approval' },
+  { value: 'wait', label: 'Wait' },
 ];
 
 const EMAIL_TEMPLATES = [
@@ -218,6 +243,15 @@ function Toast({ message, type }: { message: string; type: 'success' | 'error' }
 // ---------------------------------------------------------------------------
 // WorkflowsClient — main layout
 // ---------------------------------------------------------------------------
+
+/** The editor finds rows by id, and workflows made by chat or the API have none. */
+function withRowIds(wf: Workflow): Workflow {
+  return {
+    ...wf,
+    conditions: (wf.conditions ?? []).map((c) => ({ ...c, id: c.id || uid() })),
+    actions: (wf.actions ?? []).map((a) => ({ ...a, id: a.id || uid() })),
+  };
+}
 
 export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workflow[] }) {
   const [workflows, setWorkflows] = useState<Workflow[]>(initialWorkflows);
@@ -251,7 +285,7 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
   }
 
   function handleEdit(wf: Workflow) {
-    setSelected({ ...wf });
+    setSelected(withRowIds(wf));
     setShowHistory(false);
   }
 
@@ -259,10 +293,11 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
     if (!wf.id) return;
     if (!confirm(`Delete workflow "${wf.name}"?`)) return;
     try {
-      await fetch(`${API_BASE}/workflows/${wf.id}`, {
+      const res = await fetch(`/api/veska/workflows/${wf.id}`, {
         method: 'DELETE',
         headers: TENANT_HEADERS,
       });
+      if (!res.ok) throw new Error();
       setWorkflows((prev) => prev.filter((w) => w.id !== wf.id));
       if (selected?.id === wf.id) setSelected(null);
       showToast('Workflow deleted');
@@ -274,11 +309,12 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
   async function handleTestRun(wf: Workflow) {
     if (!wf.id) return;
     try {
-      await fetch(`${API_BASE}/workflows/${wf.id}/test-run`, {
+      const res = await fetch(`/api/veska/workflows/${wf.id}/test-run`, {
         method: 'POST',
         headers: TENANT_HEADERS,
       });
-      showToast('Test run started');
+      if (!res.ok) throw new Error();
+      showToast('Test run started. See History for the result.');
     } catch {
       showToast('Test run failed', 'error');
     }
@@ -294,7 +330,7 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
       }
       return [saved, ...prev];
     });
-    setSelected(saved);
+    setSelected(withRowIds(saved));
     showToast('Workflow saved');
   }
 
@@ -376,7 +412,7 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
                 {triggerChip(wf.trigger?.type)}
                 {wf.lastRunAt && (
                   <span className="text-xs text-gray-400">
-                    {new Date(wf.lastRunAt).toLocaleDateString()}
+                    <LocalTime value={wf.lastRunAt} dateOnly />
                   </span>
                 )}
               </div>
@@ -525,15 +561,18 @@ function WorkflowEditor({
   async function handleSave() {
     setSaving(true);
     try {
-      const url = workflow.id ? `${API_BASE}/workflows/${workflow.id}` : `${API_BASE}/workflows`;
+      const url = workflow.id ? `/api/veska/workflows/${workflow.id}` : `/api/veska/workflows`;
       const method = workflow.id ? 'PUT' : 'POST';
       const res = await fetch(url, {
         method,
         headers: TENANT_HEADERS,
         body: JSON.stringify(workflow),
       });
-      if (!res.ok) throw new Error('Save failed');
-      const saved: Workflow = await res.json();
+      const saved = (await res.json()) as Workflow & { error?: unknown };
+      if (!res.ok) {
+        showToast(typeof saved.error === 'string' ? saved.error : 'Failed to save workflow', 'error');
+        return;
+      }
       onSaved(saved);
     } catch {
       showToast('Failed to save workflow', 'error');
@@ -549,11 +588,12 @@ function WorkflowEditor({
     }
     setTesting(true);
     try {
-      await fetch(`${API_BASE}/workflows/${workflow.id}/test-run`, {
+      const res = await fetch(`/api/veska/workflows/${workflow.id}/test-run`, {
         method: 'POST',
         headers: TENANT_HEADERS,
       });
-      showToast('Test run started');
+      if (!res.ok) throw new Error();
+      showToast('Test run started. See History for the result.');
     } catch {
       showToast('Test run failed', 'error');
     } finally {
@@ -619,6 +659,7 @@ function WorkflowEditor({
             >
               <option value="entity_created">Entity Created</option>
               <option value="entity_updated">Entity Updated</option>
+              <option value="event">CRM Event</option>
               <option value="schedule">Schedule (cron)</option>
               <option value="webhook">Webhook</option>
               <option value="manual">Manual</option>
@@ -665,9 +706,38 @@ function WorkflowEditor({
             </div>
           )}
 
+          {trigger.type === 'event' && (
+            <select
+              aria-label="CRM event"
+              value={trigger.event ?? ''}
+              onChange={(e) => updateTrigger({ event: e.target.value })}
+              className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300"
+            >
+              <option value="">Select event...</option>
+              {CRM_EVENTS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          )}
+
           {trigger.type === 'schedule' && (
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Cron Expression</label>
+              <label className="block text-xs text-gray-500 mb-1">Run for each (optional)</label>
+              <select
+                value={trigger.entityType ?? ''}
+                onChange={(e) => updateTrigger({ entityType: e.target.value })}
+                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mb-3 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300"
+              >
+                <option value="">Run once, without a record</option>
+                {ENTITY_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t} that meets the conditions
+                  </option>
+                ))}
+              </select>
+              <label className="block text-xs text-gray-500 mb-1">Cron Expression (UTC)</label>
               <input
                 value={trigger.cron ?? ''}
                 onChange={(e) => updateTrigger({ cron: e.target.value })}
@@ -682,16 +752,20 @@ function WorkflowEditor({
 
           {trigger.type === 'webhook' && (
             <div className="bg-gray-50 rounded-lg px-3 py-2 text-xs text-gray-500 font-mono">
-              Webhook URL will be:{' '}
-              <span className="text-indigo-600">
-                /webhooks/workflow/{workflow.id ?? '{workflowId}'}
-              </span>
+              {workflow.webhookUrl ? (
+                <>
+                  Send a POST request with a JSON object to{' '}
+                  <span className="text-indigo-600 break-all">{workflow.webhookUrl}</span>
+                </>
+              ) : (
+                'Save the workflow to get its private web address.'
+              )}
             </div>
           )}
 
           {trigger.type === 'manual' && (
             <div className="bg-gray-50 rounded-lg px-3 py-2 text-xs text-gray-500">
-              Triggered manually via API or Test Run button
+              Started through the API. Test Run shows what would happen without sending or changing anything.
             </div>
           )}
         </div>
@@ -888,6 +962,17 @@ function ActionFields({
       return (
         <div className="space-y-2">
           <div>
+            <label className="block text-xs text-gray-500 mb-1">
+              To <span className="text-gray-400">(blank = the contact on the record)</span>
+            </label>
+            <input
+              value={action.emailTo ?? ''}
+              onChange={(e) => onChange({ emailTo: e.target.value })}
+              placeholder="name@example.com or {{email}}"
+              className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+            />
+          </div>
+          <div>
             <label className="block text-xs text-gray-500 mb-1">Email Template</label>
             <select
               value={action.emailTemplate ?? ''}
@@ -941,17 +1026,37 @@ function ActionFields({
               className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300 resize-none"
             />
           </div>
-          <div>
-            <label className="block text-xs text-gray-500 mb-1">
-              User ID <span className="text-gray-400">(optional — blank = all admins)</span>
-            </label>
-            <input
-              value={action.userId ?? ''}
-              onChange={(e) => onChange({ userId: e.target.value })}
-              placeholder="user-id or blank"
-              className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300"
-            />
-          </div>
+        </div>
+      );
+
+    case 'assign_record':
+      return (
+        <p className="text-xs text-gray-500">
+          Gives the contact an owner using the assignment rules in CRM settings.
+        </p>
+      );
+
+    case 'require_approval':
+      return (
+        <input
+          value={action.message ?? ''}
+          onChange={(e) => onChange({ message: e.target.value })}
+          placeholder="What needs approval? The run waits for a decision in History."
+          className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+        />
+      );
+
+    case 'wait':
+      return (
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Minutes</label>
+          <input
+            type="number"
+            min={1}
+            value={action.waitMinutes ?? ''}
+            onChange={(e) => onChange({ waitMinutes: Number(e.target.value) })}
+            className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+          />
         </div>
       );
 
@@ -1165,7 +1270,7 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/workflows/${workflowId}/runs`, {
+      const res = await fetch(`/api/veska/workflows/${workflowId}/runs`, {
         headers: TENANT_HEADERS,
       });
       if (res.ok) {
@@ -1185,10 +1290,19 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
     load();
   });
 
+  async function decide(runId: string, approved: boolean) {
+    await fetch(`/api/veska/workflows/runs/${runId}/approve`, {
+      method: 'POST',
+      headers: TENANT_HEADERS,
+      body: JSON.stringify({ approved }),
+    });
+    await load();
+  }
+
   const statusIcon = (status: string) => {
     if (status === 'completed') return <CheckCircle2 size={15} className="text-green-500" />;
     if (status === 'failed') return <XCircle size={15} className="text-red-500" />;
-    if (status === 'running') return <Loader2 size={15} className="text-blue-500 animate-spin" />;
+    if (status === 'running' || status === 'pending') return <Loader2 size={15} className="text-blue-500 animate-spin" />;
     return <AlertCircle size={15} className="text-yellow-500" />;
   };
 
@@ -1253,6 +1367,20 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
                 />
               </button>
 
+              {run.status === 'awaiting_approval' && (
+                <div className="px-4 pb-3 flex items-center gap-2 text-xs">
+                  <span className="text-gray-600 mr-auto">Waiting for a decision</span>
+                  <button onClick={() => void decide(run.id, true)} className="bg-gray-900 text-white px-3 py-1.5 rounded-lg">
+                    Approve
+                  </button>
+                  <button onClick={() => void decide(run.id, false)} className="border border-gray-200 px-3 py-1.5 rounded-lg">
+                    Reject
+                  </button>
+                </div>
+              )}
+              {expanded === run.id && run.error && (
+                <p className="px-4 pb-3 text-xs text-red-600">{run.error}</p>
+              )}
               {expanded === run.id && run.steps && (
                 <div className="border-t border-gray-100 px-4 py-3 space-y-2">
                   {run.steps.map((step, i) => (
@@ -1292,110 +1420,6 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
 // TemplatesGallery (slide-over / modal)
 // ---------------------------------------------------------------------------
 
-const MOCK_TEMPLATES: WorkflowTemplate[] = [
-  {
-    id: 'tpl-1',
-    name: 'Invoice Reminder',
-    description: 'Send a reminder email when an invoice is overdue',
-    category: 'finance',
-    trigger: {
-      type: 'entity_updated',
-      entityType: 'Invoice',
-      fieldName: 'status',
-      newValue: 'overdue',
-    },
-    conditions: [{ field: 'amount', operator: 'gt', value: '0' }],
-    actions: [{ type: 'send_email', emailTemplate: 'invoice_reminder' }],
-  },
-  {
-    id: 'tpl-2',
-    name: 'Welcome New Employee',
-    description: 'Send welcome email when a new employee record is created',
-    category: 'hr',
-    trigger: { type: 'entity_created', entityType: 'Employee' },
-    conditions: [],
-    actions: [{ type: 'send_email', emailTemplate: 'welcome_employee' }],
-  },
-  {
-    id: 'tpl-3',
-    name: 'New Lead Notification',
-    description: 'Notify the sales team when a new CRM contact is created',
-    category: 'sales',
-    trigger: { type: 'entity_created', entityType: 'CRMContact' },
-    conditions: [],
-    actions: [{ type: 'send_notification', message: 'A new lead has been added to CRM.' }],
-  },
-  {
-    id: 'tpl-4',
-    name: 'Contract Expiry Alert',
-    description: 'Alert when a contract is nearing expiry',
-    category: 'finance',
-    trigger: {
-      type: 'entity_updated',
-      entityType: 'Contract',
-      fieldName: 'status',
-      newValue: 'expiring_soon',
-    },
-    conditions: [],
-    actions: [{ type: 'send_email', emailTemplate: 'contract_expiry' }],
-  },
-  {
-    id: 'tpl-5',
-    name: 'Escalate Critical Ticket',
-    description: 'Auto-escalate support tickets marked critical',
-    category: 'support',
-    trigger: {
-      type: 'entity_updated',
-      entityType: 'ServiceTicket',
-      fieldName: 'priority',
-      newValue: 'critical',
-    },
-    conditions: [{ field: 'status', operator: 'ne', value: 'resolved' }],
-    actions: [
-      { type: 'send_notification', message: 'Critical ticket requires immediate attention.' },
-      { type: 'update_field', fieldName: 'assignee', fieldValue: 'escalation-team' },
-    ],
-  },
-  {
-    id: 'tpl-6',
-    name: 'Deal Won Celebration',
-    description: 'Notify the team when a deal is marked Won',
-    category: 'sales',
-    trigger: { type: 'entity_updated', entityType: 'CRMDeal', fieldName: 'stage', newValue: 'won' },
-    conditions: [],
-    actions: [{ type: 'send_notification', message: 'A deal was just marked as Won!' }],
-  },
-  {
-    id: 'tpl-7',
-    name: 'Daily Finance Digest',
-    description: 'Run AI analysis on finance data every morning',
-    category: 'finance',
-    trigger: { type: 'schedule', cron: '0 8 * * *' },
-    conditions: [],
-    actions: [
-      {
-        type: 'ai_analysis',
-        prompt: "Summarise today's outstanding invoices and flag any anomalies.",
-        outputField: 'finance_digest',
-      },
-    ],
-  },
-  {
-    id: 'tpl-8',
-    name: 'Portal Invite on Hire',
-    description: 'Send portal invite to a new employee on their start date',
-    category: 'hr',
-    trigger: {
-      type: 'entity_updated',
-      entityType: 'Employee',
-      fieldName: 'status',
-      newValue: 'active',
-    },
-    conditions: [],
-    actions: [{ type: 'send_email', emailTemplate: 'portal_invite' }],
-  },
-];
-
 const CATEGORY_BADGE: Record<string, string> = {
   sales: 'bg-blue-100 text-blue-700',
   finance: 'bg-green-100 text-green-700',
@@ -1410,12 +1434,12 @@ function TemplatesGallery({
   onUse: (tpl: WorkflowTemplate) => void;
   onClose: () => void;
 }) {
-  const [templates, setTemplates] = useState<WorkflowTemplate[]>(MOCK_TEMPLATES);
+  const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
   const [loading, setLoading] = useState(false);
 
   useState(() => {
     setLoading(true);
-    fetch(`${API_BASE}/workflows/templates`, { headers: TENANT_HEADERS })
+    fetch(`/api/veska/workflows/templates`, { headers: TENANT_HEADERS })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data) {
@@ -1523,23 +1547,20 @@ function AISuggestPanel({
     setError('');
     setResult(null);
     try {
-      const res = await fetch(`${API_BASE}/workflows/ai-suggest`, {
+      const res = await fetch(`/api/veska/workflows/ai-suggest`, {
         method: 'POST',
         headers: TENANT_HEADERS,
         body: JSON.stringify({ description, context }),
       });
-      if (!res.ok) throw new Error('AI suggestion failed');
-      const data: Workflow = await res.json();
-      setResult(data);
+      const data = (await res.json()) as Workflow & { error?: unknown };
+      if (!res.ok) {
+        setError(typeof data.error === 'string' ? data.error : 'The suggestion could not be created.');
+        return;
+      }
+      const withIds = <T,>(list: T[] | undefined) => (list ?? []).map((x) => ({ ...x, id: uid() }));
+      setResult({ ...data, conditions: withIds(data.conditions), actions: withIds(data.actions) });
     } catch {
-      // Build a mock result for demo purposes
-      setResult({
-        name: description.slice(0, 60),
-        status: 'draft',
-        trigger: { type: 'entity_created', entityType: 'CRMContact' },
-        conditions: [],
-        actions: [{ id: uid(), type: 'send_notification', message: description }],
-      });
+      setError('The suggestion could not be created.');
     } finally {
       setLoading(false);
     }

@@ -12,9 +12,8 @@ export default function InstallConfirm({ pluginId }: { pluginId: string }) {
     setInstalling(true);
     setError('');
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
       const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
-      const res = await fetch(`${apiUrl}/api/v1/plugins`, {
+      const res = await fetch(`/api/veska/plugins`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

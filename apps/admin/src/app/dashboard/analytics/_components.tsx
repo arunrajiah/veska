@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { LineChart, BarChart, DonutChart, KPICard } from './_charts.js';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function getCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
@@ -279,7 +278,7 @@ function AIReportBuilder() {
     setError('');
     setResult(null);
     try {
-      const res = await fetch(`${API_BASE}/reports/ai-generate`, {
+      const res = await fetch(`/api/veska/reports/ai-generate`, {
         method: 'POST',
         headers: { ...tenantHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: p, maxRows: 100 }),

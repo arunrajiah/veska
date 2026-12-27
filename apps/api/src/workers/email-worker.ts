@@ -1,5 +1,9 @@
 import { sql } from 'drizzle-orm';
+import nodemailer from 'nodemailer';
 import { sharedDb, sharedQueueService } from '../shared.js';
+import { decryptSecret } from '../lib/secrets.js';
+
+export const VESKA_HEADER = 'X-Veska-Id';
 
 // ── Email sending abstraction ─────────────────────────────────
 
@@ -26,6 +30,7 @@ export async function sendEmail(
   subject: string,
   html: string,
   jobName: string,
+  opts: { attachments?: Array<{ filename: string; content: Buffer; contentType: string }> } = {},
 ): Promise<EmailDelivery> {
   const logId = await insertEmailLog(tenantId, to, subject, jobName);
 
@@ -47,38 +52,7 @@ export async function sendEmail(
       return 'skipped';
     }
 
-    // Try to dynamically import nodemailer (graceful degradation if not installed)
-    let nodemailer: {
-      createTransport: (opts: Record<string, unknown>) => {
-        sendMail: (opts: Record<string, unknown>) => Promise<unknown>;
-      };
-    };
-    try {
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore nodemailer is optional — graceful degradation
-      nodemailer = (await import('nodemailer')) as unknown as typeof nodemailer;
-    } catch {
-      await sharedDb.execute(
-        sql`UPDATE "emailLog" SET status='skipped', "sentAt"=now() WHERE id=${logId}`,
-      );
-      console.log(`[email-worker] nodemailer not available, skipped: ${to}`);
-      return 'skipped';
-    }
-
-    // Decrypt SMTP password
-    let smtpPass: string | undefined;
-    if (settings['smtpPassEncrypted']) {
-      const key = process.env['SETTINGS_ENCRYPTION_KEY'] ?? 'veska-dev-key-32chars-padding!!';
-      const keyBuf = Buffer.from(key.slice(0, 32));
-      const encrypted = settings['smtpPassEncrypted'] as string;
-      const [ivHex, tagHex, cipherHex] = encrypted.split(':');
-      if (ivHex && tagHex && cipherHex) {
-        const { createDecipheriv } = await import('node:crypto');
-        const decipher = createDecipheriv('aes-256-gcm', keyBuf, Buffer.from(ivHex, 'hex'));
-        decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-        smtpPass = decipher.update(cipherHex, 'hex', 'utf8') + decipher.final('utf8');
-      }
-    }
+    const smtpPass = settings['smtpPassEncrypted'] ? decryptSecret(settings['smtpPassEncrypted'] as string) : undefined;
 
     const transporter = nodemailer.createTransport({
       host: settings['smtpHost'] as string,
@@ -94,6 +68,9 @@ export async function sendEmail(
       to,
       subject,
       html,
+      // Lets mailbox sync recognise (and skip) mail Veska already logged.
+      headers: { [VESKA_HEADER]: logId },
+      ...(opts.attachments ? { attachments: opts.attachments } : {}),
     });
 
     await sharedDb.execute(
@@ -115,8 +92,10 @@ export async function sendEmail(
 export function registerEmailWorker(
   queueService: typeof sharedQueueService,
 ): void {
-  // portal.send_invite
-  queueService.registerWorker('portal.send_invite', async (job) => {
+  // QueueService routes jobs to the queue named by the prefix before the dot, so workers
+  // must listen on 'portal' and 'invoice', not on the full job name.
+  queueService.registerWorker('portal', async (job) => {
+    if (job.name !== 'portal.send_invite') return;
     const { tenantId, tokenId: _tokenId, email, portalUrl } = job.data as {
       tenantId: string;
       tokenId: string;
@@ -128,8 +107,8 @@ export function registerEmailWorker(
     await sendEmail(tenantId, email, subject, html, 'portal.send_invite');
   });
 
-  // invoice.send_reminder
-  queueService.registerWorker('invoice.send_reminder', async (job) => {
+  queueService.registerWorker('invoice', async (job) => {
+    if (job.name !== 'invoice.send_reminder') return;
     const { tenantId, invoiceId, recipientEmail } = job.data as {
       tenantId: string;
       invoiceId: string;

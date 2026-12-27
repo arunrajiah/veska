@@ -69,7 +69,7 @@ export function InboxActions({ requests: initialRequests }: InboxActionsProps) {
     setLoadingId(id);
     try {
       await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/approval-requests/${id}/approve`,
+        `/api/veska/approval-requests/${id}/approve`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -86,7 +86,7 @@ export function InboxActions({ requests: initialRequests }: InboxActionsProps) {
     setLoadingId(id);
     try {
       await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/approval-requests/${id}/reject`,
+        `/api/veska/approval-requests/${id}/reject`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -234,7 +234,7 @@ export function DetailActions({ requestId, status }: DetailActionsProps) {
     setLoadingAction('approve');
     try {
       await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/approval-requests/${requestId}/approve`,
+        `/api/veska/approval-requests/${requestId}/approve`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -251,7 +251,7 @@ export function DetailActions({ requestId, status }: DetailActionsProps) {
     setLoadingAction('reject');
     try {
       await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/approval-requests/${requestId}/reject`,
+        `/api/veska/approval-requests/${requestId}/reject`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

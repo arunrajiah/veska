@@ -51,7 +51,7 @@ export default function WebhookForm() {
       if (description.trim()) body.description = description.trim();
 
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/webhooks/endpoints',
+        '/api/veska/webhooks/endpoints',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

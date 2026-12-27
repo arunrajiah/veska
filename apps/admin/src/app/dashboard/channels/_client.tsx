@@ -43,7 +43,7 @@ export function ChannelsClient({ initialChannels, initialRoutes }: Props) {
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-2">
           <Radio size={20} className="text-gray-600" />
-          <h1 className="text-2xl font-semibold text-gray-900">Channels</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">Notification channels</h1>
         </div>
         {activeTab === 'channels' && (
           <button
@@ -54,6 +54,13 @@ export function ChannelsClient({ initialChannels, initialRoutes }: Props) {
           </button>
         )}
       </div>
+
+      <a
+        href="/dashboard/channels/inbound"
+        className="block bg-indigo-50 border border-indigo-100 text-indigo-800 text-sm rounded-xl px-4 py-3 mb-6 hover:bg-indigo-100"
+      >
+        Connect Slack, WhatsApp, Telegram or email to chat with the assistant and receive support messages
+      </a>
 
       {/* Tabs */}
       <div className="flex border-b border-gray-200 mb-6">

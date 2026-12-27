@@ -65,7 +65,11 @@ supportRouter.post(
     'json',
     z.object({
       subject: z.string().min(1),
-      priority: z.enum(['low', 'medium', 'high', 'urgent']).optional().default('medium'),
+      description: z.string().max(20_000).optional(),
+      priority: z.enum(['low', 'medium', 'high', 'urgent', 'critical']).optional().default('medium'),
+      category: z.string().max(100).optional(),
+      contactName: z.string().max(200).optional(),
+      contactEmail: z.string().email().optional(),
       contact_id: z.string().uuid().optional(),
       channel: z.string().optional(),
     }),
@@ -182,6 +186,26 @@ supportRouter.patch(
   },
 );
 
+// Edit details shown on the ticket page
+supportRouter.patch(
+  '/tickets/:id',
+  zValidator('json', z.object({
+    subject: z.string().min(1).optional(),
+    priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+    status: z.enum(TICKET_STATUSES).optional(),
+    resolution: z.string().optional(),
+  })),
+  async (c) => {
+    const { db, tenantId } = c.get('tenantCtx');
+    const updated = await db.execute(sql`
+      UPDATE "entityRecords" SET data = data || ${JSON.stringify(c.req.valid('json'))}::jsonb, "updatedAt" = now()
+      WHERE id::text = ${c.req.param('id')} AND "tenantId" = ${tenantId}::uuid AND "entityType" = 'Ticket' AND "deletedAt" IS NULL
+      RETURNING *
+    `);
+    return updated.rows[0] ? c.json(updated.rows[0]) : c.json({ error: 'Ticket not found' }, 404);
+  },
+);
+
 supportRouter.patch(
   '/tickets/:id/assign',
   zValidator('json', z.object({ assignee_id: z.string().min(1) })),
@@ -241,14 +265,28 @@ supportRouter.post(
 
     const ticketData = ticket.data as Record<string, unknown>;
     const replyChannel = channel ?? (ticketData['channel'] as string | undefined) ?? 'email';
-    const contactId = ticketData['contact_id'] as string | undefined;
+    // Tickets that came in over a channel are answered in the same chat.
+    const recipient = [
+      replyChannel === ticketData['channel'] ? (ticketData['channel_reply_to'] ?? ticketData['channel_sender']) : undefined,
+      replyChannel === 'email' ? ticketData['contactEmail'] : undefined,
+      ticketData['contact_id'],
+    ].find(Boolean) as string | undefined;
+    if (!recipient) return c.json({ error: 'This ticket has no contact to reply to' }, 400);
 
     await sharedQueueService.enqueue('channel.send_message', {
       tenantId,
       channelName: replyChannel,
-      recipientChannelId: contactId ?? '',
-      message: { text: message },
+      recipientChannelId: recipient,
+      message: { text: message, subject: `Re: ${String(ticketData['subject'] ?? 'your request')}` },
     });
+    await db.execute(sql`
+      UPDATE "entityRecords" SET
+        data = data || jsonb_build_object(
+          'messages', COALESCE(data->'messages', '[]'::jsonb) || ${JSON.stringify([{ from: 'team', text: message, at: new Date().toISOString() }])}::jsonb,
+          'status', 'waiting_customer'),
+        "updatedAt" = now()
+      WHERE id = ${id}::uuid AND "tenantId" = ${tenantId}::uuid
+    `);
 
     await sharedAuditService.log({
       tenantId,

@@ -1,5 +1,4 @@
 import './load-env.js';
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
@@ -68,7 +67,7 @@ import { productCatalogRouter } from './routes/product-catalog.js';
 import { tenantSettingsRouter } from './routes/tenant-settings.js';
 import { taxRatesRouter } from './routes/tax-rates.js';
 import { emailLogRouter } from './routes/email-log.js';
-import { inboundChannelsRouter } from './routes/inbound-channels.js';
+import { channelHooksRouter } from './routes/channel-hooks.js';
 import { stripeWebhookRouter } from './routes/stripe-webhook.js';
 import { setupRouter } from './routes/setup.js';
 import { jobQueuesRouter } from './routes/job-queues.js';
@@ -78,7 +77,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { standardLimit, aiLimit, authLimit } from './lib/rate-limiters.js';
 import { tenantContext } from './middleware/tenant-context.js';
 import { requireSession } from './middleware/session.js';
-import { requirePermission } from './middleware/rbac.js';
+import { enforceRoutePolicy } from './middleware/rbac.js';
 import { authRouter } from './routes/auth.js';
 import { rateLimit, inMemoryRateLimit } from './middleware/rate-limit.js';
 import { docsRouter } from './routes/docs.js';
@@ -90,16 +89,20 @@ import {
   sharedQueueService,
   sharedRedis,
 } from './shared.js';
-import { SlackAppManager } from './slack/slack-app.js';
-import { registerMessageWorker } from './slack/message-worker.js';
+import { connectAgentToApi } from './lib/agent.js';
+import { startAllSlackSockets, stopAllSlackSockets } from './lib/slack-socket.js';
+import { workflowHooksRouter } from './routes/workflow-hooks.js';
+import { registerWorkflowWorker } from './workers/workflow-worker.js';
+import { registerChannelWorkers } from './workers/channel-worker.js';
 import { registerEnrichmentWorker } from './workers/enrichment-worker.js';
 import { registerAnomalyWorker } from './workers/anomaly-worker.js';
 import { registerSequenceWorker } from './workers/sequence-worker.js';
 import { crmSequencesRouter } from './routes/crm-sequences.js';
 import { crmAiRouter } from './routes/crm-ai.js';
+import { crmMailboxRouter } from './routes/crm-mailbox.js';
+import { crmQuotaRouter } from './routes/crm-quota.js';
 import { crmQuotesRouter, publicQuotesRouter } from './routes/crm-quotes.js';
 import { crmSchedulerRouter, publicBookingRouter, trackingRouter } from './routes/crm-scheduler.js';
-import { WorkflowEngine } from '@veska/core';
 
 // ── App setup ─────────────────────────────────────────────────
 const app = new Hono();
@@ -159,7 +162,8 @@ if (!process.env['AWS_S3_BUCKET']) {
 }
 
 // Auth routes — no tenant middleware; apply strict rate limiting
-app.use('/auth/*', authLimit);
+// Attempts are limited, not page loads: the admin app reads /auth/setup and /auth/sessions for everyone.
+app.use('/auth/*', (c, next) => (c.req.method === 'GET' ? next() : authLimit(c, next)));
 app.route('/auth', authRouter);
 
 // Public routes
@@ -181,9 +185,10 @@ app.route('/forms', publicFormsRouter);
 app.use('/track/*', inMemoryRateLimit({ windowMs: 60_000, max: 600 }));
 app.route('/track', trackingRouter);
 
-// Inbound channel webhooks — authenticate via signing secrets, NOT Bearer tokens.
-// Must be mounted BEFORE the requireSession() middleware on the `api` sub-app.
-app.route('/api/v1/channels/inbound', inboundChannelsRouter);
+// Chat channel webhooks: one secret address per connection, checked against the provider's signature.
+app.use('/hooks/*', inMemoryRateLimit({ windowMs: 60_000, max: 600 }));
+app.route('/hooks/channels', channelHooksRouter);
+app.route('/hooks/workflows', workflowHooksRouter);
 
 // Stripe webhook — authenticated by Stripe signature, NOT Bearer tokens.
 // Must be mounted BEFORE the requireSession() middleware.
@@ -192,66 +197,6 @@ app.route('/webhooks/stripe', stripeWebhookRouter);
 // Magic link creation (POST) is also available as a session-protected API route
 // via the api sub-app below (/api/v1 → magic-links).
 // The /ml prefix is kept for token verification (public, no auth required).
-
-// Inbound channel webhooks — enqueue for async processing
-app.post('/webhooks/email', async (c) => {
-  const webhookSecret = process.env['EMAIL_WEBHOOK_SECRET'];
-  const providedSecret = c.req.header('X-Webhook-Secret') ?? c.req.query('secret');
-  if (webhookSecret && providedSecret !== webhookSecret) {
-    return c.json({ error: 'Unauthorized' }, 401);
-  }
-
-  const payload = await c.req.json<Record<string, unknown>>();
-  await sharedQueueService.enqueue('process.inbound_message', {
-    tenantId: String(payload['tenantId'] ?? c.req.header('X-Veska-Tenant-Id') ?? ''),
-    channelName: 'email',
-    rawMessage: payload,
-  });
-  return c.json({ received: true });
-});
-
-// Twilio sends form-encoded data for WhatsApp; respond with 200 immediately
-app.post('/webhooks/whatsapp', async (c) => {
-  const webhookSecret = process.env['WHATSAPP_WEBHOOK_SECRET'];
-  const signature = c.req.header('X-Hub-Signature-256') ?? '';
-  if (webhookSecret && signature) {
-    const rawBody = await c.req.text();
-    const expected = 'sha256=' + createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-    const sigBuf = Buffer.from(signature);
-    const expBuf = Buffer.from(expected);
-    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
-      return c.json({ error: 'Invalid signature' }, 403);
-    }
-  }
-
-  const body = await c.req.parseBody();
-  const tenantId = c.req.header('X-Veska-Tenant-Id') ?? '';
-  await sharedQueueService.enqueue('process.inbound_message', {
-    tenantId,
-    channelName: 'whatsapp',
-    rawMessage: body,
-  });
-  // Twilio expects TwiML or empty 200
-  return c.text('', 200);
-});
-
-// Telegram Bot API sends POST to this endpoint
-app.post('/webhooks/telegram', async (c) => {
-  const secretToken = c.req.header('X-Telegram-Bot-Api-Secret-Token');
-  const expectedSecret = process.env['TELEGRAM_WEBHOOK_SECRET'];
-  if (expectedSecret && secretToken !== expectedSecret) {
-    return c.json({ error: 'Unauthorized' }, 401);
-  }
-
-  const update = await c.req.json<Record<string, unknown>>();
-  const tenantId = c.req.header('X-Veska-Tenant-Id') ?? '';
-  await sharedQueueService.enqueue('process.inbound_message', {
-    tenantId,
-    channelName: 'telegram',
-    rawMessage: update,
-  });
-  return c.json({ ok: true });
-});
 
 // Tenant-scoped API routes
 const api = new Hono();
@@ -269,15 +214,8 @@ api.use('/conversations/*', inMemoryRateLimit({
   keyFn: (c) => c.get('tenantCtx')?.identityId ?? c.req.header('x-forwarded-for') ?? 'unknown',
 }));
 api.use('/import-export/*', inMemoryRateLimit({ windowMs: 60_000, max: 10 }));
-// Permission guards for sensitive modules
-api.use('/payroll/*', requirePermission('payroll:read'));
-api.use('/payroll-runs/*', requirePermission('payroll:read'));
-api.use('/hr/*', requirePermission('hr:read'));
-api.use('/finance/*', requirePermission('invoices:read'));
-api.use('/budgets/*', requirePermission('invoices:read'));
-api.use('/contracts/*', requirePermission('invoices:read'));
-api.use('/reports/*', requirePermission('reports:read'));
-api.use('/analytics/*', requirePermission('reports:read'));
+// Permission checks for every module (see lib/permissions.ts for the policy)
+api.use('*', enforceRoutePolicy);
 api.route('/config', configRouter);
 api.route('/entities', entitiesRouter);
 api.route('/channels', channelsRouter);
@@ -299,6 +237,8 @@ api.route('/crm-sequences', crmSequencesRouter);
 api.route('/crm-quotes', crmQuotesRouter);
 api.route('/crm-scheduler', crmSchedulerRouter);
 api.route('/crm-ai', crmAiRouter);
+api.route('/crm-mailbox', crmMailboxRouter);
+api.route('/crm-quota', crmQuotaRouter);
 api.route('/payroll', payrollRouter);
 api.route('/payroll-runs', payrollRunsRouter);
 api.route('/contracts', contractsRouter);
@@ -332,8 +272,6 @@ api.route('/webhooks', webhooksRouter);
 api.route('/api-keys', apiKeysRouter);
 api.route('/magic-links', magicLinksRouter);
 api.route('/setup', setupRouter);
-// Job queue monitoring — admin only
-api.use('/job-queues/*', requirePermission('admin:*'));
 api.route('/job-queues', jobQueuesRouter);
 api.route('/users', usersRouter);
 api.route('/roles', rolesRouter);
@@ -350,31 +288,15 @@ api.route('/invoices/email', invoiceEmailRouter);
 api.route('/sse', sseRouter);
 app.route('/api/v1', api);
 
-// ── Slack setup ───────────────────────────────────────────────
-const slackManager = new SlackAppManager({
-  db: sharedDb,
-  queueService: sharedQueueService,
-  llm: sharedLlm,
-  magicLinkService: sharedMagicLinkService,
-  auditService: sharedAuditService,
-});
+// The agent acts through this API, so it gets the same permission checks as the dashboard.
+connectAgentToApi((request) => app.fetch(request));
 
 // ── Queue workers ─────────────────────────────────────────────
-registerMessageWorker(
-  sharedQueueService,
-  sharedDb,
-  sharedLlm,
-  sharedAuditService,
-  sharedMagicLinkService,
-  slackManager,
-);
+registerChannelWorkers(sharedQueueService);
+void startAllSlackSockets().catch((err) => console.error('[slack] startup failed:', err));
 
-// Workflow step executor worker
-const workflowEngine = new WorkflowEngine(sharedDb, sharedQueueService, sharedAuditService, sharedLlm);
-sharedQueueService.registerWorker('workflow.execute_step', async (job) => {
-  const { tenantId, workflowRunId, stepId } = job.data as { tenantId: string; workflowRunId: string; stepId: string };
-  await workflowEngine.executeStep({ tenantId, workflowRunId, stepId });
-});
+// Workflows: events, schedules and runs
+registerWorkflowWorker(sharedQueueService);
 
 // AI entity enrichment worker
 registerEnrichmentWorker(sharedQueueService, sharedDb, sharedLlm, sharedAuditService);
@@ -394,6 +316,7 @@ startRecurringInvoiceJob(sharedDb);
 // ── Graceful shutdown ─────────────────────────────────────────
 const shutdown = async () => {
   console.log('Shutting down…');
+  await stopAllSlackSockets();
   await sharedQueueService.close();
   await sharedRedis.quit();
   process.exit(0);

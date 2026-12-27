@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { ApprovalService } from '@veska/core';
 import type { sharedDb } from '../shared.js';
 import { sendApprovalRequestedEmail } from './notification-mailer.js';
+import { personByAnyId, stepApprovers, stepsOf } from './approvals.js';
 
 type Database = typeof sharedDb;
 
@@ -81,61 +82,22 @@ export async function checkApprovalRequired(
 
       const entityRef = entityRow?.ref ?? entityRow?.ref2 ?? entityId;
 
-      // Look up requester details
-      const requesterRow = (await db.execute(sql`
-        SELECT data->>'email' AS email,
-               COALESCE(data->>'name', data->>'full_name', data->>'firstName') AS name
-        FROM "entityRecords"
-        WHERE id = ${triggeredBy}::uuid
-          AND "tenantId" = ${tenantId}::uuid
-        LIMIT 1
-      `) as unknown as { rows: Array<{ email: string | null; name: string | null }> }).rows[0];
-
-      const requesterName = requesterRow?.name ?? 'A team member';
-
-      // Look up approvers from the chain's steps
-      const chainStepsRow = (await db.execute(sql`
-        SELECT ac."steps"
-        FROM "approvalTriggers" at2
-        JOIN "approvalChains" ac ON ac."id" = at2."chainId"
-        WHERE at2."id" = ${triggerId}::uuid
-        LIMIT 1
+      const requesterName = (await personByAnyId(tenantId, triggeredBy))?.name || 'A team member';
+      const chainRow = (await db.execute(sql`
+        SELECT ac."steps" FROM "approvalTriggers" t JOIN "approvalChains" ac ON ac."id" = t."chainId"
+        WHERE t."id" = ${triggerId}::uuid
       `) as unknown as { rows: Array<{ steps: unknown }> }).rows[0];
 
-      const steps: Array<{ approverEmail?: string; approverId?: string; approverName?: string }> =
-        Array.isArray(chainStepsRow?.steps) ? chainStepsRow.steps as Array<{ approverEmail?: string; approverId?: string; approverName?: string }> : [];
-
-      const approvalsUrl = `${process.env['ADMIN_BASE_URL'] ?? 'http://localhost:3000'}/dashboard/approvals`;
-
-      for (const step of steps) {
-        // Use inline email if present, otherwise look up from entityRecords
-        let approverEmail = step.approverEmail ?? null;
-        let approverName = step.approverName ?? null;
-
-        if (!approverEmail && step.approverId) {
-          const approverRow = (await db.execute(sql`
-            SELECT data->>'email' AS email,
-                   COALESCE(data->>'name', data->>'full_name', data->>'firstName') AS name
-            FROM "entityRecords"
-            WHERE id = ${step.approverId}::uuid
-              AND "tenantId" = ${tenantId}::uuid
-            LIMIT 1
-          `) as unknown as { rows: Array<{ email: string | null; name: string | null }> }).rows[0];
-
-          approverEmail = approverRow?.email ?? null;
-          approverName = approverName ?? approverRow?.name ?? null;
-        }
-
-        if (!approverEmail) continue;
-
+      // Only the first step is notified here; later steps cannot act yet.
+      for (const approver of await stepApprovers(tenantId, stepsOf(chainRow?.steps)[0])) {
         await sendApprovalRequestedEmail({
-          to: approverEmail,
-          approverName: approverName ?? 'Approver',
+          to: approver.email,
+          approverName: approver.name || 'Approver',
           requesterName,
           entityType,
           entityRef,
           amount,
-          approvalsUrl,
+          approvalsUrl: `${process.env['ADMIN_BASE_URL'] ?? 'http://localhost:3000'}/dashboard/approvals`,
         });
       }
     } catch (err) {

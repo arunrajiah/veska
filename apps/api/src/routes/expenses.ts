@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { eq, and, isNull, sql } from 'drizzle-orm';
@@ -6,10 +6,46 @@ import { schema, ApprovalService } from '@veska/core';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { dispatchWebhookEvent } from '../middleware/webhook-events.js';
+import type { SessionContext } from '../middleware/session.js';
+import { checkDecider, decideTrigger, pendingTriggerFor } from '../lib/approvals.js';
+import { userCan } from '../lib/permissions.js';
 import { logAudit } from './audit.js';
 import { computeDiff, redactDiff } from '../lib/diff.js';
 
-export const expensesRouter = new Hono<{ Variables: TenantContext }>();
+type Vars = { Variables: TenantContext & SessionContext };
+type Row = Record<string, unknown>;
+
+export const expensesRouter = new Hono<Vars>();
+
+const DECISIONS = new Set(['approved', 'rejected', 'paid']);
+
+/** Finance may work on any claim. Everyone else only on their own, and only until it is decided. */
+async function editProblem(c: Context<Vars>, expense: { createdBy?: unknown; data: unknown }): Promise<string | null> {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  if (await userCan(tenantId, c.get('userId'), 'invoices:write')) return null;
+  if (expense.createdBy !== identityId) return 'You can only change your own expenses';
+  return DECISIONS.has(String((expense.data as Row)['status'])) ? 'This expense has already been decided' : null;
+}
+
+/** Approve, reject or mark a claim as paid, following its approval chain when it has one. */
+async function decideExpense(
+  c: Context<Vars>,
+  expense: { id: string; createdBy?: unknown; data: unknown },
+  status: string,
+  reason?: string,
+): Promise<string | null> {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  const who = { tenantId, userId: c.get('userId'), identityId };
+  if (status !== 'paid') {
+    const triggerId = await pendingTriggerFor(tenantId, expense.id);
+    if (triggerId) {
+      const outcome = await decideTrigger(who, triggerId, status as 'approved' | 'rejected', reason);
+      if (!outcome.ok) return outcome.error;
+      return outcome.finished ? null : 'Your approval is recorded. The next approver still has to decide.';
+    }
+  }
+  return checkDecider(who, { entityType: 'Expense', requestedBy: (expense.createdBy as string | null) ?? null });
+}
 
 // ── Summary (must be before /:id to avoid route conflict) ────
 
@@ -133,6 +169,9 @@ expensesRouter.post(
   async (c) => {
     const { db, tenantId, identityId } = c.get('tenantCtx');
     const body = c.req.valid('json');
+    if (DECISIONS.has(body.status) && !(await userCan(tenantId, c.get('userId'), 'invoices:write'))) {
+      return c.json({ error: 'Only finance can record an expense as decided' }, 403);
+    }
     const data = { ...body, status: body.status ?? 'draft' };
 
     const [record] = await db
@@ -203,6 +242,13 @@ expensesRouter.post(
         }
 
         const existing = expense.data as Record<string, unknown>;
+        const problem = action === 'delete'
+          ? await editProblem(c, expense)
+          : await decideExpense(c, expense, action === 'approve' ? 'approved' : 'rejected');
+        if (problem) {
+          failed.push({ id, error: problem });
+          continue;
+        }
 
         if (action === 'approve') {
           await db
@@ -247,8 +293,11 @@ expensesRouter.patch('/:id/submit', async (c) => {
   });
 
   if (!expense) return c.json({ error: 'Expense not found' }, 404);
+  const problem = await editProblem(c, expense);
+  if (problem) return c.json({ error: problem }, 403);
 
   const existing = expense.data as Record<string, unknown>;
+  if (await pendingTriggerFor(tenantId, id)) return c.json({ error: 'This expense is already waiting for approval' }, 409);
   const updated: Record<string, unknown> = { ...existing, status: 'submitted' };
 
   const [result] = await db
@@ -328,6 +377,9 @@ expensesRouter.patch(
     if (!expense) return c.json({ error: 'Expense not found' }, 404);
 
     const existing = expense.data as Record<string, unknown>;
+    const deciding = body.status !== undefined && DECISIONS.has(body.status) && body.status !== existing['status'];
+    const problem = deciding ? await decideExpense(c, expense, body.status!, body.notes) : await editProblem(c, expense);
+    if (problem) return c.json({ error: problem }, 403);
     const updated: Record<string, unknown> = { ...existing, ...body };
 
     // Store reviewer notes only when approving or rejecting

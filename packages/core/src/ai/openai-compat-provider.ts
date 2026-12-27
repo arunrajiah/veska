@@ -25,6 +25,7 @@ interface OAIMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null;
   tool_call_id?: string;
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
 }
 
 interface OAITool {
@@ -91,10 +92,24 @@ export class OpenAICompatProvider implements LLMProvider {
       ...(params.system
         ? [{ role: 'system' as const, content: params.system }]
         : []),
-      ...params.messages.map((m) => ({
-        role: m.role as 'user' | 'assistant',
-        content: m.content,
-      })),
+      ...params.messages.flatMap((m): OAIMessage[] => [
+        ...(m.toolResults ?? []).map((r) => ({ role: 'tool' as const, tool_call_id: r.toolUseId, content: r.content })),
+        ...(m.toolResults?.length && !m.content
+          ? []
+          : [{
+              role: m.role,
+              content: m.content || (m.toolCalls?.length ? null : ''),
+              ...(m.toolCalls?.length
+                ? {
+                    tool_calls: m.toolCalls.map((t) => ({
+                      id: t.id,
+                      type: 'function' as const,
+                      function: { name: t.name, arguments: JSON.stringify(t.input) },
+                    })),
+                  }
+                : {}),
+            }]),
+      ]),
     ];
   }
 

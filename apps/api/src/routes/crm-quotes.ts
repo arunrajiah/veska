@@ -11,6 +11,7 @@ import { sharedDb, sharedQueueService } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
 import { computeQuote, validateQuoteItems, formatMoney, resolveUnitPrice, type QuoteItemInput, type PriceList, type PriceListItem } from '../lib/quotes.js';
+import { quotePdf } from '../lib/quote-pdf.js';
 import { emailHtml } from '../lib/sequences.js';
 import { sendEmail } from '../workers/email-worker.js';
 
@@ -148,6 +149,25 @@ crmQuotesRouter.get('/catalog', wrap('GET /crm-quotes/catalog', async (c) => {
 crmQuotesRouter.get('/:id', wrap('GET /crm-quotes/:id', async (c) => {
   const q = await getQuote(c.get('tenantCtx').tenantId, c.req.param('id')!);
   return q ? c.json(q) : c.json({ error: 'Not found' }, 404);
+}));
+
+const pdfResponse = (c: Context, number: unknown, pdf: Buffer) =>
+  c.body(new Uint8Array(pdf), 200, {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename="${String(number).replace(/[^\w.-]/g, '_')}.pdf"`,
+    'Cache-Control': 'private, no-store',
+  });
+
+/** The quote with seller details, as the customer sees it. */
+async function renderPdf(token: string) {
+  const q = await publicQuote(token);
+  return q ? { number: q['number'], pdf: await quotePdf(q, await loadItems(String(q['id']))) } : null;
+}
+
+crmQuotesRouter.get('/:id/pdf', wrap('GET /crm-quotes/:id/pdf', async (c) => {
+  const q = await getQuote(c.get('tenantCtx').tenantId, c.req.param('id')!);
+  const r = q && (await renderPdf(String(q['publicToken'])));
+  return r ? pdfResponse(c, r.number, r.pdf) : c.json({ error: 'Not found' }, 404);
 }));
 
 // ── Price lists ───────────────────────────────────────────────
@@ -334,9 +354,12 @@ crmQuotesRouter.post('/:id/send', wrap('POST /crm-quotes/:id/send', async (c) =>
   const subject = `Quote ${String(q['number'])}${q['title'] ? `: ${String(q['title'])}` : ''}`;
   const text = `Hi ${String(q['contactName'] ?? '').split(/\s+/)[0] || 'there'},\n\nPlease find your quote for ${formatMoney(q.total, currency)} here:\n${String(q.publicUrl)}\n\nYou can review it and accept online.${q['validUntil'] ? ` It is valid until ${String(q['validUntil']).slice(0, 10)}.` : ''}`;
   const trackingId = randomUUID();
+  const pdf = await renderPdf(String(q['publicToken']));
+  const mail = pdf ? { attachments: [{ filename: `${String(q['number'])}.pdf`, content: pdf.pdf, contentType: 'application/pdf' }] } : {};
   const delivery = q['contactId']
-    ? await sendEmail(tenantId, to, subject, emailHtml(text, String(q['contactId']), trackingId), 'crm.quote_sent')
-    : await sendEmail(tenantId, to, subject, text.replace(/\n/g, '<br>'), 'crm.quote_sent');
+    ? await sendEmail(tenantId, to, subject, emailHtml(text, String(q['contactId']), trackingId), 'crm.quote_sent', mail)
+    : await sendEmail(tenantId, to, subject, text.replace(/\n/g, '<br>'), 'crm.quote_sent', mail);
+  if (delivery === 'skipped') return c.json({ error: 'Email is not set up. Add SMTP details in Settings, or copy the customer link instead.' }, 409);
   if (delivery === 'failed') return c.json({ error: 'Email delivery failed. Check SMTP settings and the email log.' }, 502);
   await sharedDb.execute(sql`
     UPDATE "crmQuotes" SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, "sentAt" = now(), "updatedAt" = now()
@@ -486,6 +509,7 @@ button{font:inherit;padding:10px 14px;border:0;border-radius:6px;cursor:pointer}
 <p class="muted">${esc(q['sellerName'] ?? '')}</p>
 <h1>Quote ${esc(q['number'])}${q['title'] ? `: ${esc(q['title'])}` : ''}</h1>
 <p class="muted">Prepared for ${esc(q['companyName'] ?? q['contactName'] ?? '')}${q['validUntil'] ? ` · Valid until ${esc(String(q['validUntil'] instanceof Date ? (q['validUntil'] as Date).toISOString() : q['validUntil']).slice(0, 10))}` : ''}</p>
+<p><a href="${esc(String(q['publicToken']))}/pdf">Download PDF</a></p>
 ${notice ? `<p class="note">${esc(notice)}</p>` : ''}${status}
 <div class="wrap"><table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Disc.</th><th class="n">Tax</th><th class="n">Amount</th></tr></thead>
 <tbody>${rows}</tbody><tbody>
@@ -505,6 +529,15 @@ ${open ? `<h2 style="font-size:16px">Accept this quote</h2>
 <label>Reason (optional)<br><textarea name="reason" rows="3" maxlength="2000"></textarea></label><button class="decline" type="submit">Decline quote</button></form></details>` : ''}
 </body></html>`;
 }
+
+publicQuotesRouter.get('/:token/pdf', async (c) => {
+  try {
+    const r = await renderPdf(c.req.param('token'));
+    return r ? pdfResponse(c, r.number, r.pdf) : c.text('Quote not found', 404);
+  } catch (err) {
+    return handleRouteError(c, err, 'GET /forms/q/:token/pdf');
+  }
+});
 
 publicQuotesRouter.get('/:token', async (c) => {
   const q = await publicQuote(c.req.param('token'));

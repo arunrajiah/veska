@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, X, Users, MapPin, CheckCircle, Clock, Wrench } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(): HeadersInit {
   return {
@@ -93,7 +92,7 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    void fetch(`${API_BASE}/rooms`, {
+    void fetch(`/api/veska/rooms`, {
       headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
     })
       .then((r) => (r.ok ? r.json() : []))
@@ -126,7 +125,7 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
         priority: form.priority,
         requestedBy: form.requestedBy || undefined,
       };
-      const res = await fetch(`${API_BASE}/facility-requests`, {
+      const res = await fetch(`/api/veska/facility-requests`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify(body),
@@ -296,7 +295,7 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
 
   async function markComplete(id: string) {
     try {
-      const res = await fetch(`${API_BASE}/facility-requests/${id}/complete`, {
+      const res = await fetch(`/api/veska/facility-requests/${id}/complete`, {
         method: 'POST',
         headers: tenantHeaders(),
       });
@@ -312,7 +311,7 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
     const assignee = prompt('Assign to (name):');
     if (!assignee) return;
     try {
-      const res = await fetch(`${API_BASE}/facility-requests/${id}`, {
+      const res = await fetch(`/api/veska/facility-requests/${id}`, {
         method: 'PATCH',
         headers: tenantHeaders(),
         body: JSON.stringify({ assignedTo: assignee, status: 'in-progress' }),
@@ -617,10 +616,10 @@ export function FacilitiesClient() {
     setLoading(true);
     try {
       const [reqRes, sumRes] = await Promise.all([
-        fetch(`${API_BASE}/facility-requests`, {
+        fetch(`/api/veska/facility-requests`, {
           headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
         }),
-        fetch(`${API_BASE}/facility-requests/summary`, {
+        fetch(`/api/veska/facility-requests/summary`, {
           headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
         }),
       ]);

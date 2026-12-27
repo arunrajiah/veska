@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { Shield, Key, LogOut, Smartphone, ChevronRight, Copy, Palette } from 'lucide-react';
 import { useTheme, type Theme } from '@/components/theme-provider.js';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function getToken(): string {
   if (typeof window === 'undefined') return '';
@@ -67,7 +66,7 @@ function TwoFactorSection({
 
   // Mock initial status fetch
   useEffect(() => {
-    fetch(`${API_BASE}/auth/mfa/status`, { headers: authHeaders() })
+    fetch(`/api/veska/auth/mfa/status`, { headers: authHeaders() })
       .then((r) => r.json())
       .then((d: { enabled?: boolean }) => setMfaEnabled(d.enabled ?? false))
       .catch(() => setMfaEnabled(false));
@@ -76,7 +75,7 @@ function TwoFactorSection({
   async function handleSetup() {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/2fa/setup`, {
+      const res = await fetch(`/api/veska/auth/2fa/setup`, {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -104,7 +103,7 @@ function TwoFactorSection({
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/2fa/verify`, {
+      const res = await fetch(`/api/veska/auth/2fa/verify`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({ token: verifyCode }),
@@ -134,7 +133,7 @@ function TwoFactorSection({
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/2fa/disable`, {
+      const res = await fetch(`/api/veska/auth/2fa/disable`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({ token: disableCode }),
@@ -417,7 +416,7 @@ function ActiveSessionsSection({
   const fetchSessions = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/sessions`, { headers: authHeaders() });
+      const res = await fetch(`/api/veska/auth/sessions`, { headers: authHeaders() });
       const d = (await res.json()) as Session[] | { sessions?: Session[] };
       const list = Array.isArray(d) ? d : (d.sessions ?? []);
       setSessions(list);
@@ -435,7 +434,7 @@ function ActiveSessionsSection({
   async function revokeSession(id: string) {
     setRevoking(id);
     try {
-      const res = await fetch(`${API_BASE}/auth/sessions/${id}`, {
+      const res = await fetch(`/api/veska/auth/sessions/${id}`, {
         method: 'DELETE',
         headers: authHeaders(),
       });
@@ -455,7 +454,7 @@ function ActiveSessionsSection({
   async function revokeAll() {
     setRevoking('all');
     try {
-      const res = await fetch(`${API_BASE}/auth/sessions/revoke-all`, {
+      const res = await fetch(`/api/veska/auth/sessions/revoke-all`, {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -613,7 +612,7 @@ function SsoConfigSection({
   const [showSecret, setShowSecret] = useState(false);
 
   useEffect(() => {
-    fetch(`${API_BASE}/auth/sso/config`, { headers: authHeaders() })
+    fetch(`/api/veska/auth/sso/config`, { headers: authHeaders() })
       .then((r) => r.json())
       .then((d: Partial<SsoConfig>) => {
         setConfig((prev) => ({ ...prev, ...d }));
@@ -628,7 +627,7 @@ function SsoConfigSection({
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/sso/config`, {
+      const res = await fetch(`/api/veska/auth/sso/config`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify(config),

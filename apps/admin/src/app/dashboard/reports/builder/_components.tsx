@@ -4,7 +4,6 @@ import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Play, Save, ChevronLeft, Plus, X, Download, ArrowUpDown } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -598,7 +597,7 @@ export function ReportBuilderClient({
     };
 
     try {
-      const res = await fetch(`${API_BASE}/reports/run`, {
+      const res = await fetch(`/api/veska/reports/run`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify(def),
@@ -643,7 +642,7 @@ export function ReportBuilderClient({
       chartType,
     };
     try {
-      const res = await fetch(`${API_BASE}/reports/saved`, {
+      const res = await fetch(`/api/veska/reports/saved`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({ name, description, config }),

@@ -45,7 +45,7 @@ export default function NewRecurringForm() {
 
     try {
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/recurring-invoices',
+        '/api/veska/recurring-invoices',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

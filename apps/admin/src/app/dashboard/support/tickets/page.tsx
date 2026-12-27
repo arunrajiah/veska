@@ -3,8 +3,10 @@ import { TicketsClient } from './_components.js';
 
 export interface Ticket {
   id: string;
+  createdAt?: string;
+  updatedAt?: string;
   data: {
-    ticketNumber?: string;
+    ticket_number?: string;
     subject?: string;
     description?: string;
     status?: 'open' | 'in_progress' | 'resolved' | 'closed';
@@ -13,8 +15,6 @@ export interface Ticket {
     contactName?: string;
     contactEmail?: string;
     assignedTo?: string;
-    createdAt?: string;
-    updatedAt?: string;
     resolution?: string;
   };
 }

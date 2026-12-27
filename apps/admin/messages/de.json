@@ -6,7 +6,7 @@
     "expenses": "Ausgaben",
     "hr": "Personal",
     "employees": "Mitarbeiter",
-    "leave": "Urlaubsantr\u00e4ge",
+    "leave": "Urlaubsanträge",
     "payroll": "Gehaltsabrechnung",
     "crm": "CRM",
     "contacts": "Kontakte",
@@ -17,7 +17,7 @@
     "knowledgeBase": "Wissensdatenbank",
     "inventory": "Inventar",
     "settings": "Einstellungen",
-    "auditLog": "Pr\u00fcfprotokoll",
+    "auditLog": "Prüfprotokoll",
     "webhooks": "Webhooks",
     "developer": "Entwickler",
     "jobQueues": "Jobwarteschlangen"
@@ -25,7 +25,7 @@
   "common": {
     "save": "Speichern",
     "cancel": "Abbrechen",
-    "delete": "L\u00f6schen",
+    "delete": "Löschen",
     "edit": "Bearbeiten",
     "view": "Ansehen",
     "create": "Erstellen",
@@ -44,11 +44,11 @@
     "phone": "Telefon",
     "yes": "Ja",
     "no": "Nein",
-    "back": "Zur\u00fcck",
+    "back": "Zurück",
     "next": "Weiter",
     "previous": "Vorherige",
-    "close": "Schlie\u00dfen",
-    "confirm": "Best\u00e4tigen",
+    "close": "Schließen",
+    "confirm": "Bestätigen",
     "refresh": "Aktualisieren",
     "submit": "Absenden",
     "required": "Erforderlich"
@@ -59,19 +59,19 @@
     "password": "Passwort",
     "forgotPassword": "Passwort vergessen?",
     "signIn": "Anmelden",
-    "signingIn": "Anmeldung l\u00e4uft...",
-    "forgotPasswordTitle": "Passwort zur\u00fccksetzen",
-    "forgotPasswordDesc": "Geben Sie Ihre E-Mail ein und wir senden Ihnen einen Link zum Zur\u00fccksetzen",
+    "signingIn": "Anmeldung läuft...",
+    "forgotPasswordTitle": "Passwort zurücksetzen",
+    "forgotPasswordDesc": "Geben Sie Ihre E-Mail ein und wir senden Ihnen einen Link zum Zurücksetzen",
     "sendResetLink": "Reset-Link senden",
-    "checkEmail": "Pr\u00fcfen Sie Ihre E-Mails",
+    "checkEmail": "Prüfen Sie Ihre E-Mails",
     "resetPassword": "Neues Passwort festlegen",
     "newPassword": "Neues Passwort",
-    "confirmPassword": "Passwort best\u00e4tigen",
+    "confirmPassword": "Passwort bestätigen",
     "updatePassword": "Passwort aktualisieren"
   },
   "dashboard": {
     "title": "Dashboard",
-    "welcome": "Willkommen zur\u00fcck",
+    "welcome": "Willkommen zurück",
     "totalRevenue": "Gesamtumsatz",
     "openInvoices": "Offene Rechnungen",
     "pendingExpenses": "Ausstehende Ausgaben",
@@ -80,10 +80,10 @@
   "invoices": {
     "title": "Rechnungen",
     "newInvoice": "Neue Rechnung",
-    "runPayroll": "Gehaltsabrechnung durchf\u00fchren",
+    "runPayroll": "Gehaltsabrechnung durchführen",
     "invoiceNumber": "Rechnung Nr.",
     "customer": "Kunde",
-    "dueDate": "F\u00e4lligkeitsdatum",
+    "dueDate": "Fälligkeitsdatum",
     "issuedDate": "Ausstellungsdatum",
     "sendInvoice": "Rechnung senden",
     "markPaid": "Als bezahlt markieren",
@@ -92,7 +92,7 @@
       "draft": "Entwurf",
       "sent": "Gesendet",
       "paid": "Bezahlt",
-      "overdue": "\u00dcberf\u00e4llig",
+      "overdue": "Überfällig",
       "void": "Storniert",
       "pending_approval": "Ausstehende Genehmigung"
     }
@@ -129,8 +129,8 @@
     "light": "Hell",
     "dark": "Dunkel",
     "system": "System",
-    "save": "\u00c4nderungen speichern",
-    "saved": "\u00c4nderungen gespeichert"
+    "save": "Änderungen speichern",
+    "saved": "Änderungen gespeichert"
   },
   "errors": {
     "notFound": "Seite nicht gefunden",
@@ -149,7 +149,16 @@
     "title": "HR & People",
     "employees": "Employees",
     "leaveRequests": "Leave Requests",
-    "department": "Departments"
+    "department": "Departments",
+    "approveAll": "Alle genehmigen",
+    "rejectAll": "Alle ablehnen",
+    "newLeaveRequest": "Neuer Urlaubsantrag",
+    "newEmployee": "Neuer Mitarbeiter",
+    "leaveStatus": {
+      "approved": "Genehmigt",
+      "pending": "Ausstehend",
+      "rejected": "Abgelehnt"
+    }
   },
   "support": {
     "title": "Support",
@@ -158,7 +167,14 @@
     "open": "Open",
     "inProgress": "In Progress",
     "resolved": "Resolved",
-    "closed": "Closed"
+    "closed": "Closed",
+    "assignee": "Zuständig",
+    "priority": "Priorität",
+    "status": {
+      "open": "Offen",
+      "in_progress": "In Bearbeitung",
+      "resolved": "Gelöst"
+    }
   },
   "approvals": {
     "title": "Approvals",
@@ -173,14 +189,22 @@
     "newProject": "New Project",
     "tasks": "Tasks",
     "members": "Members",
-    "status": "Status"
+    "status": "Status",
+    "statusActive": "Aktiv",
+    "statusCompleted": "Abgeschlossen"
   },
   "payroll": {
     "title": "Payroll",
     "runPayroll": "Run Payroll",
     "period": "Pay Period",
     "employees": "Employees",
-    "totalGross": "Total Gross"
+    "totalGross": "Total Gross",
+    "lastRun": "Letzte Abrechnung",
+    "nextRun": "Nächste Abrechnung",
+    "payrollRuns": "Gehaltsabrechnungen",
+    "payslips": "Gehaltszettel",
+    "totalCost": "Gesamtkosten",
+    "totalHeadcount": "Mitarbeiterzahl"
   },
   "onboarding": {
     "title": "Set up your workspace",
@@ -199,6 +223,11 @@
     "title": "Customer Portal",
     "invite": "Invite Customer",
     "active": "Active",
-    "expired": "Expired"
+    "expired": "Expired",
+    "invoices": "Rechnungen",
+    "noInvoices": "Noch keine Rechnungen",
+    "payNow": "Jetzt bezahlen",
+    "paymentCancelled": "Zahlung abgebrochen",
+    "paymentSuccess": "Zahlung erhalten. Vielen Dank!"
   }
 }

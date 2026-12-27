@@ -34,7 +34,7 @@ export default function RatesTable({
     startTransition(async () => {
       try {
         const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/currencies/rates?tenantId=${tenantId}`,
+          `/api/veska/currencies/rates?tenantId=${tenantId}`,
           { cache: 'no-store' },
         );
         if (!res.ok) return;
@@ -51,7 +51,7 @@ export default function RatesTable({
     startTransition(async () => {
       try {
         await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/currencies/rates/${id}?tenantId=${tenantId}`,
+          `/api/veska/currencies/rates/${id}?tenantId=${tenantId}`,
           {
             method: 'DELETE',
           },

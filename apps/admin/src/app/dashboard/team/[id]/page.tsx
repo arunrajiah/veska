@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/api.js';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
@@ -19,8 +20,8 @@ interface User {
 
 async function getUser(id: string): Promise<User | null> {
   try {
-    const res = await fetch(
-      `${process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/users/${id}`,
+    const res = await serverFetch(
+      `/api/v1/users/${id}`,
       { cache: 'no-store' },
     );
     if (!res.ok) return null;
@@ -33,9 +34,8 @@ async function getUser(id: string): Promise<User | null> {
 
 async function getRoles(): Promise<Role[]> {
   try {
-    const res = await fetch(
-      (process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-        '/api/v1/roles?tenantId=demo',
+    const res = await serverFetch(
+      '/api/v1/roles',
       {
         cache: 'no-store',
       },

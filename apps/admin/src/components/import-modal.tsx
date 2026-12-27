@@ -1,9 +1,9 @@
 'use client';
 
+import { apiUrl } from '@/lib/api-client';
 import { useRef, useState } from 'react';
 import { X, Upload, Download, FileText } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
 
@@ -117,12 +117,8 @@ export function ImportModal({ entityType, onComplete, onClose }: ImportModalProp
       const formData = new FormData();
       formData.append('file', selectedFile);
 
-      const res = await fetch(`${API_BASE}${config.endpoint}`, {
+      const res = await fetch(apiUrl(config.endpoint), {
         method: 'POST',
-        headers: {
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': IDENTITY_ID,
-        },
         body: formData,
       });
 

@@ -4,7 +4,6 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { CheckCircle, Play, AlertTriangle, DollarSign, RefreshCw } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 interface PayrollRunItem {
   id: string;
@@ -146,7 +145,7 @@ export function PayrollRunDetailClient({
   async function transition(status: string) {
     setActionLoading(status);
     try {
-      await fetch(`${API_BASE}/payroll-runs/${runId}`, {
+      await fetch(`/api/veska/payroll-runs/${runId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId },
         body: JSON.stringify({ status }),
@@ -160,7 +159,7 @@ export function PayrollRunDetailClient({
   async function recalculate() {
     setActionLoading('recalculate');
     try {
-      await fetch(`${API_BASE}/payroll-runs/${runId}/recalculate`, {
+      await fetch(`/api/veska/payroll-runs/${runId}/recalculate`, {
         method: 'POST',
         headers: { 'x-tenant-id': tenantId },
       });
@@ -172,7 +171,7 @@ export function PayrollRunDetailClient({
 
   async function viewPayslip(itemId: string) {
     try {
-      const res = await fetch(`${API_BASE}/payroll-runs/${runId}/payslip/${itemId}`, {
+      const res = await fetch(`/api/veska/payroll-runs/${runId}/payslip/${itemId}`, {
         headers: { 'x-tenant-id': tenantId },
       });
       if (!res.ok) throw new Error('Failed to fetch payslip');
@@ -191,7 +190,7 @@ export function PayrollRunDetailClient({
   async function saveNotes() {
     setNotesSaving(true);
     try {
-      await fetch(`${API_BASE}/payroll-runs/${runId}`, {
+      await fetch(`/api/veska/payroll-runs/${runId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'x-tenant-id': tenantId },
         body: JSON.stringify({ notes: notesVal }),

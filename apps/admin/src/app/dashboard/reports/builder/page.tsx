@@ -1,6 +1,6 @@
+import { serverFetch } from '@/lib/api.js';
 import { ReportBuilderClient } from './_components.js';
 
-const API_BASE = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 interface SavedReport {
   id: string;
@@ -14,7 +14,7 @@ export default async function ReportBuilderPage() {
   let savedReports: SavedReport[] = [];
 
   try {
-    const res = await fetch(`${API_BASE}/reports/saved`, {
+    const res = await serverFetch(`/api/v1/reports/saved`, {
       cache: 'no-store',
       headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
     });

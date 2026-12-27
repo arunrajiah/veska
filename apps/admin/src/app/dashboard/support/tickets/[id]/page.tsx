@@ -4,18 +4,23 @@ import { TicketDetailClient } from './_components.js';
 
 export interface TicketDetail {
   id: string;
+  createdAt?: string;
+  updatedAt?: string;
   data: {
     ticketNumber?: string;
+    ticket_number?: string;
+    channel?: string;
+    channel_sender?: string;
+    contact_id?: string;
+    messages?: Array<{ from: 'customer' | 'team'; text: string; at: string; name?: string }>;
     subject?: string;
     description?: string;
-    status?: 'open' | 'in_progress' | 'resolved' | 'closed';
-    priority?: 'low' | 'medium' | 'high' | 'critical';
+    status?: 'open' | 'in_progress' | 'waiting_customer' | 'resolved' | 'closed';
+    priority?: 'low' | 'medium' | 'high' | 'urgent' | 'critical';
     category?: string;
     contactName?: string;
     contactEmail?: string;
     assignedTo?: string;
-    createdAt?: string;
-    updatedAt?: string;
     resolution?: string;
   };
 }

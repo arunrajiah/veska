@@ -36,8 +36,7 @@ export default function CurrencySettings({
     startTransition(async () => {
       try {
         const res = await fetch(
-          (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-            '/api/v1/currencies/settings',
+          '/api/veska/currencies/settings',
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },

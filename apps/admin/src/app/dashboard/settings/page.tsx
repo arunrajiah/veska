@@ -1,10 +1,10 @@
+import { serverFetch } from '@/lib/api.js';
 import { SettingsClient, type TenantSettings } from './_components.js';
 
-const API_BASE = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 async function fetchSettings(): Promise<TenantSettings> {
   try {
-    const res = await fetch(`${API_BASE}/api/v1/tenant-settings`, {
+    const res = await serverFetch(`/api/v1/tenant-settings`, {
       headers: {
         'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
         'Content-Type': 'application/json',

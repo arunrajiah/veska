@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import { FileText, Plus, Trash2, Send, Copy, CopyPlus, ExternalLink } from 'lucide-react';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, apiUrl } from '@/lib/api-client';
 
 interface Item { productId?: string | null; description: string; quantity: number; unitPrice: number; discountPct: number; taxRate: number; recurring?: string | null }
 interface Quote {
@@ -189,6 +189,7 @@ export function Quotes() {
                       )}
                       <button title="Copy customer link" aria-label={`Copy link for ${q.number}`} onClick={() => copyLink(q.id)} className="rounded p-1.5 hover:bg-gray-100"><Copy className="h-4 w-4" /></button>
                       <button title="Open customer view" aria-label={`Open ${q.number}`} onClick={async () => { const full = await getJson<Quote | null>(`/crm-quotes/${q.id}`, null); if (full?.publicUrl) window.open(full.publicUrl, '_blank', 'noopener'); }} className="rounded p-1.5 hover:bg-gray-100"><ExternalLink className="h-4 w-4" /></button>
+                      <a title="Open PDF" aria-label={`PDF of ${q.number}`} href={apiUrl(`/crm-quotes/${q.id}/pdf`)} target="_blank" rel="noopener" className="rounded p-1.5 hover:bg-gray-100"><FileText className="h-4 w-4" /></a>
                       <button title="Duplicate as new revision" aria-label={`Duplicate ${q.number}`} disabled={pending} onClick={() => call(() => apiRequest(`/crm-quotes/${q.id}/duplicate`, { method: 'POST' }), async (r) => { setMessage(`Created ${((await r.json()) as Quote).number}`); await load(); })} className="rounded p-1.5 hover:bg-gray-100"><CopyPlus className="h-4 w-4" /></button>
                       {q.status === 'draft' && (
                         <button title="Delete draft" aria-label={`Delete ${q.number}`} disabled={pending} onClick={() => call(() => apiRequest(`/crm-quotes/${q.id}`, { method: 'DELETE' }), load)} className="rounded p-1.5 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>

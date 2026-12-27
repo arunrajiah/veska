@@ -92,7 +92,7 @@ export default function AIChatShell({ initialConversations }: AIChatShellProps) 
   async function createConversation(firstMessage?: string): Promise<Conversation | null> {
     try {
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/ai/conversations',
+        '/api/veska/ai/conversations',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -117,7 +117,7 @@ export default function AIChatShell({ initialConversations }: AIChatShellProps) 
   async function loadMessages(convId: string) {
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/ai/conversations/${convId}/messages`,
+        `/api/veska/ai/conversations/${convId}/messages`,
       );
       if (!res.ok) return;
       const data = await res.json();
@@ -159,19 +159,19 @@ export default function AIChatShell({ initialConversations }: AIChatShellProps) 
 
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/ai/conversations/${targetConvId}/chat`,
+        `/api/veska/ai/conversations/${targetConvId}/chat`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: trimmed }),
         },
       );
-      if (!res.ok) throw new Error('Failed to send message');
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
       const aiMsg: Message = data.message ?? {
         id: `ai-${Date.now()}`,
         role: 'assistant',
-        content: data.content ?? data.reply ?? 'Sorry, I could not process that.',
+        content: data.answer ?? 'Sorry, I could not process that.',
         toolsUsed: data.toolsUsed ?? [],
         createdAt: new Date().toISOString(),
       };

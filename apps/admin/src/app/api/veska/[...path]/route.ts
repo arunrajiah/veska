@@ -23,7 +23,9 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
   }
 
   const search = req.nextUrl.search;
-  const target = `${API_BASE}/api/v1/${path.map(encodeURIComponent).join('/')}${search}`;
+  // Account and session endpoints live outside /api/v1.
+  const mount = path[0] === 'auth' ? '' : '/api/v1';
+  const target = `${API_BASE}${mount}/${path.map(encodeURIComponent).join('/')}${search}`;
 
   const headers: Record<string, string> = {
     Authorization: `Bearer ${sessionToken}`,
@@ -42,7 +44,7 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
     upstream = await fetch(target, {
       method: req.method,
       headers,
-      body: hasBody ? await req.text() : undefined,
+      body: hasBody ? await req.arrayBuffer() : undefined,
       signal: req.signal,
       cache: 'no-store',
     });

@@ -1,6 +1,6 @@
+import { serverFetch } from '@/lib/api.js';
 import { TemplateDetailClient } from './_components.js';
 
-const API_BASE = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 interface DocumentTemplate {
   id: string;
@@ -28,7 +28,7 @@ export default async function TemplateDetailPage({ params }: { params: Promise<{
   let documents: RenderedDocument[] = [];
 
   try {
-    const res = await fetch(`${API_BASE}/document-templates/${id}`, {
+    const res = await serverFetch(`/api/v1/document-templates/${id}`, {
       cache: 'no-store',
       headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
     });
@@ -40,7 +40,7 @@ export default async function TemplateDetailPage({ params }: { params: Promise<{
   }
 
   try {
-    const res = await fetch(`${API_BASE}/document-templates/${id}/documents`, {
+    const res = await serverFetch(`/api/v1/document-templates/${id}/documents`, {
       cache: 'no-store',
       headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
     });

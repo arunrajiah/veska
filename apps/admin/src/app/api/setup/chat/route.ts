@@ -20,41 +20,37 @@ export async function POST(req: NextRequest) {
     Authorization: `Bearer ${sessionToken}`,
   };
 
-  // Forward to the core API config propose endpoint which uses the ConfigAgent
-  const res = await fetch(`${API_BASE}/api/v1/config/propose`, {
-    method: 'POST',
-    headers: authHeaders,
-    body: JSON.stringify({ request: message, conversationHistory: history }),
-  });
-
-  if (!res.ok) {
-    return NextResponse.json({ reply: 'Setup service unavailable. Please try again.' });
-  }
-
-  const data = (await res.json()) as {
-    diff: unknown;
-    summary: string;
-    diffId: string;
-  };
-
-  // If there's a diff, acknowledge and ask for confirmation
-  const hasDiff = data.diff && Object.keys(data.diff as object).length > 0;
-  const reply = hasDiff
-    ? `${data.summary}\n\nShall I apply this setup? Reply "yes" to confirm or describe any changes you'd like.`
-    : data.summary;
-
-  // Check if user said yes to apply
-  const lowerMsg = message.toLowerCase().trim();
-  if ((lowerMsg === 'yes' || lowerMsg === 'looks good' || lowerMsg === 'apply') && data.diffId) {
-    await fetch(`${API_BASE}/api/v1/config/apply/${data.diffId}`, {
+  const call = async (path: string, body?: unknown) => {
+    const res = await fetch(`${API_BASE}/api/v1/config/${path}`, {
       method: 'POST',
       headers: authHeaders,
+      ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    return NextResponse.json({
-      reply: 'Your workspace is ready. Taking you to the dashboard...',
-      done: true,
-    });
+    return { ok: res.ok, status: res.status, data: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  };
+
+  // Agreement applies the proposal that the chat has just shown.
+  if (/^(yes|yep|ok|okay|sure|apply|confirm|looks good|go ahead)[.! ]*$/i.test(message.trim())) {
+    const applied = await call('apply/latest');
+    if (applied.ok) {
+      return NextResponse.json({ reply: 'Your workspace is ready. Taking you to the dashboard...', done: true });
+    }
+    if (applied.status !== 404) {
+      return NextResponse.json({ reply: String(applied.data['error'] ?? 'The setup could not be applied.') });
+    }
   }
 
+  const proposal = await call('propose', {
+    request: message,
+    conversationHistory: history.filter((m) => m.content).map(({ role, content }) => ({ role, content })),
+  });
+  if (!proposal.ok) {
+    return NextResponse.json({ reply: String(proposal.data['error'] ?? 'Setup service unavailable. Please try again.') });
+  }
+  const changes = (proposal.data['changes'] ?? []) as Array<{ resourceName: string; description: string }>;
+  const summary = String(proposal.data['summary'] ?? '');
+  const reply = changes.length
+    ? `${summary}\n\n${changes.map((c) => `- ${c.resourceName}: ${c.description}`).join('\n')}\n\nShall I apply this setup? Reply "yes" to confirm or describe any changes you would like.`
+    : summary;
   return NextResponse.json({ reply, done: false });
 }

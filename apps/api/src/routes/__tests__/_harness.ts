@@ -24,6 +24,7 @@ import { Hono } from 'hono';
 
 export const TENANT_ID = '00000000-0000-0000-0000-000000000001';
 export const IDENTITY_ID = '00000000-0000-0000-0000-000000000002';
+export const USER_ID = '00000000-0000-0000-0000-000000000003';
 
 /**
  * Build the mocked `../shared.js` module. The single `execute` mock stands in
@@ -86,6 +87,8 @@ export function mountRouter(router: Hono<never>, ctx: TenantCtxOverride = {}) {
       configAgent: undefined,
       ...ctx,
     });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (c as any).set('userId', USER_ID);
     await next();
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

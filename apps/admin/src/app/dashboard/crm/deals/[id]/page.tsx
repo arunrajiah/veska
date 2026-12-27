@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api.js';
 import { DealDetailClient } from './_components.js';
+import { ForecastSelect } from './_forecast';
 import { CrmAiPanel } from '@/components/crm-ai-panel';
 
 interface DealRecord {
@@ -52,6 +53,7 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
       </div>
 
       <DealDetailClient dealId={id} data={d} stage={stage} aiSummary={aiSummary} />
+      {d['status'] === 'open' && <ForecastSelect dealId={id} initial={(d['forecast_category'] as string | null) ?? null} />}
       <CrmAiPanel dealId={id} />
     </div>
   );

@@ -12,6 +12,8 @@ export interface SessionRow {
   expiresAt: string;
   createdAt: string;
   lastSeenAt: string;
+  /** Null until the user's identity has been resolved once. */
+  identityId?: string | null;
 }
 
 export interface SessionContext {
@@ -33,17 +35,20 @@ export function requireSession(): MiddlewareHandler<{ Variables: SessionContext 
     }
 
     const token = authHeader.slice(7).trim();
-    if (!token) {
+    // "mfa_" tokens only prove the password step of a two-factor sign-in.
+    if (!token || token.startsWith('mfa_')) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 
     try {
       const result = await sharedDb.execute(sql`
-        SELECT id, "tenantId", "userId", token, "ipAddress", "userAgent",
-               "expiresAt", "createdAt", "lastSeenAt"
-        FROM sessions
-        WHERE token = ${token}
-          AND "expiresAt" > now()
+        SELECT s.id, s."tenantId", s."userId", s.token, s."ipAddress", s."userAgent",
+               s."expiresAt", s."createdAt", s."lastSeenAt", u."identityId"
+        FROM sessions s
+        JOIN "users" u ON u.id = s."userId"::uuid AND u."tenantId" = s."tenantId"
+        WHERE s.token = ${token}
+          AND s."expiresAt" > now()
+          AND u."isActive" AND u."status" = 'active'
       `);
 
       // drizzle-orm/postgres-js returns rows directly as an array
@@ -66,9 +71,9 @@ export function requireSession(): MiddlewareHandler<{ Variables: SessionContext 
         // Intentionally swallow errors — non-critical update
       });
 
-      await next();
     } catch {
       return c.json({ error: 'Unauthorized' }, 401);
     }
+    await next();
   };
 }

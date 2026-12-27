@@ -4,6 +4,10 @@
 export interface CompletionMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Assistant turns only: the tools the model asked for. */
+  toolCalls?: ToolUseBlock[];
+  /** User turns only: results for the previous assistant turn's tool calls. */
+  toolResults?: ToolResultBlock[];
 }
 
 export interface Tool {
@@ -23,6 +27,7 @@ export interface ToolResultBlock {
   type: 'tool_result';
   toolUseId: string;
   content: string;
+  isError?: boolean;
 }
 
 export interface CompletionParams {

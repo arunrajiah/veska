@@ -6,7 +6,7 @@ vi.mock('../../shared.js', async () => {
   return sharedModuleMock(h.execute);
 });
 
-import { mountRouter, req, rows, TENANT_ID } from './_harness.js';
+import { mountRouter, req, rows, sqlOf, IDENTITY_ID, TENANT_ID } from './_harness.js';
 import { expensesRouter } from '../expenses.js';
 
 // The expenses router builds its `where` with drizzle helpers (`and`/`eq`), whose
@@ -32,6 +32,12 @@ function deepContains(obj: unknown, target: string, seen = new WeakSet()): boole
 // harness ctx override and drive the handlers through that. The `sharedDb` mock is
 // still required so the module import doesn't hit a real DB and so the fire-and-forget
 // `logAudit(sharedDb, …)` calls have something to run against.
+
+/** Answer role lookups with these capabilities and everything else with no rows. */
+function signedInWith(...capabilities: string[]) {
+  h.execute.mockImplementation(async (q: unknown) =>
+    sqlOf(q).includes('userRoles') ? rows([{ name: 'Test', capabilities }]) : rows([]));
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyMock = any;
@@ -65,7 +71,7 @@ let app: any;
 
 beforeEach(() => {
   h.execute.mockReset();
-  h.execute.mockResolvedValue(rows([])); // benign default for fire-and-forget logAudit
+  signedInWith('invoices:write'); // also a benign default for fire-and-forget logAudit
   db = makeDb();
   app = mountRouter(expensesRouter, { db });
 });
@@ -230,6 +236,43 @@ describe('expenses router', () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ data: { status: 'submitted' } });
+    });
+  });
+
+  describe('who may decide', () => {
+    const claim = { id: 'e1', createdBy: 'someone-else', data: { status: 'submitted', amount: 100 } };
+
+    it('refuses a decision from a member without finance access', async () => {
+      signedInWith('crm:write');
+      db._.findFirst.mockResolvedValueOnce(claim);
+      expect((await req(app, 'PATCH', '/e1', { status: 'approved' })).status).toBe(403);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses finance deciding their own claim', async () => {
+      db._.findFirst.mockResolvedValueOnce({ ...claim, createdBy: IDENTITY_ID });
+      const res = await req(app, 'PATCH', '/e1', { status: 'approved' });
+      expect(res.body).toEqual({ error: 'You cannot decide your own request' });
+    });
+
+    it('refuses bulk approval and creating an approved claim without finance access', async () => {
+      signedInWith();
+      db._.findFirst.mockResolvedValueOnce(claim);
+      const bulk = await req(app, 'POST', '/bulk', { ids: ['e1'], action: 'approve' });
+      expect(bulk.body).toMatchObject({ processed: 0, failed: [{ id: 'e1' }] });
+      const created = await req(app, 'POST', '/', { amount: 5, date: '2026-01-01', description: 'x', status: 'approved' });
+      expect(created.status).toBe(403);
+    });
+
+    it('lets a member change only their own undecided claim', async () => {
+      signedInWith();
+      db._.findFirst.mockResolvedValueOnce(claim);
+      expect((await req(app, 'PATCH', '/e1', { amount: 9 })).status).toBe(403);
+      db._.findFirst.mockResolvedValueOnce({ ...claim, createdBy: IDENTITY_ID, data: { status: 'approved' } });
+      expect((await req(app, 'PATCH', '/e1', { amount: 9 })).status).toBe(403);
+      db._.findFirst.mockResolvedValueOnce({ ...claim, createdBy: IDENTITY_ID, data: { status: 'draft' } });
+      db._.updateReturning.mockResolvedValueOnce([{ id: 'e1' }]);
+      expect((await req(app, 'PATCH', '/e1', { amount: 9 })).status).toBe(200);
     });
   });
 

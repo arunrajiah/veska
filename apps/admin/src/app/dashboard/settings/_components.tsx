@@ -28,7 +28,6 @@ import {
   Sliders,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(extra?: HeadersInit): HeadersInit {
   return {
@@ -504,7 +503,7 @@ function TaxRatesTab({
 
   const fetchRates = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/tax-rates`, { headers: tenantHeaders() });
+      const res = await fetch(`/api/veska/tax-rates`, { headers: tenantHeaders() });
       if (!res.ok) return;
       const data = await res.json();
       setRates(Array.isArray(data) ? data : (data.data ?? []));
@@ -523,7 +522,7 @@ function TaxRatesTab({
     async (e: React.FormEvent) => {
       e.preventDefault();
       try {
-        const res = await fetch(`${API_BASE}/tax-rates`, {
+        const res = await fetch(`/api/veska/tax-rates`, {
           method: 'POST',
           headers: tenantHeaders(),
           body: JSON.stringify({
@@ -549,7 +548,7 @@ function TaxRatesTab({
   const handleSetDefault = useCallback(
     async (id: string) => {
       try {
-        const res = await fetch(`${API_BASE}/tax-rates/${id}/set-default`, {
+        const res = await fetch(`/api/veska/tax-rates/${id}/set-default`, {
           method: 'POST',
           headers: tenantHeaders(),
         });
@@ -567,7 +566,7 @@ function TaxRatesTab({
     async (id: string) => {
       if (!confirm('Delete this tax rate?')) return;
       try {
-        const res = await fetch(`${API_BASE}/tax-rates/${id}`, {
+        const res = await fetch(`/api/veska/tax-rates/${id}`, {
           method: 'DELETE',
           headers: tenantHeaders(),
         });
@@ -585,7 +584,7 @@ function TaxRatesTab({
     if (!calcAmount || !calcRateId) return;
     setCalcLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/tax-rates/calculate`, {
+      const res = await fetch(`/api/veska/tax-rates/calculate`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({ amount: parseFloat(calcAmount), taxRateId: calcRateId }),

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, useTransition } from 'react';
 import { Sparkles, TrendingUp, AlertTriangle, Users, ListChecks, FileInput, Factory, Copy } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
+import { QuotaCard } from './_quotas';
 
 interface Bucket { period: string; pipeline: number; weighted: number; commit: number; bestCase: number; won: number; dealCount: number }
 interface Forecast { buckets: Bucket[]; totals: Omit<Bucket, 'period'>; winRate: number | null; avgDealSize: number | null; avgSalesCycleDays: number | null }
@@ -140,6 +141,8 @@ export function CrmInsights() {
         )}
       </Card>
 
+      <QuotaCard />
+
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title={`Deals needing attention (${atRisk.length})`} icon={AlertTriangle}>
           {!atRisk.length ? <p className="text-sm text-gray-500">All open deals look healthy.</p> : (
@@ -236,7 +239,7 @@ export function CrmInsights() {
         {!forms.length ? <p className="text-sm text-gray-500">Embed a form on your website to capture leads straight into the CRM, with round-robin owner assignment.</p> : (
           <ul className="divide-y divide-gray-100">
             {forms.map((f) => {
-              const snippet = `<iframe src="${apiBase}/forms/${f.publicKey}" style="border:0;width:100%;height:480px"></iframe>`;
+              const snippet = `<iframe src="/api/veska/forms/${f.publicKey}" style="border:0;width:100%;height:480px"></iframe>`;
               return (
                 <li key={f.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                   <span>{f.name} <span className="text-gray-400">· {f.submissions} submissions{f.active ? '' : ' · paused'}</span></span>

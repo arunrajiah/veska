@@ -159,7 +159,7 @@ export default function ProjectsPage() {
             <FolderOpen size={20} className="text-green-600" />
           </div>
           <div>
-            <p className="text-sm text-gray-500">{t('status.active')}</p>
+            <p className="text-sm text-gray-500">{t('statusActive')}</p>
             <p className="text-2xl font-semibold text-green-700 mt-0.5">{activeCount}</p>
           </div>
         </div>
@@ -168,7 +168,7 @@ export default function ProjectsPage() {
             <CheckCircle2 size={20} className="text-blue-600" />
           </div>
           <div>
-            <p className="text-sm text-gray-500">{t('status.completed')}</p>
+            <p className="text-sm text-gray-500">{t('statusCompleted')}</p>
             <p className="text-2xl font-semibold text-blue-700 mt-0.5">{completedCount}</p>
           </div>
         </div>

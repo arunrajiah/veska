@@ -1,9 +1,9 @@
 'use client';
 
+import { apiUrl } from '@/lib/api-client';
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Trash2, Edit2, X } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_VESKA_TENANT_ID ?? 'demo';
 
 function apiHeaders() {
@@ -15,7 +15,7 @@ function apiHeaders() {
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(apiUrl(path), {
     ...init,
     headers: { ...apiHeaders(), ...(init?.headers ?? {}) },
   });

@@ -14,7 +14,6 @@ import {
   ChevronDown,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 interface PayrollRun {
@@ -142,7 +141,7 @@ function SlideOver({
       notes: (fd.get('notes') as string) || undefined,
     };
     try {
-      const res = await fetch(`${API_BASE}/payroll-runs`, {
+      const res = await fetch(`/api/veska/payroll-runs`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -274,7 +273,7 @@ function RunsTab({
   async function transition(id: string, status: string) {
     setActionLoading(`${id}-${status}`);
     try {
-      await fetch(`${API_BASE}/payroll-runs/${id}`, {
+      await fetch(`/api/veska/payroll-runs/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'x-tenant-id': TENANT_ID },
         body: JSON.stringify({ status }),
@@ -292,7 +291,7 @@ function RunsTab({
     if (!confirm('Delete this payroll run?')) return;
     setActionLoading(`${id}-delete`);
     try {
-      await fetch(`${API_BASE}/payroll-runs/${id}`, {
+      await fetch(`/api/veska/payroll-runs/${id}`, {
         method: 'DELETE',
         headers: { 'x-tenant-id': TENANT_ID },
       });

@@ -3,97 +3,20 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+// Only permissions the API checks. CRM, support, orders and stock are readable by every member.
 const PERMISSION_GROUPS = [
-  {
-    module: 'Invoices',
-    permissions: [
-      { id: 'invoices:read', label: 'Read' },
-      { id: 'invoices:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Expenses',
-    permissions: [
-      { id: 'expenses:read', label: 'Read' },
-      { id: 'expenses:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'HR',
-    permissions: [
-      { id: 'hr:read', label: 'Read' },
-      { id: 'hr:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Payroll',
-    permissions: [
-      { id: 'payroll:read', label: 'Read' },
-      { id: 'payroll:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Budgets',
-    permissions: [
-      { id: 'budgets:read', label: 'Read' },
-      { id: 'budgets:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Inventory',
-    permissions: [
-      { id: 'inventory:read', label: 'Read' },
-      { id: 'inventory:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Orders',
-    permissions: [
-      { id: 'orders:read', label: 'Read' },
-      { id: 'orders:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'CRM',
-    permissions: [
-      { id: 'crm:read', label: 'Read' },
-      { id: 'crm:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Projects',
-    permissions: [
-      { id: 'projects:read', label: 'Read' },
-      { id: 'projects:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Purchasing',
-    permissions: [
-      { id: 'purchasing:read', label: 'Read' },
-      { id: 'purchasing:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Reports',
-    permissions: [{ id: 'reports:read', label: 'Read' }],
-  },
-  {
-    module: 'Time',
-    permissions: [
-      { id: 'time:read', label: 'Read' },
-      { id: 'time:write', label: 'Write' },
-    ],
-  },
-  {
-    module: 'Developer',
-    permissions: [
-      { id: 'apikeys:read', label: 'API Keys Read' },
-      { id: 'apikeys:write', label: 'API Keys Write' },
-      { id: 'webhooks:read', label: 'Webhooks Read' },
-      { id: 'webhooks:write', label: 'Webhooks Write' },
-    ],
-  },
+  { module: 'CRM', permissions: [{ id: 'crm:write', label: 'Write' }] },
+  { module: 'Support', permissions: [{ id: 'support:write', label: 'Write' }] },
+  { module: 'Finance and invoices', permissions: [{ id: 'invoices:read', label: 'Read' }, { id: 'invoices:write', label: 'Write' }] },
+  { module: 'Expense decisions', permissions: [{ id: 'expenses:read', label: 'Read' }, { id: 'expenses:write', label: 'Write' }] },
+  { module: 'Budgets', permissions: [{ id: 'budgets:write', label: 'Write' }] },
+  { module: 'Orders and purchasing', permissions: [{ id: 'orders:write', label: 'Write' }] },
+  { module: 'Stock and catalog', permissions: [{ id: 'inventory:write', label: 'Write' }] },
+  { module: 'HR', permissions: [{ id: 'hr:read', label: 'Read' }, { id: 'hr:write', label: 'Write' }] },
+  { module: 'Payroll', permissions: [{ id: 'payroll:read', label: 'Read' }, { id: 'payroll:write', label: 'Write' }] },
+  { module: 'Reports', permissions: [{ id: 'reports:read', label: 'Read' }] },
+  { module: 'Workflows', permissions: [{ id: 'workflows:write', label: 'Write' }] },
+  { module: 'Settings, team and developer', permissions: [{ id: 'settings:read', label: 'Read' }, { id: 'settings:write', label: 'Write' }] },
 ];
 
 export default function NewRoleForm() {
@@ -135,12 +58,11 @@ export default function NewRoleForm() {
     setLoading(true);
     try {
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/roles',
+        '/api/veska/roles',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            tenantId: 'demo',
             name,
             description: description || undefined,
             permissions: Array.from(selectedPerms),
@@ -149,7 +71,7 @@ export default function NewRoleForm() {
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message ?? 'Failed to create role');
+        throw new Error(data.error ?? data.message ?? 'Failed to create role');
       }
       router.push('/dashboard/team/roles');
     } catch (err: unknown) {

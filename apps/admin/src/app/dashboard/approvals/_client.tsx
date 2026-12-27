@@ -84,7 +84,6 @@ export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientPro
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectComment, setRejectComment] = useState('');
 
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
   async function handleApprove(id: string) {
     setLoadingId(id);

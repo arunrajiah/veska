@@ -17,6 +17,7 @@ export interface OllamaProviderConfig {
 interface OllamaMessage {
   role: string;
   content: string;
+  tool_calls?: Array<{ function: { name: string; arguments: Record<string, unknown> } }>;
 }
 
 interface OllamaTool {
@@ -54,7 +55,18 @@ export class OllamaProvider implements LLMProvider {
   private buildMessages(params: CompletionParams): OllamaMessage[] {
     return [
       ...(params.system ? [{ role: 'system', content: params.system }] : []),
-      ...params.messages.map((m) => ({ role: m.role, content: m.content })),
+      ...params.messages.flatMap((m): OllamaMessage[] => [
+        ...(m.toolResults ?? []).map((r) => ({ role: 'tool', content: r.content })),
+        ...(m.toolResults?.length && !m.content
+          ? []
+          : [{
+              role: m.role,
+              content: m.content,
+              ...(m.toolCalls?.length
+                ? { tool_calls: m.toolCalls.map((t) => ({ function: { name: t.name, arguments: t.input } })) }
+                : {}),
+            }]),
+      ]),
     ];
   }
 

@@ -1,6 +1,6 @@
+import { serverFetch } from '@/lib/api.js';
 import { ReportDetailClient } from './_components.js';
 
-const API_BASE = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 interface ReportConfig {
   metrics?: Array<{ field: string; aggregation: string; label: string }>;
@@ -41,7 +41,7 @@ export default async function ReportDetailPage({ params }: PageProps) {
   let schedules: Schedule[] = [];
 
   try {
-    const res = await fetch(`${API_BASE}/reports/${id}`, {
+    const res = await serverFetch(`/api/v1/reports/${id}`, {
       cache: 'no-store',
       headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
     });
@@ -53,7 +53,7 @@ export default async function ReportDetailPage({ params }: PageProps) {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/reports/${id}/schedules`, {
+    const res = await serverFetch(`/api/v1/reports/${id}/schedules`, {
       cache: 'no-store',
       headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
     });

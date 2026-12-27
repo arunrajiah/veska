@@ -42,6 +42,7 @@ export interface DealLike {
   closedAt?: string | Date | null;
   createdAt?: string | Date | null;
   probability?: number | null; // from the deal's stage, 0-100
+  forecastCategory?: string | null; // rep's own call; null = derived from probability
 }
 
 export interface Factor {
@@ -282,6 +283,16 @@ export interface Forecast {
 const COMMIT_THRESHOLD = 70;
 const BEST_CASE_THRESHOLD = 30;
 
+export const FORECAST_CATEGORIES = ['pipeline', 'best_case', 'commit', 'omitted'] as const;
+export type ForecastCategory = (typeof FORECAST_CATEGORIES)[number];
+
+/** The rep's category when set, otherwise derived from the win probability. */
+export function forecastCategory(d: Pick<DealLike, 'forecastCategory' | 'probability'>): ForecastCategory {
+  if (FORECAST_CATEGORIES.includes(d.forecastCategory as ForecastCategory)) return d.forecastCategory as ForecastCategory;
+  const p = num(d.probability);
+  return p >= COMMIT_THRESHOLD ? 'commit' : p >= BEST_CASE_THRESHOLD ? 'best_case' : 'pipeline';
+}
+
 /** Weighted pipeline forecast by expected close month, plus historic win metrics. */
 export function buildForecast(deals: DealLike[]): Forecast {
   const map = new Map<string, ForecastBucket>();
@@ -318,12 +329,15 @@ export function buildForecast(deals: DealLike[]): Forecast {
       lost++;
       continue;
     }
+    const category = forecastCategory(d);
+    if (category === 'omitted') continue;
     const p = Math.max(0, Math.min(100, num(d.probability)));
     const b = bucket(periodOf(d.expectedCloseDate));
     b.pipeline += v;
     b.weighted += (v * p) / 100;
-    if (p >= COMMIT_THRESHOLD) b.commit += v;
-    if (p >= BEST_CASE_THRESHOLD) b.bestCase += v;
+    // Best case includes commit, so the two are never added together.
+    if (category === 'commit') b.commit += v;
+    if (category !== 'pipeline') b.bestCase += v;
     b.dealCount++;
   }
 

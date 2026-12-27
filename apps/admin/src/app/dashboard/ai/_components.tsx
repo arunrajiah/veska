@@ -29,6 +29,9 @@ interface ConversationCreateResponse {
 }
 
 interface ChatResponse {
+  answer?: string;
+  awaitingConfirmation?: boolean;
+  error?: string;
   message?: Message;
   content?: string;
   reply?: string;
@@ -98,6 +101,7 @@ export function AIChatClient() {
   const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [awaiting, setAwaiting] = useState(false);
   const [convCreateError, setConvCreateError] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -230,23 +234,24 @@ export function AIChatClient() {
           },
           body: JSON.stringify({ message: trimmed }),
         });
-        if (!res.ok) throw new Error(`Chat API error ${res.status}`);
         const raw: ChatResponse = await res.json();
+        if (!res.ok) throw new Error(raw.error);
+        setAwaiting(raw.awaitingConfirmation === true);
         const aiMsg: Message = raw.message ?? {
           id: `ai-${Date.now()}`,
           role: 'assistant',
-          content: raw.content ?? raw.reply ?? 'Sorry, I could not process that.',
+          content: raw.answer ?? 'Sorry, I could not process that.',
           toolsUsed: raw.toolsUsed ?? [],
           createdAt: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, aiMsg]);
-      } catch {
+      } catch (err) {
         setMessages((prev) => [
           ...prev,
           {
             id: `err-${Date.now()}`,
             role: 'assistant',
-            content: 'Something went wrong. Please try again.',
+            content: (err instanceof Error && err.message) || 'Something went wrong. Please try again.',
             createdAt: new Date().toISOString(),
           },
         ]);
@@ -385,7 +390,7 @@ export function AIChatClient() {
                   className={`max-w-[70%] flex flex-col gap-1 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
+                    className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${
                       msg.role === 'user'
                         ? 'bg-indigo-600 text-white rounded-br-sm'
                         : 'bg-white border border-gray-200 text-gray-800 rounded-bl-sm shadow-sm'
@@ -413,6 +418,23 @@ export function AIChatClient() {
                 </div>
               </div>
             ))}
+
+            {awaiting && !loading && (
+              <div className="flex gap-2 pl-10">
+                <button
+                  onClick={() => sendMessage('yes')}
+                  className="bg-gray-900 text-white text-sm px-4 py-1.5 rounded-lg hover:bg-gray-700"
+                >
+                  Yes, do it
+                </button>
+                <button
+                  onClick={() => sendMessage('no')}
+                  className="border border-gray-200 text-gray-700 text-sm px-4 py-1.5 rounded-lg hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
             {loading && (
               <div className="flex gap-3 justify-start">

@@ -31,7 +31,6 @@ interface ConversationItem {
   error?: string;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '';
 const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
 
 function operationBadge(op: ConfigChange['operation']) {
@@ -172,7 +171,7 @@ export default function ConfigChat() {
     setConversation((prev) => [...prev, { id: itemId, request, diff: null, status: 'proposing' }]);
 
     try {
-      const res = await fetch(`${API_URL}/api/v1/config/propose`, {
+      const res = await fetch(`/api/veska/config/propose`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -214,7 +213,7 @@ export default function ConfigChat() {
     );
 
     try {
-      const res = await fetch(`${API_URL}/api/v1/config/apply/${diffId}`, {
+      const res = await fetch(`/api/veska/config/apply/${diffId}`, {
         method: 'POST',
         headers: { 'x-tenant-id': TENANT_ID },
       });

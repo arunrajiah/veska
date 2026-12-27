@@ -1,5 +1,6 @@
 'use client';
 
+import { LocalTime } from '@/components/local-time';
 import { useState, useTransition, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, X, AlertTriangle } from 'lucide-react';
@@ -32,7 +33,7 @@ const PRIORITY_COLORS: Record<string, string> = {
 };
 
 function isOverdue(ticket: Ticket): boolean {
-  const createdAt = ticket.data.createdAt;
+  const createdAt = ticket.createdAt;
   const status = ticket.data.status ?? 'open';
   if (status === 'resolved' || status === 'closed') return false;
   if (!createdAt) return false;
@@ -207,7 +208,7 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
   const inProgressCount = initialTickets.filter((t) => t.data.status === 'in_progress').length;
   const resolvedToday = initialTickets.filter((t) => {
     if (t.data.status !== 'resolved') return false;
-    const upd = t.data.updatedAt;
+    const upd = t.updatedAt;
     if (!upd) return false;
     return new Date(upd).toDateString() === new Date().toDateString();
   }).length;
@@ -339,7 +340,7 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
                   >
                     <td className="px-4 py-3">
                       <span className="font-mono text-xs text-gray-400">
-                        {d.ticketNumber ?? ticket.id.slice(0, 8).toUpperCase()}
+                        {d.ticket_number ?? ticket.id.slice(0, 8).toUpperCase()}
                       </span>
                     </td>
                     <td className="px-4 py-3 max-w-xs">
@@ -368,7 +369,7 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.createdAt ? new Date(d.createdAt).toLocaleString() : '—'}
+                      <LocalTime value={ticket.createdAt} />
                     </td>
                     <td className="px-4 py-3">
                       {overdue ? (

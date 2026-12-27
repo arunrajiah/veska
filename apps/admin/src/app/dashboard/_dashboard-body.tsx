@@ -140,7 +140,7 @@ export function DashboardBody({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-2">
           <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 dark:text-gray-100">
-            {welcomeText}, Veska Admin
+            {welcomeText}
           </h1>
           <span className="text-sm text-gray-400 hidden sm:inline">&middot; {todayLabel}</span>
         </div>

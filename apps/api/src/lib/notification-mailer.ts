@@ -4,9 +4,15 @@
  * handle email failures in the happy path.
  */
 
+import { sendSystemEmail } from './system-mail.js';
+
 const FROM = process.env['EMAIL_FROM'] ?? process.env['EMAIL_FROM_ADDRESS'] ?? 'Veska <noreply@example.com>';
 
-async function send(opts: { to: string; subject: string; html: string }): Promise<void> {
+async function send(opts: { tenantId?: string; to: string; subject: string; html: string }): Promise<void> {
+  if (opts.tenantId) {
+    await sendSystemEmail(opts.tenantId, opts.to, opts.subject, opts.html, 'notification');
+    return;
+  }
   const resendApiKey = process.env['RESEND_API_KEY'];
   if (!resendApiKey) {
     console.warn('[notification-mailer] RESEND_API_KEY not set — skipping email send');
@@ -223,6 +229,7 @@ export async function sendLeaveDecisionEmail(opts: {
 // ── sendInvoiceSentEmail ──────────────────────────────────────────────────────
 
 export async function sendInvoiceSentEmail(opts: {
+  tenantId: string;
   to: string;
   customerName: string;
   invoiceNumber: string;
@@ -262,6 +269,7 @@ export async function sendInvoiceSentEmail(opts: {
   `;
 
   await send({
+    tenantId: opts.tenantId,
     to: opts.to,
     subject: `Invoice ${opts.invoiceNumber} — ${amountStr} due ${opts.dueDate}`,
     html: layout(body),

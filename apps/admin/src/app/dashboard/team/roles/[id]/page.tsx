@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/api.js';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Lock } from 'lucide-react';
@@ -20,8 +21,8 @@ interface Role {
 
 async function getRole(id: string): Promise<Role | null> {
   try {
-    const res = await fetch(
-      `${process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/roles/${id}`,
+    const res = await serverFetch(
+      `/api/v1/roles/${id}`,
       { cache: 'no-store' },
     );
     if (!res.ok) return null;
@@ -33,6 +34,10 @@ async function getRole(id: string): Promise<Role | null> {
 }
 
 const PERMISSION_GROUPS: Record<string, string[]> = {
+  Everything: ['*'],
+  Support: ['support:read', 'support:write'],
+  Workflows: ['workflows:write'],
+  Settings: ['settings:read', 'settings:write'],
   Invoices: ['invoices:read', 'invoices:write'],
   Expenses: ['expenses:read', 'expenses:write'],
   HR: ['hr:read', 'hr:write'],

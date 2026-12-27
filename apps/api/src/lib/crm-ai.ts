@@ -7,6 +7,7 @@
 import { sql } from 'drizzle-orm';
 import type { LLMProvider } from '@veska/core';
 import { sharedDb, sharedLlm } from '../shared.js';
+import { loadAttainment, TEAM } from './quotas.js';
 import { assessDeal, type ActivityLike, type DealLike } from './crm-intelligence.js';
 
 type Row = Record<string, unknown>;
@@ -253,6 +254,10 @@ export async function buildDigest(tenantId: string, ownerId: string | null, now 
   const overdueTasks = Number(tasks?.['overdue'] ?? 0);
   const dueToday = Number(tasks?.['today'] ?? 0);
   const out: string[] = [`${dueToday} task(s) due today, ${overdueTasks} overdue.`];
+  const quota = (await loadAttainment(tenantId, now.toISOString().slice(0, 7))).find((a) => a.ownerId === (ownerId ?? TEAM));
+  if (quota?.target) {
+    out.push(`Quota this month: ${Math.round((quota.attainment ?? 0) * 100)}% (${quota.won.toLocaleString('en-US')} won of ${quota.target.toLocaleString('en-US')} ${quota.currency}, ${quota.commit.toLocaleString('en-US')} in commit).`);
+  }
   if (atRisk.length) out.push('', 'Deals needing attention:', ...atRisk.map((d) => `- ${d.title} (${d.value.toLocaleString('en-US')}, ${d.health.replace('_', ' ')}): ${d.nextBestAction}`));
   if (closingThisWeek.length) out.push('', 'Expected to close this week:', ...closingThisWeek.map((d) => `- ${d.title} (${d.value.toLocaleString('en-US')})`));
   if (hotLeads.length) out.push('', 'Hot leads (grade A):', ...hotLeads.map((l) => `- ${l.name} (${l.score})`));

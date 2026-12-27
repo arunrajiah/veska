@@ -1,5 +1,6 @@
 'use client';
 
+import { apiUrl } from '@/lib/api-client';
 import { useState } from 'react';
 import { Trash2, GitBranch } from 'lucide-react';
 import type { NotifChannel, NotifRoute } from './page.js';
@@ -19,7 +20,6 @@ const COMMON_EVENTS = [
   'workflow.failed',
 ];
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 function getCookie(name: string): string {
@@ -33,7 +33,7 @@ async function clientFetch(path: string, init: RequestInit = {}) {
   const identityId = getCookie('veska_identity') || getCookie('veska_user') || 'system';
   const sessionToken = getCookie('veska_session');
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(apiUrl(path), {
     ...init,
     headers: {
       'Content-Type': 'application/json',

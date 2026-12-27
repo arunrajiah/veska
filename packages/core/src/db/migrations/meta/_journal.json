@@ -274,6 +274,20 @@
       "when": 1747000038000,
       "tag": "0038_crm_assignment_pricing",
       "breakpoints": false
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1747000039000,
+      "tag": "0039_crm_mailbox_quotas",
+      "breakpoints": false
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1747000040000,
+      "tag": "0040_platform_core",
+      "breakpoints": false
     }
   ]
 }

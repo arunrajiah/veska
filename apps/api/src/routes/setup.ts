@@ -3,10 +3,14 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { schema } from '@veska/core';
 import type { TenantContext } from '../middleware/tenant-context.js';
-import { sharedMagicLinkService } from '../shared.js';
-import { sendMagicLinkEmail } from '../lib/magic-link-mailer.js';
+import { sql } from 'drizzle-orm';
+import { sharedDb } from '../shared.js';
+import { AccountError, inviteUser } from '../lib/accounts.js';
 import { handleRouteError } from '../lib/api-error.js';
 import { upsertSettings } from './tenant-settings.js';
+
+type Row = Record<string, unknown>;
+const rowsOf = (r: unknown): Row[] => (r as { rows?: Row[] }).rows ?? (r as Row[]) ?? [];
 
 export const setupRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -69,34 +73,26 @@ setupRouter.post(
         );
       }
 
-      // Fire-and-forget magic-link invite emails for each team member
-      if (body.teamMembers && body.teamMembers.length > 0) {
-        for (const member of body.teamMembers) {
-          if (!member.email) continue;
-          void (async () => {
-            try {
-              const url = await sharedMagicLinkService.create({
-                tenantId,
-                identityId,
-                resourceType: 'TeamInvite',
-                action: 'accept',
-                expiryMinutes: 60 * 24 * 7, // 7 days
-              });
-              const token = url.split('/ml/')[1] ?? url;
-              void sendMagicLinkEmail({
-                email: member.email,
-                token,
-                resourceType: 'TeamInvite',
-                recipientName: undefined,
-              });
-            } catch (err) {
-              console.warn(`[setup/onboarding] Failed to send invite to ${member.email}:`, err);
-            }
-          })();
+      // Invite the team. One bad address must not undo the rest of the setup.
+      const invites: Array<{ email: string; inviteUrl?: string; emailed?: boolean; error?: string }> = [];
+      for (const member of body.teamMembers ?? []) {
+        try {
+          const role = rowsOf(await sharedDb.execute(sql`
+            SELECT id FROM "roles" WHERE "tenantId" = ${tenantId}::uuid AND lower(name) = lower(${member.role}) LIMIT 1
+          `))[0];
+          const invite = await inviteUser(tenantId, {
+            email: member.email,
+            name: member.email.split('@')[0]!,
+            roleId: (role?.['id'] as string | undefined) ?? null,
+            invitedBy: identityId,
+          });
+          invites.push({ email: invite.email, inviteUrl: invite.inviteUrl, emailed: invite.emailed });
+        } catch (err) {
+          invites.push({ email: member.email, error: err instanceof AccountError ? err.message : 'Could not send the invite' });
         }
       }
 
-      return c.json({ success: true });
+      return c.json({ success: true, invites });
     } catch (err) {
       return handleRouteError(c, err, 'POST /setup/onboarding');
     }

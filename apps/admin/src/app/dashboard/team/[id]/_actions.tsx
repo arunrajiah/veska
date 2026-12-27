@@ -29,7 +29,7 @@ export default function RoleManager({ userId, currentRoles, availableRoles }: Ro
     setError('');
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/users/${userId}/roles`,
+        `/api/veska/users/${userId}/roles`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -38,7 +38,7 @@ export default function RoleManager({ userId, currentRoles, availableRoles }: Ro
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message ?? 'Failed to assign role');
+        throw new Error(data.error ?? data.message ?? 'Failed to assign role');
       }
       const role = availableRoles.find((r) => r.id === selectedRoleId);
       if (role) {
@@ -57,14 +57,14 @@ export default function RoleManager({ userId, currentRoles, availableRoles }: Ro
     setError('');
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/users/${userId}/roles/${roleId}`,
+        `/api/veska/users/${userId}/roles/${roleId}`,
         {
           method: 'DELETE',
         },
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message ?? 'Failed to remove role');
+        throw new Error(data.error ?? data.message ?? 'Failed to remove role');
       }
       setAssigned((prev) => prev.filter((r) => r.id !== roleId));
     } catch (err: unknown) {

@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { Play, Plus, Trash2, Calendar, Mail, Clock } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(): HeadersInit {
   return {
@@ -140,7 +139,7 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
     setRunError('');
     setRunResults(null);
     try {
-      const res = await fetch(`${API_BASE}/reports/${report.id}/run`, {
+      const res = await fetch(`/api/veska/reports/${report.id}/run`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({}),
@@ -172,7 +171,7 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
         setScheduleError('At least one recipient email is required');
         return;
       }
-      const res = await fetch(`${API_BASE}/reports/${report.id}/schedules`, {
+      const res = await fetch(`/api/veska/reports/${report.id}/schedules`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({ cron, recipients: recipientList }),
@@ -198,7 +197,7 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
     if (!confirm('Delete this schedule?')) return;
     setDeletingId(scheduleId);
     try {
-      await fetch(`${API_BASE}/reports/${report.id}/schedules/${scheduleId}`, {
+      await fetch(`/api/veska/reports/${report.id}/schedules/${scheduleId}`, {
         method: 'DELETE',
         headers: tenantHeaders(),
       });

@@ -14,9 +14,6 @@ export { AnthropicProvider, type AnthropicProviderConfig } from './ai/anthropic-
 export { OllamaProvider, type OllamaProviderConfig } from './ai/ollama-provider.js';
 export { OpenAICompatProvider, type OpenAICompatProviderConfig } from './ai/openai-compat-provider.js';
 export { createLLMProvider, type ProviderName } from './ai/provider-factory.js';
-export { ConfigAgent, type ConfigDiff, type ConfigChange, type ApplyResult } from './ai/config-agent.js';
-export { ActionAgent, type ActionAgentResult, type AgentContext, type AgentResponse } from './ai/action-agent.js';
-export { BASE_ERP_TOOLS, WRITE_TOOLS, ERP_TOOLS } from './ai/erp-tools.js';
 
 // Channels
 export { SlackChannelAdapter } from './channels/slack/adapter.js';
@@ -32,7 +29,6 @@ export { resolveTelegramIdentity } from './channels/telegram/identity-resolver.j
 export { StripeIntegrationAdapter } from './integrations/index.js';
 
 // Engine
-export { WorkflowEngine } from './engine/index.js';
 
 // Plugins
 export { PluginRuntime, type PluginRunContext, type PluginRunResult } from './plugins/runtime.js';
@@ -51,4 +47,6 @@ export { maskPII, unmaskPII, type MaskResult } from './lib/pii-masker.js';
 
 // Queue
 export { QueueService } from './queue/queue.service.js';
-export type { JobName, JobPayload, InboundMessageJob, WorkflowStepJob, SendMessageJob, EnrichEntityJob, AnomalyRecord, AnomalySummaryJob, InvoiceSendReminderJob } from './queue/jobs.js';
+export type { JobName, JobPayload, InboundMessageJob, WorkflowRunJob, WorkflowTriggerJob, SendMessageJob, EnrichEntityJob, AnomalyRecord, AnomalySummaryJob, InvoiceSendReminderJob } from './queue/jobs.js';
+
+export { DEFAULT_ROLES, type DefaultRole } from './primitives/default-roles.js';

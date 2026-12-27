@@ -10,6 +10,7 @@
 import { Hono, type Context } from 'hono';
 import { sql } from 'drizzle-orm';
 import { schema } from '@veska/core';
+import { FORECAST_CATEGORIES } from '../lib/crm-intelligence.js';
 import { sharedDb, sharedQueueService } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
@@ -174,6 +175,7 @@ export function dealRecord(r: Row) {
       assigned_to: r['ownerId'] ?? null,
       notes: r['notes'] ?? null,
       lost_reason: r['lostReason'] ?? null,
+      forecast_category: r['forecastCategory'] ?? null,
     },
   };
 }
@@ -602,6 +604,7 @@ function dealFields(b: Row) {
     notes: str(pick(b, 'notes')),
     status: str(pick(b, 'status')),
     lostReason: str(pick(b, 'lost_reason', 'lostReason')),
+    forecastCategory: str(pick(b, 'forecast_category', 'forecastCategory')),
     stage: pick(b, 'stage_id', 'stageId', 'stage'),
   };
 }
@@ -609,6 +612,7 @@ function dealFields(b: Row) {
 function validateDeal(f: ReturnType<typeof dealFields>): string | null {
   if (f.probability != null && (f.probability < 0 || f.probability > 100)) return 'probability must be 0 to 100';
   if (f.status && !['open', 'won', 'lost'].includes(f.status)) return 'status must be open, won or lost';
+  if (f.forecastCategory && !(FORECAST_CATEGORIES as readonly string[]).includes(f.forecastCategory)) return `forecast_category must be one of ${FORECAST_CATEGORIES.join(', ')}`;
   if (f.closeDate && Number.isNaN(Date.parse(f.closeDate))) return 'close_date is invalid';
   return null;
 }
@@ -624,14 +628,14 @@ crmRouter.post('/deals', wrap('POST /crm/deals', async (c) => {
   const status = stage?.slug === 'closed_won' ? 'won' : stage?.slug === 'closed_lost' ? 'lost' : (f.status ?? 'open');
   const row = rowsOf(await sharedDb.execute(sql`
     INSERT INTO "crmDeals" ("tenantId", title, value, currency, probability, "stageId", "pipelineId", "contactId", "companyId", "ownerId",
-      "expectedCloseDate", status, notes, "lostReason", "closedAt")
+      "expectedCloseDate", status, notes, "lostReason", "closedAt", "forecastCategory")
     VALUES (${tenantId}, ${f.title}, ${f.value ?? 0}, ${f.currency ?? 'USD'}, ${f.probability ?? null},
       ${stage?.id ?? null}, ${stage?.pipelineId ?? null},
       (SELECT id FROM "crmContacts" WHERE id = ${f.contactId ?? null} AND "tenantId" = ${tenantId}),
       COALESCE((SELECT id FROM "crmCompanies" WHERE id = ${f.companyId ?? null} AND "tenantId" = ${tenantId}),
                (SELECT "companyId" FROM "crmContacts" WHERE id = ${f.contactId ?? null} AND "tenantId" = ${tenantId})),
       ${f.ownerId ?? null}, ${f.closeDate ?? null}::date, ${status}, ${f.notes ?? null},
-      ${status === 'lost' ? (f.lostReason ?? null) : null}, ${status === 'open' ? null : new Date().toISOString()}::timestamptz)
+      ${status === 'lost' ? (f.lostReason ?? null) : null}, ${status === 'open' ? null : new Date().toISOString()}::timestamptz, ${f.forecastCategory || null})
     RETURNING id
   `))[0]!;
   return c.json(dealRecord((await getDeal(tenantId, String(row['id'])))!), 201);
@@ -712,6 +716,7 @@ async function updateDeal(c: C, f: ReturnType<typeof dealFields>) {
       "ownerId" = CASE WHEN ${set(f.ownerId)} THEN ${f.ownerId ?? null} ELSE "ownerId" END,
       "expectedCloseDate" = CASE WHEN ${set(f.closeDate)} THEN ${f.closeDate ?? null}::date ELSE "expectedCloseDate" END,
       notes = CASE WHEN ${set(f.notes)} THEN ${f.notes ?? null} ELSE notes END,
+      "forecastCategory" = CASE WHEN ${set(f.forecastCategory)} THEN ${f.forecastCategory || null} ELSE "forecastCategory" END,
       status = ${status},
       "lostReason" = CASE WHEN ${status}::text = 'lost' THEN COALESCE(${f.lostReason ?? null}, "lostReason") ELSE NULL END,
       "stageChangedAt" = CASE WHEN ${stageChanged}::boolean THEN now() ELSE "stageChangedAt" END,

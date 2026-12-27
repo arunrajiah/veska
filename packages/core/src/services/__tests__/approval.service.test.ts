@@ -34,7 +34,7 @@ describe('ApprovalService.trigger()', () => {
           {
             id: 'chain-1',
             name: 'Default',
-            steps: [{ approverId: 'manager-1' }],
+            steps: [{ approverUserId: 'manager-1' }],
           },
         ],
       })
@@ -69,8 +69,8 @@ describe('ApprovalService.trigger()', () => {
     });
 
     expect(result.triggerId).toBe(TRIGGER_ID);
-    // No chain → falls back to ['admin']
-    expect(result.approvers).toEqual(['admin']);
+    // No chain → falls back to ['Admin']
+    expect(result.approvers).toEqual(['Admin']);
     expect(db.execute).toHaveBeenCalledTimes(2);
   });
 
@@ -81,7 +81,7 @@ describe('ApprovalService.trigger()', () => {
           {
             id: 'chain-2',
             name: 'PO Chain',
-            steps: [{ role: 'finance' }, { role: 'cfo' }],
+            steps: [{ approverRole: 'finance' }, { approverRole: 'cfo' }],
           },
         ],
       })

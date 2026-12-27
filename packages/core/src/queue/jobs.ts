@@ -2,8 +2,8 @@
 
 export type JobName =
   | 'process.inbound_message'
-  | 'workflow.execute_step'
-  | 'workflow.test_run'
+  | 'workflow.run'
+  | 'workflow.trigger'
   | 'channel.send_message'
   | 'magic_link.prune_expired'
   | 'ai.enrich_entity'
@@ -18,10 +18,15 @@ export interface InboundMessageJob {
   rawMessage: unknown;
 }
 
-export interface WorkflowStepJob {
+export interface WorkflowRunJob {
+  runId: string;
+}
+
+/** A named CRM event, for example deal_won. */
+export interface WorkflowTriggerJob {
   tenantId: string;
-  workflowRunId: string;
-  stepId: string;
+  workflowName: string;
+  context: Record<string, unknown>;
 }
 
 export interface SendMessageJob {
@@ -30,6 +35,7 @@ export interface SendMessageJob {
   recipientChannelId: string;
   message: {
     text: string;
+    subject?: string;
     threadId?: string;
     magicLink?: { label: string; url: string };
   };
@@ -73,16 +79,10 @@ export interface PortalSendInviteJob {
   portalUrl: string;
 }
 
-export interface WorkflowTestRunJob {
-  tenantId: string;
-  workflowId: string;
-  triggeredBy: 'manual_test';
-}
-
 export type JobPayload<T extends JobName> =
   T extends 'process.inbound_message' ? InboundMessageJob :
-  T extends 'workflow.execute_step' ? WorkflowStepJob :
-  T extends 'workflow.test_run' ? WorkflowTestRunJob :
+  T extends 'workflow.run' ? WorkflowRunJob :
+  T extends 'workflow.trigger' ? WorkflowTriggerJob :
   T extends 'channel.send_message' ? SendMessageJob :
   T extends 'ai.enrich_entity' ? EnrichEntityJob :
   T extends 'ai.anomaly_summary' ? AnomalySummaryJob :

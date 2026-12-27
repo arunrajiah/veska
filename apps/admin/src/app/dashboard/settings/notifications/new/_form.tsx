@@ -79,8 +79,7 @@ export default function AddChannelForm() {
 
     try {
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-          '/api/v1/notification-channels/channels',
+        '/api/veska/notification-channels/channels',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

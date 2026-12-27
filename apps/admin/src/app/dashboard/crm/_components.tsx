@@ -1,5 +1,6 @@
 'use client';
 
+import { apiUrl } from '@/lib/api-client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus,
@@ -16,7 +17,6 @@ import {
   Mail,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_VESKA_TENANT_ID ?? 'demo';
 
 function apiHeaders() {
@@ -28,7 +28,7 @@ function apiHeaders() {
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(apiUrl(path), {
     ...init,
     headers: { ...apiHeaders(), ...(init?.headers ?? {}) },
   });
@@ -750,7 +750,7 @@ function SendPortalLinkModal({ contactId, email, onClose }: SendPortalLinkModalP
     setSending(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/portal-mgmt/tokens`, {
+      const res = await fetch(`/api/veska/portal-mgmt/tokens`, {
         method: 'POST',
         headers: apiHeaders(),
         body: JSON.stringify({
@@ -783,7 +783,7 @@ function SendPortalLinkModal({ contactId, email, onClose }: SendPortalLinkModalP
     if (!tokenId) return;
     setSendingEmail(true);
     try {
-      await fetch(`${API_BASE}/portal-mgmt/tokens/${tokenId}/send-email`, {
+      await fetch(`/api/veska/portal-mgmt/tokens/${tokenId}/send-email`, {
         method: 'POST',
         headers: apiHeaders(),
       });

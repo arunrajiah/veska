@@ -13,7 +13,6 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(): HeadersInit {
   return {
@@ -112,7 +111,7 @@ function AddRoomForm({ onClose, onSaved }: { onClose: () => void; onSaved: (r: R
         amenities,
         status: form.status,
       };
-      const res = await fetch(`${API_BASE}/rooms`, {
+      const res = await fetch(`/api/veska/rooms`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify(body),
@@ -291,7 +290,7 @@ function BookSlotModal({
         attendeeCount: form.attendeeCount ? parseInt(form.attendeeCount) : undefined,
         notes: form.notes || undefined,
       };
-      const res = await fetch(`${API_BASE}/rooms/${room.id}/bookings`, {
+      const res = await fetch(`/api/veska/rooms/${room.id}/bookings`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify(body),
@@ -616,7 +615,7 @@ function BookRoomTab({ rooms }: { rooms: Room[] }) {
   const fetchBookings = useCallback(async (d: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/rooms/bookings?date=${d}`, {
+      const res = await fetch(`/api/veska/rooms/bookings?date=${d}`, {
         headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
       });
       if (res.ok) {
@@ -745,10 +744,10 @@ export function RoomsClient() {
     void (async () => {
       try {
         const [roomsRes, summaryRes] = await Promise.all([
-          fetch(`${API_BASE}/rooms`, {
+          fetch(`/api/veska/rooms`, {
             headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
           }),
-          fetch(`${API_BASE}/rooms/summary`, {
+          fetch(`/api/veska/rooms/summary`, {
             headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
           }),
         ]);

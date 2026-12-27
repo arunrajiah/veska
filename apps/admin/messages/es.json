@@ -7,7 +7,7 @@
     "hr": "RRHH y Personas",
     "employees": "Empleados",
     "leave": "Solicitudes de permiso",
-    "payroll": "N\u00f3mina",
+    "payroll": "Nómina",
     "crm": "CRM",
     "contacts": "Contactos",
     "deals": "Oportunidades",
@@ -16,8 +16,8 @@
     "tickets": "Tickets",
     "knowledgeBase": "Base de conocimiento",
     "inventory": "Inventario",
-    "settings": "Configuraci\u00f3n",
-    "auditLog": "Registro de auditor\u00eda",
+    "settings": "Configuración",
+    "auditLog": "Registro de auditoría",
     "webhooks": "Webhooks",
     "developer": "Desarrollador",
     "jobQueues": "Colas de trabajos"
@@ -40,11 +40,11 @@
     "date": "Fecha",
     "amount": "Importe",
     "name": "Nombre",
-    "email": "Correo electr\u00f3nico",
-    "phone": "Tel\u00e9fono",
-    "yes": "S\u00ed",
+    "email": "Correo electrónico",
+    "phone": "Teléfono",
+    "yes": "Sí",
     "no": "No",
-    "back": "Atr\u00e1s",
+    "back": "Atrás",
     "next": "Siguiente",
     "previous": "Anterior",
     "close": "Cerrar",
@@ -54,20 +54,20 @@
     "required": "Obligatorio"
   },
   "auth": {
-    "login": "Iniciar sesi\u00f3n en Veska",
-    "email": "Direcci\u00f3n de correo electr\u00f3nico",
-    "password": "Contrase\u00f1a",
-    "forgotPassword": "\u00bfOlvid\u00f3 su contrase\u00f1a?",
-    "signIn": "Iniciar sesi\u00f3n",
-    "signingIn": "Iniciando sesi\u00f3n...",
-    "forgotPasswordTitle": "Restablecer contrase\u00f1a",
+    "login": "Iniciar sesión en Veska",
+    "email": "Dirección de correo electrónico",
+    "password": "Contraseña",
+    "forgotPassword": "¿Olvidó su contraseña?",
+    "signIn": "Iniciar sesión",
+    "signingIn": "Iniciando sesión...",
+    "forgotPasswordTitle": "Restablecer contraseña",
     "forgotPasswordDesc": "Introduzca su correo y le enviaremos un enlace de restablecimiento",
     "sendResetLink": "Enviar enlace de restablecimiento",
-    "checkEmail": "Revise su correo electr\u00f3nico",
-    "resetPassword": "Establecer nueva contrase\u00f1a",
-    "newPassword": "Nueva contrase\u00f1a",
-    "confirmPassword": "Confirmar contrase\u00f1a",
-    "updatePassword": "Actualizar contrase\u00f1a"
+    "checkEmail": "Revise su correo electrónico",
+    "resetPassword": "Establecer nueva contraseña",
+    "newPassword": "Nueva contraseña",
+    "confirmPassword": "Confirmar contraseña",
+    "updatePassword": "Actualizar contraseña"
   },
   "dashboard": {
     "title": "Panel de control",
@@ -80,11 +80,11 @@
   "invoices": {
     "title": "Facturas",
     "newInvoice": "Nueva factura",
-    "runPayroll": "Ejecutar n\u00f3mina",
-    "invoiceNumber": "Factura N\u00b0",
+    "runPayroll": "Ejecutar nómina",
+    "invoiceNumber": "Factura N°",
     "customer": "Cliente",
     "dueDate": "Fecha de vencimiento",
-    "issuedDate": "Fecha de emisi\u00f3n",
+    "issuedDate": "Fecha de emisión",
     "sendInvoice": "Enviar factura",
     "markPaid": "Marcar como pagado",
     "voidInvoice": "Anular factura",
@@ -94,13 +94,13 @@
       "paid": "Pagada",
       "overdue": "Vencida",
       "void": "Anulada",
-      "pending_approval": "Pendiente de aprobaci\u00f3n"
+      "pending_approval": "Pendiente de aprobación"
     }
   },
   "expenses": {
     "title": "Gastos",
     "newExpense": "Nuevo gasto",
-    "category": "Categor\u00eda",
+    "category": "Categoría",
     "submittedBy": "Enviado por",
     "approveAll": "Aprobar todos",
     "rejectAll": "Rechazar todos",
@@ -120,7 +120,7 @@
     "salary": "Salario"
   },
   "settings": {
-    "title": "Configuraci\u00f3n",
+    "title": "Configuración",
     "general": "General",
     "security": "Seguridad",
     "notifications": "Notificaciones",
@@ -133,9 +133,9 @@
     "saved": "Cambios guardados"
   },
   "errors": {
-    "notFound": "P\u00e1gina no encontrada",
+    "notFound": "Página no encontrada",
     "goHome": "Ir al panel",
-    "serverError": "Algo sali\u00f3 mal",
+    "serverError": "Algo salió mal",
     "tryAgain": "Intentar de nuevo"
   },
   "crm": {
@@ -149,7 +149,16 @@
     "title": "HR & People",
     "employees": "Employees",
     "leaveRequests": "Leave Requests",
-    "department": "Departments"
+    "department": "Departments",
+    "approveAll": "Aprobar todo",
+    "rejectAll": "Rechazar todo",
+    "newLeaveRequest": "Nueva solicitud de ausencia",
+    "newEmployee": "Nuevo empleado",
+    "leaveStatus": {
+      "approved": "Aprobada",
+      "pending": "Pendiente",
+      "rejected": "Rechazada"
+    }
   },
   "support": {
     "title": "Support",
@@ -158,7 +167,14 @@
     "open": "Open",
     "inProgress": "In Progress",
     "resolved": "Resolved",
-    "closed": "Closed"
+    "closed": "Closed",
+    "assignee": "Responsable",
+    "priority": "Prioridad",
+    "status": {
+      "open": "Abierto",
+      "in_progress": "En curso",
+      "resolved": "Resuelto"
+    }
   },
   "approvals": {
     "title": "Approvals",
@@ -173,14 +189,22 @@
     "newProject": "New Project",
     "tasks": "Tasks",
     "members": "Members",
-    "status": "Status"
+    "status": "Status",
+    "statusActive": "Activo",
+    "statusCompleted": "Completado"
   },
   "payroll": {
     "title": "Payroll",
     "runPayroll": "Run Payroll",
     "period": "Pay Period",
     "employees": "Employees",
-    "totalGross": "Total Gross"
+    "totalGross": "Total Gross",
+    "lastRun": "Última nómina",
+    "nextRun": "Próxima nómina",
+    "payrollRuns": "Nóminas",
+    "payslips": "Recibos de nómina",
+    "totalCost": "Coste total",
+    "totalHeadcount": "Total de empleados"
   },
   "onboarding": {
     "title": "Set up your workspace",
@@ -199,6 +223,11 @@
     "title": "Customer Portal",
     "invite": "Invite Customer",
     "active": "Active",
-    "expired": "Expired"
+    "expired": "Expired",
+    "invoices": "Facturas",
+    "noInvoices": "Aún no hay facturas",
+    "payNow": "Pagar ahora",
+    "paymentCancelled": "Pago cancelado",
+    "paymentSuccess": "Pago recibido. ¡Gracias!"
   }
 }

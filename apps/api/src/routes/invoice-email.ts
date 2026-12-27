@@ -36,14 +36,15 @@ invoiceEmailRouter.get('/preview/:invoiceId', async (c) => {
 // POST /send/:invoiceId — send invoice via email (uses @veska/notifications)
 invoiceEmailRouter.post('/send/:invoiceId', async (c) => {
   const invoiceId = c.req.param('invoiceId');
-  const { tenantId = 'demo', toEmail } = await c.req.json();
+  const { tenantId } = c.get('tenantCtx');
+  const { toEmail } = await c.req.json<{ toEmail?: string }>();
 
   if (!toEmail) return c.json({ error: 'toEmail required' }, 400);
 
   const db = sharedDb;
   const result = await db.execute(sql`
     SELECT * FROM "entityRecords"
-    WHERE id = ${invoiceId}::uuid AND "tenantId" = ${tenantId}
+    WHERE id = ${invoiceId}::uuid AND "tenantId" = ${tenantId} AND "entityType" = 'Invoice'
   `);
   const invoice = result.rows?.[0];
   if (!invoice) return c.json({ error: 'Not found' }, 404);

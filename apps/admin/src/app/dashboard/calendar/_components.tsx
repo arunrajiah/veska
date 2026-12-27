@@ -13,7 +13,6 @@ import {
   CalendarDays,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const CURRENT_USER = 'demo-user';
 
 function tenantHeaders(): HeadersInit {
@@ -187,7 +186,7 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
         maxAttendees: form.maxAttendees ? parseInt(form.maxAttendees) : undefined,
         description: form.description || undefined,
       };
-      const res = await fetch(`${API_BASE}/events`, {
+      const res = await fetch(`/api/veska/events`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify(body),
@@ -379,7 +378,7 @@ function EventDetailModal({
   async function handleRsvp(status: string) {
     setRsvping(true);
     try {
-      const res = await fetch(`${API_BASE}/events/${event.id}/rsvp`, {
+      const res = await fetch(`/api/veska/events/${event.id}/rsvp`, {
         method: 'POST',
         headers: tenantHeaders(),
         body: JSON.stringify({ userId: CURRENT_USER, status }),
@@ -547,7 +546,7 @@ function EventsList() {
       if (fromDate) params.set('from', fromDate);
       if (toDate) params.set('to', toDate);
       if (typeFilter !== 'all') params.set('type', typeFilter);
-      const res = await fetch(`${API_BASE}/events?${params.toString()}`, {
+      const res = await fetch(`/api/veska/events?${params.toString()}`, {
         headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
       });
       if (res.ok) {
@@ -743,7 +742,7 @@ function CalendarGrid() {
   const fetchCalendar = useCallback(async (y: number, m: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/events/calendar?year=${y}&month=${m + 1}`, {
+      const res = await fetch(`/api/veska/events/calendar?year=${y}&month=${m + 1}`, {
         headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
       });
       if (res.ok) {

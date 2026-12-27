@@ -156,6 +156,7 @@ function NewTicketModal({ open, onClose }: { open: boolean; onClose: () => void 
 function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
   const [sentCount, setSentCount] = useState(0);
 
   const d = ticket.data;
@@ -164,14 +165,22 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
     const msg = replyText.trim();
     if (!msg) return;
     setSending(true);
+    setSendError('');
     try {
-      await fetch(`/api/veska/support/tickets/${ticket.id}/reply`, {
+      const res = await fetch(`/api/veska/support/tickets/${ticket.id}/reply`, {
         method: 'POST',
         headers: apiHeaders(),
         body: JSON.stringify({ message: msg }),
       });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        setSendError(typeof body?.error === 'string' ? body.error : 'Could not send the reply.');
+        return;
+      }
       setReplyText('');
       setSentCount((n) => n + 1);
+    } catch {
+      setSendError('Could not reach the server.');
     } finally {
       setSending(false);
     }
@@ -184,9 +193,9 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-gray-900">
-              {d.subject ?? d.ticketNumber ?? ticket.id.slice(0, 8)}
+              {d.subject ?? d.ticket_number ?? ticket.id.slice(0, 8)}
             </h2>
-            {d.ticketNumber && <p className="text-xs text-gray-400 mt-0.5">{d.ticketNumber}</p>}
+            {d.ticket_number && <p className="text-xs text-gray-400 mt-0.5">{d.ticket_number}</p>}
           </div>
         </div>
         {/* Metadata chips */}
@@ -214,9 +223,9 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
               <span className="font-medium text-gray-700">Contact:</span> {d.contactName}
             </span>
           )}
-          {d.createdAt && (
+          {ticket.createdAt && (
             <span>
-              <span className="font-medium text-gray-700">Opened:</span> {timeAgo(d.createdAt)}
+              <span className="font-medium text-gray-700">Opened:</span> {timeAgo(ticket.createdAt)}
             </span>
           )}
         </div>
@@ -247,6 +256,7 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
 
       {/* Reply box */}
       <div className="px-6 py-4 border-t border-gray-200 bg-white">
+        {sendError && <p role="alert" className="text-sm text-red-600 mb-2">{sendError}</p>}
         <div className="flex gap-3">
           <textarea
             value={replyText}

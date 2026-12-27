@@ -37,6 +37,7 @@ export function registerEnrichmentWorker(
   queueService.registerWorker<'ai.enrich_entity'>(
     'ai',
     async (job: Job<EnrichEntityJob>) => {
+      if (job.name !== 'ai.enrich_entity') return;
       const { tenantId, entityType, entityId, fields } = job.data;
 
       // 1. Load the entity record

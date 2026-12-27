@@ -23,21 +23,29 @@ export class ApprovalService {
     const chainResult = await this.db.execute(sql`
       SELECT id, name, steps
       FROM "approvalChains"
-      WHERE "tenantId" = ${req.tenantId}::uuid
-        AND "entityType" = ${req.entityType}
+      WHERE "tenantId" = ${req.tenantId}
+        -- Chains are saved as "purchase_order", records are named "PurchaseOrder".
+        AND lower(replace("entityType", '_', '')) = lower(replace(${req.entityType}, '_', ''))
         AND enabled = true
+        AND CASE COALESCE("conditionOp", 'always')
+          WHEN 'gt'  THEN ${req.amount ?? 0}::numeric >  "conditionValue"
+          WHEN 'gte' THEN ${req.amount ?? 0}::numeric >= "conditionValue"
+          WHEN 'lt'  THEN ${req.amount ?? 0}::numeric <  "conditionValue"
+          WHEN 'lte' THEN ${req.amount ?? 0}::numeric <= "conditionValue"
+          WHEN 'eq'  THEN ${req.amount ?? 0}::numeric =  "conditionValue"
+          ELSE true END
       ORDER BY "createdAt" ASC
       LIMIT 1
-    `).then(r => r as unknown as { rows: unknown[] }).catch(() => ({ rows: [] as unknown[] }));
+    `) as unknown as { rows: unknown[] };
 
     const chain = (chainResult.rows as Array<{
       id: string;
       name: string;
-      steps: Array<{ approverId?: string; role?: string; threshold?: number }>;
+      steps: Array<{ approverUserId?: string | null; approverRole?: string | null }>;
     }>)[0];
 
     // Determine approvers from chain steps (or default to admin)
-    const approvers = chain?.steps?.map(s => s.approverId ?? s.role ?? 'admin') ?? ['admin'];
+    const approvers = chain?.steps?.map(s => s.approverUserId ?? s.approverRole ?? 'Admin') ?? ['Admin'];
 
     // Insert trigger record
     const result = await this.db.execute(sql`

@@ -13,7 +13,6 @@ import {
   XCircle,
 } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 function apiHeaders(extra?: Record<string, string>) {
@@ -256,8 +255,8 @@ function AddSlideover({
         enabled,
       };
       const url = editIntegration
-        ? `${API_BASE}/integrations/${editIntegration.id}`
-        : `${API_BASE}/integrations`;
+        ? `/api/veska/integrations/${editIntegration.id}`
+        : `/api/veska/integrations`;
       const res = await fetch(url, {
         method: editIntegration ? 'PUT' : 'POST',
         headers: apiHeaders(),
@@ -502,7 +501,7 @@ export function IntegrationsClient() {
   const fetchIntegrations = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/integrations`, { headers: apiHeaders() });
+      const res = await fetch(`/api/veska/integrations`, { headers: apiHeaders() });
       const d = (await res.json()) as Integration[] | { data?: Integration[] };
       setIntegrations(Array.isArray(d) ? d : (d.data ?? []));
     } catch {
@@ -531,7 +530,7 @@ export function IntegrationsClient() {
   async function handleToggle(id: string, enabled: boolean) {
     setIntegrations((prev) => prev.map((x) => (x.id === id ? { ...x, enabled } : x)));
     try {
-      const res = await fetch(`${API_BASE}/integrations/${id}`, {
+      const res = await fetch(`/api/veska/integrations/${id}`, {
         method: 'PUT',
         headers: apiHeaders(),
         body: JSON.stringify({ enabled }),
@@ -549,7 +548,7 @@ export function IntegrationsClient() {
   async function handleTest(id: string) {
     setTesting(id);
     try {
-      const res = await fetch(`${API_BASE}/integrations/${id}/test`, {
+      const res = await fetch(`/api/veska/integrations/${id}/test`, {
         method: 'POST',
         headers: apiHeaders(),
       });
@@ -585,7 +584,7 @@ export function IntegrationsClient() {
   async function handleDelete(id: string) {
     setIntegrations((prev) => prev.filter((x) => x.id !== id));
     try {
-      await fetch(`${API_BASE}/integrations/${id}`, {
+      await fetch(`/api/veska/integrations/${id}`, {
         method: 'DELETE',
         headers: apiHeaders(),
       });

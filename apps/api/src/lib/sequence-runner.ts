@@ -4,8 +4,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { WhatsAppChannelAdapter, type WhatsAppChannelConfig, type ChannelConfig, type OutgoingMessage } from '@veska/core';
 import { sharedDb } from '../shared.js';
+import { connectionFor, deliver } from './channels.js';
 import { sendEmail, type EmailDelivery } from '../workers/email-worker.js';
 import { renderTemplate, contactVars, scheduleNext, normalizeWindow, emailHtml, phoneKey } from './sequences.js';
 
@@ -20,14 +20,10 @@ export interface Senders {
 }
 
 async function sendWhatsApp(tenantId: string, to: string, text: string): Promise<Delivery> {
-  const cfg = rowsOf(await sharedDb.execute(sql`
-    SELECT * FROM "channelConfigs" WHERE "tenantId"::text = ${tenantId} AND "channelName" = 'whatsapp' LIMIT 1
-  `))[0];
-  if (!cfg?.['credentialsRef']) return 'no_channel';
+  const conn = await connectionFor(tenantId, 'whatsapp');
+  if (!conn) return 'no_channel';
   try {
-    const adapter = new WhatsAppChannelAdapter(JSON.parse(String(cfg['credentialsRef'])) as WhatsAppChannelConfig);
-    const recipient = to.startsWith('whatsapp:') ? to : `whatsapp:${to.replace(/[^\d+]/g, '')}`;
-    await adapter.send(tenantId, recipient, { text } as OutgoingMessage, cfg as unknown as ChannelConfig);
+    await deliver(conn, to, text);
     return 'sent';
   } catch (err) {
     console.error('[sequences] WhatsApp send failed:', err instanceof Error ? err.message : err);
@@ -112,6 +108,7 @@ async function runOne(e: Row, now: Date, senders: Senders): Promise<'sent' | 'ta
       EXISTS (
         SELECT 1 FROM "crmActivities" a WHERE a."contactId" = ct.id AND a."createdAt" >= ${e['enrolledAt'] as string}::timestamptz
           AND a.type IN ('email', 'whatsapp', 'sms') AND a.metadata->>'direction' = 'inbound'
+          AND COALESCE(a.metadata->>'autoReply', '') <> 'true'
       ) AS replied,
       EXISTS (
         SELECT 1 FROM "crmActivities" a WHERE a."contactId" = ct.id AND a."createdAt" >= ${e['enrolledAt'] as string}::timestamptz
@@ -275,12 +272,18 @@ export async function recordInboundReply(
     VALUES (${tenantId}, ${channel}, ${channel === 'email' ? 'Email reply received' : 'Message received'},
       ${text.slice(0, 5000)}, ${contactId}, now(), ${JSON.stringify({ direction: 'inbound', sender })}::jsonb)
   `);
+  await stopSequencesOnReply(tenantId, contactId);
+  return contactId;
+}
+
+/** Stop a contact's reply-sensitive sequences that were running when the reply arrived. */
+export async function stopSequencesOnReply(tenantId: string, contactId: string, repliedAt = new Date()): Promise<void> {
   await sharedDb.execute(sql`
     UPDATE "crmSequenceEnrollments" e SET status = 'stopped', "stoppedReason" = 'replied', "nextRunAt" = NULL,
       "finishedAt" = now(), "updatedAt" = now()
     FROM "crmSequences" s
     WHERE s.id = e."sequenceId" AND s."stopOnReply"
       AND e."tenantId" = ${tenantId} AND e."contactId" = ${contactId} AND e.status IN ('active', 'paused')
+      AND e."enrolledAt" <= ${repliedAt.toISOString()}::timestamptz
   `);
-  return contactId;
 }

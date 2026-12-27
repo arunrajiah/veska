@@ -7,7 +7,7 @@ This guide covers everything you need to run Veska on your own infrastructure.
 - **Docker 24+** and **Docker Compose v2**
 - **Node.js 22+** and **pnpm 9+** (for local development only)
 - An **Anthropic API key** (for the AI configuration and action agents)
-- A **Slack app** (for the Slack channel adapter)
+- Optional: a **Slack app**, **Twilio** WhatsApp sender or **Telegram** bot, to use Veska from chat
 
 ## Quick start — prebuilt images (recommended)
 
@@ -19,15 +19,15 @@ curl -fsSL https://raw.githubusercontent.com/arunrajiah/veska/main/docker-compos
 
 # Configure: create a .env file next to the compose file and set at minimum:
 #   ANTHROPIC_API_KEY=sk-ant-...        (or LLM_PROVIDER=ollama for local models)
-#   JWT_SECRET=<random string>
-#   MAGIC_LINK_SECRET=<any 32+ char random string>
+#   MAGIC_LINK_SECRET=<openssl rand -hex 32>
+#   SETTINGS_ENCRYPTION_KEY=<openssl rand -hex 16>
 #   POSTGRES_PASSWORD=<random string>
 #   POSTGRES_APP_PASSWORD=<random string>
 
 docker compose up -d
 ```
 
-Migrations run automatically before the API starts. Visit http://localhost:3000 to complete onboarding. Images are published to GHCR for amd64 and arm64 on every push to `main` and every release; pin a release by setting `VESKA_TAG=v0.1.0` in `.env`.
+Migrations run automatically before the API starts. Visit http://localhost:3000 and create your company and the first admin account. Images are published to GHCR for amd64 and arm64 on every push to `main` and every release; pin a release by setting `VESKA_TAG=v0.1.0` in `.env`.
 
 ## Quick start — build from source
 
@@ -41,7 +41,8 @@ cd veska
 cp .env.example .env
 #    Edit .env and set at minimum:
 #    - ANTHROPIC_API_KEY
-#    - MAGIC_LINK_SECRET (any 32+ char random string)
+#    - MAGIC_LINK_SECRET (openssl rand -hex 32)
+#    - SETTINGS_ENCRYPTION_KEY (openssl rand -hex 16)
 
 # 2. Build and start all services
 docker compose up -d
@@ -49,7 +50,7 @@ docker compose up -d
 # 3. Run database migrations
 docker compose exec api node packages/core/dist/db/migrate.js
 
-# 4. Open the admin UI
+# 4. Open the admin UI and create the first admin account
 open http://localhost:3000
 ```
 
@@ -83,14 +84,28 @@ See [.env.example](.env.example) for the full list with descriptions. Minimum re
 | `DATABASE_URL` | PostgreSQL connection string |
 | `REDIS_URL` | Redis connection string |
 | `ANTHROPIC_API_KEY` | Anthropic API key for AI agents |
-| `MAGIC_LINK_SECRET` | 32+ char secret for signing magic links |
+| `MAGIC_LINK_SECRET` | 32+ char secret for signing login links. The API does not start in production without it |
+| `SETTINGS_ENCRYPTION_KEY` | 32 random characters that encrypt saved mail and chat credentials. Keep it: changing it makes them unreadable |
+| `API_PUBLIC_URL` | Public https address of the API. Needed for WhatsApp, Telegram, inbound email and Slack webhooks |
 
-## Connecting Slack
+## First login and inviting people
 
-1. Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps)
-2. Enable Socket Mode (for development) or Events API (for production)
-3. Add the bot token and signing secret to your `.env`
-4. Invite the bot to your workspace channels
+The first visit asks for a company name and an admin account. After that, sign-up is closed: invite people from **Team**. Set `ALLOW_SIGNUP=true` only if strangers may create their own company on your server.
+
+Invitations and password resets are sent by email, so save your SMTP details under **Settings** first.
+
+## Connecting chat channels
+
+Set `API_PUBLIC_URL`, then open **Channels > Chat channels**. Each channel shows its setup steps and its own webhook address.
+
+- **Slack**: bot token and signing secret. Add an app-level token to use Socket Mode, which needs no public address.
+- **WhatsApp**: Twilio account SID, auth token and sender number.
+- **Telegram**: bot token from @BotFather. Veska registers the webhook itself.
+- **Email**: point your provider's inbound webhook at the address shown.
+
+Team members choose **Link my account** and send the code from their chat app. The assistant then answers them there with the same permissions they have in Veska. On WhatsApp, Telegram and email, messages from anyone else become support tickets.
+
+Behind a reverse proxy, make sure it sets `X-Forwarded-For`. Sign-in limits are counted per address.
 
 ## Database roles and row-level security
 
@@ -142,7 +157,7 @@ For production deployments:
 
 1. **Never expose the Postgres or Redis ports publicly.** Use internal networking.
 2. **Run behind a TLS-terminating reverse proxy** (Caddy, nginx, Traefik).
-3. **Rotate `MAGIC_LINK_SECRET` periodically** — existing links will be invalidated.
+3. **Rotate `MAGIC_LINK_SECRET` periodically.** Existing links stop working. Set `SETTINGS_ENCRYPTION_KEY` first, or saved mail and chat credentials become unreadable too.
 4. **Use a secrets manager** (Vault, AWS Secrets Manager, Doppler) for credentials instead of `.env` files.
 5. **Enable Postgres RLS** — it is enabled by default in the migration; do not disable it.
 

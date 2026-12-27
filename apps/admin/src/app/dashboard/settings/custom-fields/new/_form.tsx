@@ -93,7 +93,7 @@ export default function NewCustomFieldForm() {
 
     try {
       const res = await fetch(
-        (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') + '/api/v1/custom-fields/defs',
+        '/api/veska/custom-fields/defs',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

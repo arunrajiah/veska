@@ -1,56 +1,55 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import type { SessionContext } from '../middleware/session.js';
+import { exceedsOwnAccess } from '../lib/access-grants.js';
 import { handleRouteError } from '../lib/api-error.js';
+import { SetupError, applySetup, loadProposal, proposeSetup, rollbackSetup, whatItGrants } from '../lib/setup-agent.js';
+import { permissionsNeeded, type Workflow } from '../lib/workflow-rules.js';
 
-export const configRouter = new Hono<{ Variables: TenantContext }>();
+type Vars = { Variables: TenantContext & SessionContext };
+export const configRouter = new Hono<Vars>();
 
-// Propose a config change
+const fail = (c: Context<Vars>, err: unknown, where: string) =>
+  err instanceof SetupError ? c.json({ error: err.message }, 422) : handleRouteError(c, err, where);
+
 configRouter.post(
   '/propose',
-  zValidator('json', z.object({ request: z.string().min(1) })),
+  zValidator('json', z.object({
+    request: z.string().min(1).max(8000),
+    conversationHistory: z.array(z.object({ role: z.string(), content: z.string() })).max(100).optional(),
+  })),
   async (c) => {
     try {
-      const { request } = c.req.valid('json');
-      const { configAgent, tenantId } = c.get('tenantCtx');
-
-      const diff = await configAgent.proposeChange(tenantId, request);
-      return c.json(diff, 201);
+      const { request, conversationHistory } = c.req.valid('json');
+      return c.json(await proposeSetup(c.get('tenantCtx').tenantId, request, conversationHistory), 201);
     } catch (err) {
-      return handleRouteError(c, err, 'POST /config/propose');
+      return fail(c, err, 'POST /config/propose');
     }
   },
 );
 
-// Apply an approved diff
-configRouter.post(
-  '/apply/:diffId',
-  async (c) => {
-    try {
-      const diffId = c.req.param('diffId');
-      const { configAgent, identityId } = c.get('tenantCtx');
+/** The id of a proposal, or "latest" for the one the chat has just shown. */
+configRouter.post('/apply/:diffId', async (c) => {
+  try {
+    const { tenantId, identityId } = c.get('tenantCtx');
+    const diff = await loadProposal(tenantId, c.req.param('diffId'));
+    if (!diff) return c.json({ error: 'There is no open proposal to apply' }, 404);
+    const grants = whatItGrants(diff);
+    const refusal = await exceedsOwnAccess(c, [...grants.capabilities, ...(grants.workflows as Workflow[]).flatMap(permissionsNeeded)]);
+    if (refusal) return c.json({ error: refusal }, 403);
+    return c.json(await applySetup(tenantId, diff, identityId));
+  } catch (err) {
+    return fail(c, err, 'POST /config/apply/:diffId');
+  }
+});
 
-      const result = await configAgent.applyChange(diffId, identityId);
-      return c.json(result);
-    } catch (err) {
-      return handleRouteError(c, err, 'POST /config/apply/:diffId');
-    }
-  },
-);
-
-// Rollback to a previous config version
-configRouter.post(
-  '/rollback/:configVersionId',
-  async (c) => {
-    try {
-      const configVersionId = c.req.param('configVersionId');
-      const { configAgent, tenantId, identityId } = c.get('tenantCtx');
-
-      await configAgent.rollback(tenantId, configVersionId, identityId);
-      return c.json({ success: true });
-    } catch (err) {
-      return handleRouteError(c, err, 'POST /config/rollback/:configVersionId');
-    }
-  },
-);
+configRouter.post('/rollback/:configVersionId', async (c) => {
+  try {
+    const { tenantId, identityId } = c.get('tenantCtx');
+    return c.json({ success: true, undone: await rollbackSetup(tenantId, c.req.param('configVersionId'), identityId) });
+  } catch (err) {
+    return fail(c, err, 'POST /config/rollback/:configVersionId');
+  }
+});

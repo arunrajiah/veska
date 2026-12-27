@@ -1,11 +1,9 @@
+import { serverFetch } from '@/lib/api.js';
 import { Globe } from 'lucide-react';
 import CurrencySettings from './_currency-settings.js';
 import RatesTable from './_rates-table.js';
 
 const TENANT_ID = 'demo';
-const API_BASE =
-  (process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001') +
-  '/api/v1/currencies';
 
 interface CurrencyOption {
   code: string;
@@ -30,7 +28,7 @@ interface ExchangeRate {
 
 async function fetchSettings(): Promise<TenantSettings> {
   try {
-    const res = await fetch(`${API_BASE}/settings?tenantId=${TENANT_ID}`, {
+    const res = await serverFetch('/currencies/settings', {
       cache: 'no-store',
     });
     if (!res.ok) throw new Error('Failed');
@@ -46,7 +44,7 @@ async function fetchSettings(): Promise<TenantSettings> {
 
 async function fetchRates(): Promise<ExchangeRate[]> {
   try {
-    const res = await fetch(`${API_BASE}/rates?tenantId=${TENANT_ID}`, {
+    const res = await serverFetch('/currencies/rates', {
       cache: 'no-store',
     });
     if (!res.ok) return [];
@@ -59,7 +57,7 @@ async function fetchRates(): Promise<ExchangeRate[]> {
 
 async function fetchSupported(): Promise<CurrencyOption[]> {
   try {
-    const res = await fetch(`${API_BASE}/supported`, { cache: 'force-cache' });
+    const res = await serverFetch('/currencies/supported', { cache: 'force-cache' });
     if (!res.ok) return [];
     const data = await res.json();
     return data.currencies ?? [];

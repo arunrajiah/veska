@@ -62,3 +62,21 @@ export async function apiFetch<T>(path: string, tenantId: string, init?: Request
   }
   return res.json() as Promise<T>;
 }
+
+/**
+ * Server-side fetch that carries the signed-in session. Takes the path with or without
+ * /api/v1 and returns the raw Response, so callers can look at the status.
+ */
+export async function serverFetch(path: string | URL, init: RequestInit = {}): Promise<Response> {
+  const store = await cookies();
+  const headers = new Headers(init.headers);
+  const token = store.get('veska_session')?.value;
+  const identityId = store.get('veska_identity')?.value;
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (identityId) headers.set('X-Veska-Identity-Id', identityId);
+  // The tenant comes from the session; placeholder values from callers must not go out.
+  headers.delete('X-Veska-Tenant-Id');
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const local = String(path).replace(/^\/api\/v1(?=\/)/, '');
+  return fetch(`${API_BASE}/api/v1${local}`, { ...init, headers, cache: 'no-store', next: undefined });
+}

@@ -4,7 +4,6 @@ import { useState, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileText, Plus, Eye, Printer, Edit2, Trash2, ChevronRight, X } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function tenantHeaders(): HeadersInit {
   return {
@@ -116,8 +115,8 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
     try {
       const method = initial?.id ? 'PUT' : 'POST';
       const url = initial?.id
-        ? `${API_BASE}/document-templates/${initial.id}`
-        : `${API_BASE}/document-templates`;
+        ? `/api/veska/document-templates/${initial.id}`
+        : `/api/veska/document-templates`;
       const res = await fetch(url, {
         method,
         headers: tenantHeaders(),
@@ -141,7 +140,7 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
     setError('');
     try {
       if (initial?.id) {
-        const res = await fetch(`${API_BASE}/document-templates/${initial.id}/render`, {
+        const res = await fetch(`/api/veska/document-templates/${initial.id}/render`, {
           method: 'POST',
           headers: tenantHeaders(),
           body: JSON.stringify({ variables: varValues }),
@@ -400,7 +399,7 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
     setDeletingId(id);
     setError('');
     try {
-      await fetch(`${API_BASE}/document-templates/${id}`, {
+      await fetch(`/api/veska/document-templates/${id}`, {
         method: 'DELETE',
         headers: tenantHeaders(),
       });
@@ -416,7 +415,7 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
     setSeeding(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/document-templates/seed`, {
+      const res = await fetch(`/api/veska/document-templates/seed`, {
         method: 'POST',
         headers: tenantHeaders(),
       });

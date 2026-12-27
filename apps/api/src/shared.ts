@@ -39,9 +39,18 @@ export const sharedRedis = new Redis(process.env['REDIS_URL'] ?? 'redis://localh
 
 export const sharedLlm = createLLMProvider();
 
+/** The published example values would let anyone sign approval links, so production refuses them. */
+function magicLinkSecret(): string {
+  const secret = process.env['MAGIC_LINK_SECRET'];
+  if (process.env['NODE_ENV'] === 'production' && (!secret || /change-me/i.test(secret))) {
+    throw new Error('Set MAGIC_LINK_SECRET to a random string of at least 32 characters (openssl rand -hex 32)');
+  }
+  return secret || 'dev-secret-change-me-in-production-32ch';
+}
+
 export const sharedMagicLinkService = new MagicLinkService(
   sharedDb,
-  process.env['MAGIC_LINK_SECRET'] ?? 'dev-secret-change-me-in-production-32ch',
+  magicLinkSecret(),
   process.env['MAGIC_LINK_BASE_URL'] ?? 'http://localhost:3001',
 );
 

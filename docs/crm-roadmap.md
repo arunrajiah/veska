@@ -109,11 +109,43 @@ Every event also creates an in-app notification. Events so far: `crm.daily_diges
 
 **AI tools:** `draft_follow_up_email`, `summarize_account`, `log_meeting_notes`, `get_pipeline_digest`.
 
-## Next, in priority order
+## Shipped: mailbox sync, sending, quote PDFs, forecast categories and quotas
 
-1. **Two-way mailbox sync**: Gmail and IMAP sync of sent and received mail onto the timeline.
-2. **Quote PDFs** through document templates.
-3. **Calendar sync for the scheduler**: read Google Calendar busy times so personal events also block slots.
-4. **Calling**: click to call, call logging and recording transcripts through a telephony plugin (meeting-notes extraction already handles the transcript).
-5. **Send AI drafts from Veska** with tracking, instead of copying to a mail app.
-6. **Forecast categories and quotas** per rep, with attainment in the digest.
+Migration `0039_crm_mailbox_quotas.sql`. UI: **CRM > Mailbox**, the AI assistant panel, **Revenue Intelligence**, the deal page and **Quotes**.
+
+**Outgoing email now works.** `nodemailer` was imported but never installed, so every email was logged as `skipped`, including sequence steps, quotes, booking confirmations and digests. Saving an SMTP password also failed unless `SETTINGS_ENCRYPTION_KEY` was set, and the portal-invite and invoice-reminder workers listened on queues that never receive jobs. All three are fixed.
+
+**Two-way mailbox sync** (`/api/v1/crm-mailbox`).
+- Each user connects their own mailbox over IMAP and SMTP with an app password. Presets: Gmail, iCloud, Yahoo, Zoho and Fastmail, plus custom servers. Microsoft 365 and Outlook.com need OAuth and are not supported yet.
+- Inbox and Sent are read every 5 minutes, starting with the last 30 days. Only messages with a known contact are stored.
+- A reply joins its thread's deal, or the contact's only open deal. It stops reply-sensitive sequences; an out-of-office message does not.
+- Messages are never logged twice. Failed mailboxes retry with increasing delays of up to 6 hours and show the reason in the UI.
+
+**Send from Veska.** An AI draft can be edited and sent from the user's own address, with open and click tracking and correct threading. Without a connected mailbox it goes through company SMTP. Contacts marked do-not-contact are refused.
+
+**Quote PDFs.** Download from the Quotes page or the public quote page. Every quote email has the PDF attached. The embedded font covers Latin, Cyrillic, Greek and currency signs. Set `PDF_FONT_PATH` for other scripts.
+
+**Forecast categories and quotas** (`/api/v1/crm-quota`).
+- A rep can mark a deal commit, best case, pipeline or omitted. Otherwise the category follows the win probability.
+- Quotas are set per user or for the whole team, by month or quarter. Attainment converts currencies with the tenant's exchange rates and says how many deals it could not convert. The daily digest includes this month's attainment.
+
+## Platform core (repaired 2026-12-28)
+
+- **Accounts**: first admin screen, invitations, password reset, working sign-out, and expired sessions return to the login page.
+- **Permissions**: every API route is checked against the person's role. Approvals go to the right approver, never to the requester.
+- **Assistant**: one agent for the web and chat. It calls Veska's own API as the person asking, masks personal data before it reaches the model, and asks before sending or deleting.
+- **Chat channels**: Slack, WhatsApp, Telegram and inbound email, with verified webhooks and encrypted credentials. Linked staff reach the assistant, others get a ticket.
+- **Workflows**: started by record changes, schedules, webhooks or by hand, with approvals, test runs and history.
+- **Setup by chat**: proposals are stored, applied and can be undone.
+
+## Remaining platform gaps
+
+1. **Plugins.** The official plugins do not match the host API.
+2. **Accounting depth.** Invoices are not posted to the ledger.
+3. **Dark mode.** Page headings are unreadable on the dark background.
+
+## Next CRM features
+
+1. **Calendar sync for the scheduler**: read Google Calendar busy times so personal events also block slots.
+2. **Microsoft 365 and Google sign-in (OAuth) for mailboxes.**
+3. **Calling**: click to call, call logging and recording transcripts through a telephony plugin (meeting-notes extraction already handles the transcript).

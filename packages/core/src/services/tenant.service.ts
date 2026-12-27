@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { schema } from '../db/index.js';
-import { randomUUID } from 'node:crypto';
+import { DEFAULT_ROLES } from '../primitives/default-roles.js';
 
 export interface CreateTenantParams {
   name: string;
@@ -9,6 +9,8 @@ export interface CreateTenantParams {
   timezone?: string;
   defaultCurrency?: string;
   fiscalYearStart?: string;
+  /** Email of the first admin, linked to the admin identity. */
+  adminEmail?: string;
 }
 
 export interface BootstrapResult {
@@ -38,60 +40,9 @@ export class TenantService {
       const tenantId = tenant.id;
 
       // Bootstrap default roles
-      const defaultRoles = [
-        {
-          name: 'admin',
-          description: 'Full access to all tenant resources',
-          capabilities: ['*.*'],
-          isSystem: true,
-        },
-        {
-          name: 'sales_rep',
-          description: 'CRM access — manage leads, contacts, deals',
-          capabilities: [
-            'lead.read', 'lead.create', 'lead.update',
-            'contact.read', 'contact.create', 'contact.update',
-            'company.read', 'company.create', 'company.update',
-            'deal.read', 'deal.create', 'deal.update',
-            'activity.read', 'activity.create',
-          ],
-          isSystem: true,
-        },
-        {
-          name: 'support_agent',
-          description: 'Support desk access — manage tickets',
-          capabilities: [
-            'ticket.read', 'ticket.create', 'ticket.update',
-            'conversation.read', 'conversation.create',
-            'kb_article.read',
-          ],
-          isSystem: true,
-        },
-        {
-          name: 'finance',
-          description: 'Finance access — invoices, payments, ledger',
-          capabilities: [
-            'invoice.read', 'invoice.create', 'invoice.update',
-            'bill.read', 'bill.create', 'bill.update',
-            'payment.read', 'payment.create',
-            'ledger.read',
-          ],
-          isSystem: true,
-        },
-        {
-          name: 'viewer',
-          description: 'Read-only access',
-          capabilities: [
-            'lead.read', 'contact.read', 'company.read', 'deal.read',
-            'ticket.read', 'invoice.read', 'bill.read',
-          ],
-          isSystem: true,
-        },
-      ];
-
       const insertedRoles = await tx
         .insert(schema.roles)
-        .values(defaultRoles.map((r) => ({ ...r, tenantId })))
+        .values(DEFAULT_ROLES.map((r) => ({ ...r, isSystem: true, tenantId })))
         .returning({ id: schema.roles.id, name: schema.roles.name });
 
       const defaultRoleIds: Record<string, string> = {};
@@ -99,7 +50,7 @@ export class TenantService {
         defaultRoleIds[role.name] = role.id;
       }
 
-      const adminRoleId = defaultRoleIds['admin'];
+      const adminRoleId = defaultRoleIds['Admin'];
       if (!adminRoleId) throw new Error('Admin role not created');
 
       // Bootstrap default entity definitions
@@ -111,7 +62,7 @@ export class TenantService {
         .values({
           tenantId,
           type: 'admin',
-          channelIds: {},
+          channelIds: params.adminEmail ? { email: params.adminEmail } : {},
           roleIds: [adminRoleId],
           additionalCapabilities: [],
           deniedCapabilities: [],

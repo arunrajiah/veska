@@ -1,3 +1,4 @@
+import { serverFetch } from '@/lib/api.js';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle, XCircle, Clock, Circle } from 'lucide-react';
 import { DetailActions } from '../_actions';
@@ -34,8 +35,8 @@ interface ApprovalRequest {
 
 async function fetchRequest(id: string): Promise<ApprovalRequest | null> {
   try {
-    const res = await fetch(
-      `${process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/api/v1/approval-requests/${id}`,
+    const res = await serverFetch(
+      `/api/v1/approval-requests/${id}`,
       {
         cache: 'no-store',
       },

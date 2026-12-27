@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { User, Lock, Shield, LogOut, X, CheckCircle, AlertCircle, Smartphone } from 'lucide-react';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 type Session = {
@@ -234,7 +233,7 @@ function MfaSection({ onToast }: { onToast: (msg: string, kind: ToastKind) => vo
   async function handleSetupMfa() {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/mfa/setup`, {
+      const res = await fetch(`/api/veska/auth/mfa/setup`, {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -331,7 +330,7 @@ function SessionsSection({ onToast }: { onToast: (msg: string, kind: ToastKind) 
   const fetchSessions = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/sessions`, {
+      const res = await fetch(`/api/veska/auth/sessions`, {
         headers: authHeaders(),
       });
       if (res.ok) {
@@ -352,7 +351,7 @@ function SessionsSection({ onToast }: { onToast: (msg: string, kind: ToastKind) 
   async function handleRevoke(sessionId: string) {
     setRevoking(sessionId);
     try {
-      const res = await fetch(`${API_BASE}/auth/sessions/${sessionId}`, {
+      const res = await fetch(`/api/veska/auth/sessions/${sessionId}`, {
         method: 'DELETE',
         headers: authHeaders(),
       });
@@ -433,17 +432,10 @@ function SignOutSection({ onToast }: { onToast: (msg: string, kind: ToastKind) =
   async function handleSignOut() {
     setLoading(true);
     try {
-      await fetch(`${API_BASE}/auth/logout`, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
+      await fetch('/api/auth/sign-out', { method: 'POST' });
     } catch {
       // proceed regardless
     } finally {
-      // Clear the session cookie; the HttpOnly server-set cookie is cleared
-      // server-side via /api/auth/logout if present. We also clear the
-      // client-readable one as a belt-and-suspenders measure.
-      document.cookie = 'veska_session=; path=/; max-age=0; SameSite=Strict';
       router.push('/login');
     }
   }
