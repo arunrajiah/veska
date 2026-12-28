@@ -2,6 +2,7 @@
 // messages exchanged with known CRM contacts on their timeline. Mail that does not
 // involve a CRM contact is never stored. Sending goes through the same account's SMTP.
 
+import { takeReport } from './bounces.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { ImapFlow } from 'imapflow';
@@ -57,6 +58,8 @@ export interface MailHeader {
   date: Date;
   fromVeska: boolean;
   autoReply: boolean;
+  /** A delivery report from a mail server. */
+  report?: boolean;
 }
 
 export interface MailSource {
@@ -65,6 +68,7 @@ export interface MailSource {
   /** Headers with uid > sinceUid (or newer than sinceDate when there is no cursor), lowest uid first. */
   list(q: { sinceUid: number | null; sinceDate: Date; limit: number }): Promise<MailHeader[]>;
   text(uid: number): Promise<string>;
+  raw?(uid: number): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -134,6 +138,7 @@ export async function openImap(a: MailAccount): Promise<MailSource> {
           date: new Date(m.internalDate ?? m.envelope?.date ?? Date.now()),
           fromVeska: VESKA_HEADER.toLowerCase() in h,
           autoReply: isAutoReply(h),
+          report: /^multipart\/report/i.test(h['content-type'] ?? ''),
         });
       }
       return out.sort((x, y) => x.uid - y.uid);
@@ -142,6 +147,10 @@ export async function openImap(a: MailAccount): Promise<MailSource> {
       const m = await client.fetchOne(String(uid), { source: { maxLength: MAX_SOURCE_BYTES } }, { uid: true });
       if (!m || !m.source) return '';
       return (await simpleParser(m.source, { skipImageLinks: true })).text ?? '';
+    },
+    async raw(uid) {
+      const m = await client.fetchOne(String(uid), { source: { maxLength: MAX_SOURCE_BYTES } }, { uid: true });
+      return m && m.source ? m.source.toString('utf8') : '';
     },
     async close() {
       await client.logout().catch(() => client.close());
@@ -234,6 +243,9 @@ export async function syncMailbox(box: Row, source: MailSource, now = new Date()
       const relevant = headers.filter((m) => !m.fromVeska && !(direction === 'inbound' && m.from === self));
       const contacts = await matchContacts(tenantId, relevant.flatMap(party));
 
+      if (direction === 'inbound' && source.raw) {
+        for (const m of relevant) if (m.report) await takeReport(tenantId, await source.raw(m.uid), VESKA_HEADER);
+      }
       for (const m of relevant) {
         const hits = [...new Set(party(m))].filter((a) => contacts.has(a)).slice(0, 10);
         if (!hits.length) continue;

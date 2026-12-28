@@ -86,6 +86,7 @@ export const ROUTE_POLICY: Rule[] = [
   { prefix: '/crm-calls/settings', read: 'crm:write', write: 'settings:write' },
   { prefix: '/crm-chat', read: 'crm:write', write: 'crm:write' },
   { prefix: '/crm-chat/widgets', read: 'crm:write', write: 'settings:write' },
+  { prefix: '/crm-subscriptions', read: 'crm:read', write: 'crm:write' },
   { prefix: '/crm-campaigns', read: 'crm:write', write: 'crm:write' },
   { prefix: '/crm-surveys', read: 'crm:write', write: 'crm:write' },
   { prefix: '/support', write: 'support:write' },

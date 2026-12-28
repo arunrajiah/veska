@@ -98,6 +98,7 @@ import { registerChannelWorkers } from './workers/channel-worker.js';
 import { registerEnrichmentWorker } from './workers/enrichment-worker.js';
 import { registerAnomalyWorker } from './workers/anomaly-worker.js';
 import { registerCampaignWorker } from './workers/campaign-worker.js';
+import { registerSubscriptionWorker } from './workers/subscription-worker.js';
 import { registerSequenceWorker } from './workers/sequence-worker.js';
 import { crmSequencesRouter } from './routes/crm-sequences.js';
 import { crmAiRouter } from './routes/crm-ai.js';
@@ -106,6 +107,7 @@ import { crmCallsRouter, voiceHooksRouter } from './routes/crm-calls.js';
 import { crmChatRouter, publicChatRouter } from './routes/crm-chat.js';
 import { crmCampaignsRouter } from './routes/crm-campaigns.js';
 import { crmSurveysRouter, publicMailRouter } from './routes/crm-surveys.js';
+import { crmSubscriptionsRouter } from './routes/crm-subscriptions.js';
 import { crmMailboxRouter } from './routes/crm-mailbox.js';
 import { crmQuotaRouter } from './routes/crm-quota.js';
 import { crmQuotesRouter, publicQuotesRouter } from './routes/crm-quotes.js';
@@ -262,6 +264,7 @@ api.route('/crm-scheduler', crmSchedulerRouter);
 api.route('/crm-ai', crmAiRouter);
 api.route('/crm-mailbox', crmMailboxRouter);
 api.route('/connections', connectionsRouter);
+api.route('/crm-subscriptions', crmSubscriptionsRouter);
 api.route('/crm-campaigns', crmCampaignsRouter);
 api.route('/crm-surveys', crmSurveysRouter);
 api.route('/crm-calls', crmCallsRouter);
@@ -339,6 +342,7 @@ registerEmailWorker(sharedQueueService);
 // Sales sequences: run due steps every 5 minutes
 registerSequenceWorker(sharedQueueService);
 registerCampaignWorker(sharedQueueService);
+registerSubscriptionWorker(sharedQueueService);
 
 // Recurring invoice scheduler (runs every hour)
 startRecurringInvoiceJob(sharedDb);

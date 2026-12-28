@@ -114,6 +114,7 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/dashboard/crm/mailbox', icon: Inbox, label: 'Mailbox' },
       { href: '/dashboard/crm/calls', icon: Phone, label: 'Calls' },
       { href: '/dashboard/crm/chat', icon: MessagesSquare, label: 'Website chat' },
+      { href: '/dashboard/crm/subscriptions', icon: Repeat, label: 'Subscriptions' },
       { href: '/dashboard/crm/campaigns', icon: Megaphone, label: 'Campaigns' },
       { href: '/dashboard/crm/surveys', icon: Smile, label: 'Surveys' },
       { href: '/dashboard/crm/automation', icon: Workflow, label: 'Automation' },

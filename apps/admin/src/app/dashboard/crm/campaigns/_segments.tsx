@@ -17,7 +17,7 @@ const YES: Array<[string, string]> = [['yes', 'yes'], ['no', 'no']];
 const FIELDS: Array<[string, string, Array<[string, string]>]> = [
   ['lifecycleStage', 'Stage', TEXT], ['leadStatus', 'Lead status', TEXT], ['tag', 'Tag', LIST], ['source', 'Source', TEXT], ['score', 'Lead score', NUMBER], ['grade', 'Lead grade', TEXT],
   ['country', 'Country', TEXT], ['region', 'Region', TEXT], ['company', 'Company', TEXT], ['industry', 'Industry', TEXT], ['title', 'Job title', TEXT], ['name', 'Name', TEXT], ['emailDomain', 'Email domain', TEXT],
-  ['created', 'Added', DAYS], ['lastActivity', 'Any activity', DAYS], ['lastCampaignOpen', 'Opened a campaign', DAYS], ['openDeal', 'Has an open deal', YES], ['wonDeal', 'Has a won deal', YES], ['nps', 'Recommendation score', NUMBER],
+  ['created', 'Added', DAYS], ['lastActivity', 'Any activity', DAYS], ['lastCampaignOpen', 'Opened a campaign', DAYS], ['openDeal', 'Has an open deal', YES], ['wonDeal', 'Has a won deal', YES], ['subscriber', 'Has a subscription', YES], ['formerSubscriber', 'Ended a subscription', YES], ['health', 'Customer health', NUMBER], ['nps', 'Recommendation score', NUMBER],
 ];
 const field = (key: string) => FIELDS.find((f) => f[0] === key) ?? FIELDS[0]!;
 const needsValue = (op: string) => !['empty', 'not_empty', 'yes', 'no'].includes(op);
@@ -27,7 +27,7 @@ const describe = (r: Rule) => {
 };
 
 export const countText = (c: Counts) =>
-  [`${c.sendable} will get an email`, c.optedOut ? `${c.optedOut} opted out` : '', c.noEmail ? `${c.noEmail} without a valid email address` : ''].filter(Boolean).join(', ');
+  [`${c.sendable} will get an email`, c.optedOut ? `${c.optedOut} opted out or not reachable` : '', c.noEmail ? `${c.noEmail} without a valid email address` : ''].filter(Boolean).join(', ');
 
 export function Segments() {
   const [list, setList] = useState<Segment[] | null>(null);

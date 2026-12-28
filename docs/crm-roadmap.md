@@ -185,7 +185,25 @@ Migration `0044_campaigns_surveys.sql`. UI: **CRM > Campaigns** (campaigns, segm
 - A low score creates a follow-up task and a notification. Workflow event: `survey_answered`, with `score` and `low`.
 - The AI groups the comments into themes and suggests next steps.
 
-Tested with a stand-in mail server and AI model, not yet with a real mail provider. Bounces that arrive later by email are not read yet.
+Tested with a stand-in mail server and AI model, not yet with a real mail provider.
+
+## Shipped: subscriptions, customer health and bounce handling
+
+Migration `0045_subscriptions_health.sql`. UI: **CRM > Subscriptions** (revenue, subscriptions, customer health).
+
+**Subscriptions** (`/api/v1/crm-subscriptions`): memberships, retainers, maintenance plans, licences and anything else that is paid regularly.
+
+- Weekly to yearly prices, fixed or open terms, automatic renewal, pause, planned ending with a reason, and a full history.
+- Repeating lines of accepted quotes are offered as subscriptions. The first invoice then comes after the period the quote already covers.
+- Billing creates draft invoices through the existing recurring invoices and follows every change. It needs the permission for invoices.
+- Monthly and yearly recurring revenue, new, grown, reduced and lost revenue by month, customers lost and revenue kept. Counted per customer (a company, or a person without one), not per subscription.
+- Before a renewal: a task, a notification and the workflow event `renewal_due`.
+
+**Customer health**: a score from 0 to 100 for each paying customer, from support tickets, late invoices, survey answers, contact, pauses and reductions. Every point is explained. When a customer slips below 40 there is a task, a notification and the workflow event `customer_at_risk`. The AI suggests next steps and an email. Segments can use health and subscriptions.
+
+**Bounces**: when a mail server says that an address does not exist, campaigns and sequences stop writing to it. Failure reports that arrive later are read from connected mailboxes, and count only for emails this workspace really sent. A full mailbox or a spam filter does not block an address.
+
+Tested with a stand-in mail server and AI model. The later reports were tested with sample reports, not with a real mailbox.
 
 ## Platform core (repaired 2026-12-28)
 
@@ -207,5 +225,4 @@ Tested with a stand-in mail server and AI model, not yet with a real mail provid
 
 ## Next CRM features
 
-1. **Bounce handling**: read delivery failures that arrive after sending and stop emailing those addresses.
-2. **Calls in the browser**: talk through the computer instead of a phone, and call queues for teams.
+1. **Calls in the browser**: talk through the computer instead of a phone, and call queues for teams.

@@ -7,7 +7,8 @@ import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
 import { buildMail, type SurveyBlock } from '../lib/campaign-mail.js';
-import { CampaignError, draftCampaign, launch, mailSettings, optOut, problemWith, publicAddressReady, rowsOf, type Row } from '../lib/campaigns.js';
+import { CampaignError, draftCampaign, launch, mailSettings, problemWith, publicAddressReady, rowsOf, type Row } from '../lib/campaigns.js';
+import { optOut } from '../lib/opt-outs.js';
 import { companyName } from '../lib/company.js';
 import { AiUnavailableError } from '../lib/crm-ai.js';
 import { audienceCount, contactsFrom, ruleSet, rulesFromText, validEmail, type RuleSet } from '../lib/segments.js';
@@ -93,7 +94,7 @@ const address = z.object({ email: z.string().trim().toLowerCase().email('Enter a
 crmCampaignsRouter.get('/opt-outs', (c) => guarded(c, 'GET /crm-campaigns/opt-outs', async () => {
   const q = `%${(c.req.query('q') ?? '').trim().toLowerCase().replace(/[\\%_]/g, (x) => `\\${x}`)}%`;
   const { tenantId } = who(c);
-  const rows = rowsOf(await sharedDb.execute(sql`SELECT email, source, "createdAt", count(*) OVER ()::int AS total FROM "crmEmailOptOuts" WHERE "tenantId" = ${tenantId} AND email LIKE ${q} ORDER BY "createdAt" DESC LIMIT 100`));
+  const rows = rowsOf(await sharedDb.execute(sql`SELECT email, source, detail, "createdAt", count(*) OVER ()::int AS total FROM "crmEmailOptOuts" WHERE "tenantId" = ${tenantId} AND email LIKE ${q} ORDER BY "createdAt" DESC LIMIT 100`));
   return c.json({ optOuts: rows.map(({ total: _t, ...r }) => r), total: Number(rows[0]?.['total'] ?? 0) });
 }));
 crmCampaignsRouter.post('/opt-outs', valid(address), (c) => guarded(c, 'POST /crm-campaigns/opt-outs', async () => {
@@ -120,7 +121,7 @@ const campaign = z.object({
 
 const STATS = sql`
   count(r.id)::int AS recipients, (count(*) FILTER (WHERE r.status = 'sent'))::int AS sent, (count(*) FILTER (WHERE r.status = 'failed'))::int AS failed, (count(*) FILTER (WHERE r.status = 'skipped'))::int AS skipped,
-  count(r."openedAt")::int AS opened, count(r."clickedAt")::int AS clicked, count(r."unsubscribedAt")::int AS unsubscribed`;
+  count(r."openedAt")::int AS opened, count(r."clickedAt")::int AS clicked, count(r."unsubscribedAt")::int AS unsubscribed, count(r."bouncedAt")::int AS bounced`;
 
 const find = async (c: C): Promise<Row> => {
   const row = rowsOf(await sharedDb.execute(sql`SELECT * FROM "crmCampaigns" WHERE id = ${c.req.param('id')!} AND "tenantId" = ${who(c).tenantId}`))[0];
@@ -171,7 +172,7 @@ crmCampaignsRouter.get('/:id', (c) => guarded(c, 'GET /crm-campaigns/:id', async
   const { tenantId: _t, ...k } = await find(c);
   const variants = rowsOf(await sharedDb.execute(sql`SELECT r.variant, ${STATS} FROM "crmCampaignRecipients" r WHERE r."campaignId" = ${k['id'] as string} GROUP BY r.variant ORDER BY r.variant`));
   const people = rowsOf(await sharedDb.execute(sql`
-    SELECT r.email, r.status, r.variant, r."contactId", r."sentAt", r."openedAt", r."clickedAt", r."unsubscribedAt", ct.name FROM "crmCampaignRecipients" r JOIN "crmContacts" ct ON ct.id = r."contactId"
+    SELECT r.email, r.status, r.variant, r."contactId", r."sentAt", r."openedAt", r."clickedAt", r."unsubscribedAt", r."bouncedAt", ct.name FROM "crmCampaignRecipients" r JOIN "crmContacts" ct ON ct.id = r."contactId"
     WHERE r."campaignId" = ${k['id'] as string} ORDER BY r."clickedAt" DESC NULLS LAST, r."openedAt" DESC NULLS LAST, r."sentAt" DESC NULLS LAST LIMIT 200
   `));
   return c.json({ ...k, problem: problemWith(k), variants, people });

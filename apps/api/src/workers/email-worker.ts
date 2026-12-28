@@ -1,3 +1,4 @@
+import { isDeadAddress, markBounced } from '../lib/bounces.js';
 import { sql } from 'drizzle-orm';
 import nodemailer from 'nodemailer';
 import { sharedDb, sharedQueueService } from '../shared.js';
@@ -83,6 +84,10 @@ export async function sendEmail(
     await sharedDb.execute(
       sql`UPDATE "emailLog" SET status='failed', "errorMessage"=${msg} WHERE id=${logId}`,
     );
+    const { responseCode, response } = err as { responseCode?: number; response?: string };
+    if (responseCode && isDeadAddress(String(responseCode), response ?? msg)) {
+      await markBounced(tenantId, to, (response ?? msg).slice(0, 300)).catch((e: unknown) => console.error('[email-worker] could not save the bounce:', e));
+    }
     console.error(`[email-worker] Failed to send email to ${to}:`, msg);
     return 'failed';
   }

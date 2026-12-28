@@ -181,23 +181,6 @@ async function sendRound(c: Row, send: Send, limit: number): Promise<number> {
   return tried;
 }
 
-/** Stops marketing email to an address, including sequences that are running. */
-export async function optOut(tenantId: string, address: string, source: string): Promise<void> {
-  const email = address.trim().toLowerCase();
-  const added = rowsOf(await sharedDb.execute(sql`
-    INSERT INTO "crmEmailOptOuts" ("tenantId", email, source) VALUES (${tenantId}, ${email}, ${source}) ON CONFLICT DO NOTHING RETURNING email
-  `));
-  if (!added.length) return;
-  await sharedDb.execute(sql`
-    UPDATE "crmSequenceEnrollments" SET status = 'stopped', "stoppedReason" = 'do_not_contact', "nextRunAt" = NULL, "finishedAt" = now(), "updatedAt" = now()
-    WHERE "tenantId" = ${tenantId} AND status IN ('active', 'paused') AND "contactId" IN (SELECT id FROM "crmContacts" WHERE "tenantId" = ${tenantId} AND lower(email) = ${email})
-  `);
-  await sharedDb.execute(sql`
-    INSERT INTO "crmActivities" ("tenantId", type, subject, "contactId", "completedAt", metadata)
-    SELECT ${tenantId}, 'note', 'Opted out of marketing emails', id, now(), ${JSON.stringify({ unsubscribe: true, source })}::jsonb FROM "crmContacts" WHERE "tenantId" = ${tenantId} AND lower(email) = ${email}
-  `);
-}
-
 export async function draftCampaign(tenantId: string, input: { goal: string; audience?: string | null; tone?: string | null }, llm?: LLMProvider) {
   const system = [
     `You write marketing emails for ${(await companyName(tenantId)) ?? 'a company'}. Write in the language of the request.`,

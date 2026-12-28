@@ -152,6 +152,27 @@ export const AGENT_TOOLS: AgentTool[] = [
     call: () => ({ method: 'GET', path: '/crm-surveys' }),
   },
   {
+    name: 'get_recurring_revenue',
+    description: 'Monthly and yearly recurring revenue, customers lost, retention and the change by month.',
+    properties: {},
+    route: ['GET', '/crm-subscriptions/overview'],
+    call: () => ({ method: 'GET', path: '/crm-subscriptions/overview' }),
+  },
+  {
+    name: 'list_subscriptions',
+    description: 'Customer subscriptions with price, renewal date and status. Status: active, paused, upcoming or canceled.',
+    properties: { status: text, search: text },
+    route: ['GET', '/crm-subscriptions'],
+    call: (i) => ({ method: 'GET', path: `/crm-subscriptions?${new URLSearchParams({ ...(i['status'] ? { status: String(i['status']) } : {}), ...(i['search'] ? { q: String(i['search']) } : {}) })}` }),
+  },
+  {
+    name: 'get_customer_health',
+    description: 'Paying customers by how likely they are to stay, lowest first, with the reasons.',
+    properties: {},
+    route: ['GET', '/crm-subscriptions/customers'],
+    call: () => ({ method: 'GET', path: '/crm-subscriptions/customers' }),
+  },
+  {
     name: 'create_campaign_draft',
     description: 'Save an email campaign as a draft for a segment. Nothing is sent: a person checks and sends it. Placeholders: {{first_name | there}}, {{company | your company}}.',
     properties: { name: text, subject: text, body: text, segmentId: text },

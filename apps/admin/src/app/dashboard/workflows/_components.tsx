@@ -203,6 +203,8 @@ const CRM_EVENTS = [
   ['call_missed', 'A call is missed'],
   ['chat_lead', 'A website visitor leaves contact details'],
   ['survey_answered', 'A customer answers a survey'],
+  ['renewal_due', 'A subscription renews or ends soon'],
+  ['customer_at_risk', 'A customer may leave'],
 ] as const;
 
 const OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains'];

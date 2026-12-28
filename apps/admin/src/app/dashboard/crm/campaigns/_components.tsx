@@ -7,13 +7,13 @@ import { Segments, countText, type Counts, type Segment } from './_segments';
 import { button, input, main, request } from './_shared';
 
 type Status = 'draft' | 'scheduled' | 'sending' | 'sent' | 'stopped';
-interface Stats { recipients: number; sent: number; failed: number; skipped: number; opened: number; clicked: number; unsubscribed: number }
+interface Stats { recipients: number; sent: number; failed: number; skipped: number; opened: number; clicked: number; unsubscribed: number; bounced: number }
 interface Campaign extends Stats { id: string; name: string; subject: string; status: Status; error: string | null; audience: 'all' | 'segment'; segmentName: string | null; scheduledAt: string | null; finishedAt: string | null }
 interface Overview { campaigns: Campaign[]; emailReady: boolean; publicAddress: boolean; lastAddress: string }
 interface Detail {
   id: string; name: string; subject: string; subjectB: string | null; body: string; address: string; audience: 'all' | 'segment'; segmentId: string | null; surveyId: string | null; status: Status; error: string | null; scheduledAt: string | null; problem: string | null;
   variants: Array<Stats & { variant: 'a' | 'b' }>;
-  people: Array<{ contactId: string; name: string; email: string; status: string; variant: string; openedAt: string | null; clickedAt: string | null; unsubscribedAt: string | null }>;
+  people: Array<{ contactId: string; name: string; email: string; status: string; variant: string; openedAt: string | null; clickedAt: string | null; unsubscribedAt: string | null; bouncedAt: string | null }>;
 }
 
 const STATUS: Record<Status, [string, string]> = {
@@ -218,7 +218,7 @@ function Results({ d }: { d: Detail }) {
   const sum = (k: keyof Stats) => d.variants.reduce((n, v) => n + v[k], 0);
   const sent = sum('sent');
   const tiles: Array<[string, ReactNode, string]> = [
-    ['Sent', `${sent} of ${sum('recipients')}`, [sum('failed') ? `${sum('failed')} failed` : '', sum('skipped') ? `${sum('skipped')} left out` : ''].filter(Boolean).join(', ')],
+    ['Sent', `${sent} of ${sum('recipients')}`, [sum('failed') ? `${sum('failed')} failed` : '', sum('bounced') ? `${sum('bounced')} undeliverable` : '', sum('skipped') ? `${sum('skipped')} left out` : ''].filter(Boolean).join(', ')],
     ['Opened', percent(sum('opened'), sent), `${sum('opened')} people`], ['Clicked', percent(sum('clicked'), sent), `${sum('clicked')} people`], ['Unsubscribed', percent(sum('unsubscribed'), sent), `${sum('unsubscribed')} people`],
   ];
   return (
@@ -239,7 +239,7 @@ function Results({ d }: { d: Detail }) {
             {d.people.map((p) => (
               <li key={p.email} className="flex items-center gap-3 px-4 py-2">
                 <Link href={`/dashboard/crm/contacts/${p.contactId}`} className="min-w-0 flex-1 truncate text-gray-900 hover:underline">{p.name}</Link><span className="hidden min-w-0 flex-1 truncate text-gray-500 sm:block">{p.email}</span>
-                <span className="text-gray-500">{p.unsubscribedAt ? 'Unsubscribed' : p.clickedAt ? 'Clicked' : p.openedAt ? 'Opened' : ({ pending: 'Waiting', sending: 'Waiting', sent: 'Sent', failed: 'Failed', skipped: 'Left out' }[p.status] ?? p.status)}</span>
+                <span className="text-gray-500">{p.bouncedAt ? 'Address does not work' : p.unsubscribedAt ? 'Unsubscribed' : p.clickedAt ? 'Clicked' : p.openedAt ? 'Opened' : ({ pending: 'Waiting', sending: 'Waiting', sent: 'Sent', failed: 'Failed', skipped: 'Left out' }[p.status] ?? p.status)}</span>
               </li>
             ))}
           </ul>
@@ -253,7 +253,7 @@ function Results({ d }: { d: Detail }) {
 function OptOuts() {
   const [q, setQ] = useState('');
   const [email, setEmail] = useState('');
-  const [r, setR] = useState<{ optOuts: Array<{ email: string; source: string; createdAt: string }>; total: number } | null>(null);
+  const [r, setR] = useState<{ optOuts: Array<{ email: string; source: string; detail: string | null; createdAt: string }>; total: number } | null>(null);
   const [note, setNote] = useState('');
   const load = useCallback(async () => {
     const x = await request<NonNullable<typeof r>>(`/crm-campaigns/opt-outs?q=${encodeURIComponent(q)}`);
@@ -277,8 +277,8 @@ function OptOuts() {
       {r && (r.optOuts.length ? (
         <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
           {r.optOuts.map((o) => (
-            <li key={o.email} className="flex items-center gap-3 px-4 py-2"><span className="min-w-0 flex-1 truncate text-gray-900">{o.email}</span><span className="text-gray-500">{o.source === 'link' ? 'Unsubscribed' : 'Added by hand'}, {when(o.createdAt)}</span>
-              <button type="button" className="text-gray-500 hover:text-red-600" onClick={() => { if (confirm(`Remove ${o.email}? Only do this if the person asked to get emails again.`)) void act('/remove', o.email); }}>Remove</button></li>
+            <li key={o.email} className="flex items-center gap-3 px-4 py-2"><span className="min-w-0 flex-1 truncate text-gray-900">{o.email}</span><span className="text-gray-500" title={o.detail ?? undefined}>{o.source === 'link' ? 'Unsubscribed' : o.source === 'bounce' ? 'Address does not work' : 'Added by hand'}, {when(o.createdAt)}</span>
+              <button type="button" className="text-gray-500 hover:text-red-600" onClick={() => { if (confirm(`Remove ${o.email}? ${o.source === 'bounce' ? 'Only do this if the address works again.' : 'Only do this if the person asked to get emails again.'}`)) void act('/remove', o.email); }}>Remove</button></li>
           ))}
         </ul>
       ) : <p className="rounded-xl border border-gray-200 bg-white px-5 py-10 text-center text-gray-500">{q ? 'Nothing found.' : 'Nobody has opted out.'}</p>)}

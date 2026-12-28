@@ -316,6 +316,13 @@
       "when": 1747000044000,
       "tag": "0044_campaigns_surveys",
       "breakpoints": false
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1747000045000,
+      "tag": "0045_subscriptions_health",
+      "breakpoints": false
     }
   ]
 }

@@ -144,6 +144,7 @@ Open **CRM > Website chat > Setup**, describe what the AI may tell visitors, and
 Campaigns, surveys and sequences use the outgoing email account under **Settings**. The links in them need `API_PUBLIC_URL` to be a public https address.
 
 - Set up SPF, DKIM and DMARC for your sending domain. Gmail and Yahoo reject bulk email without them.
+- Failure reports for addresses that do not work go to the sender address. Connect that mailbox under **CRM > Mailbox**, and Veska reads them and stops writing to those addresses.
 - Veska sends 60 emails a minute per campaign. Set `CAMPAIGN_EMAILS_PER_MINUTE` to the limit of your mail provider. Normal mailboxes such as Gmail allow only a few hundred emails a day, so use a provider made for bulk email for larger lists.
 
 ## Connecting chat channels
