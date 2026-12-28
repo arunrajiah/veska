@@ -381,13 +381,14 @@ function JournalDialog({ accounts, currency, onClose, onSaved }: { accounts: Acc
 
   return (
     <AccessibleModal open onClose={onClose} title="Journal entry">
-      <form className="space-y-4" onSubmit={(e) => {
+      <form className="p-6 max-h-[85vh] overflow-y-auto space-y-4" onSubmit={(e) => {
         e.preventDefault();
         void save('finance/journal', 'POST', {
           description, currency, posted_at: date,
           entries: lines.filter((l) => l.account).map((l) => ({ account_code: l.account, debit_amount: Number(l.debit || 0), credit_amount: Number(l.credit || 0) })),
         });
       }}>
+        <h2 className="text-lg font-semibold text-gray-900">Journal entry</h2>
         <div className="flex gap-2">
           <input aria-label="Description" required placeholder="What is this for?" className={`${field} flex-1 min-w-0`} value={description} onChange={(e) => setDescription(e.target.value)} />
           <input aria-label="Date" required type="date" className={field} value={date} onChange={(e) => setDate(e.target.value)} />
@@ -420,7 +421,8 @@ function CloseDialog({ closed, onClose, onSaved }: { closed: string | null; onCl
   const { saving, error, save } = useSave(() => onSaved(reopen ? 'The books are open again' : `Closed up to ${through}`));
   return (
     <AccessibleModal open onClose={onClose} title="Close the books">
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save('finance/books/close', 'PUT', { through: reopen ? null : through }); }}>
+      <form className="p-6 max-h-[85vh] overflow-y-auto space-y-4" onSubmit={(e) => { e.preventDefault(); void save('finance/books/close', 'PUT', { through: reopen ? null : through }); }}>
+        <h2 className="text-lg font-semibold text-gray-900">Close the books</h2>
         <p className="text-sm text-gray-600">Reports up to this day stop changing. Later corrections to older documents are posted today instead.</p>
         <input aria-label="Close up to" type="date" required disabled={reopen} className={`${field} w-full disabled:opacity-50`} value={through} onChange={(e) => setThrough(e.target.value)} />
         {closed && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} /> Open all periods again</label>}
@@ -437,7 +439,8 @@ function AccountDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
   const { saving, error, save } = useSave(onSaved);
   return (
     <AccessibleModal open onClose={onClose} title="Add account">
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save(`finance/accounts/${encodeURIComponent(code)}`, 'PUT', { name, type }); }}>
+      <form className="p-6 max-h-[85vh] overflow-y-auto space-y-4" onSubmit={(e) => { e.preventDefault(); void save(`finance/accounts/${encodeURIComponent(code)}`, 'PUT', { name, type }); }}>
+        <h2 className="text-lg font-semibold text-gray-900">Add account</h2>
         <input aria-label="Code" required inputMode="numeric" pattern="[0-9]{3,8}" title="3 to 8 digits" placeholder="Code, for example 6150" className={`${field} w-full`} value={code} onChange={(e) => setCode(e.target.value)} />
         <input aria-label="Name" required placeholder="Name, for example Train tickets" className={`${field} w-full`} value={name} onChange={(e) => setName(e.target.value)} />
         <select aria-label="Type" className={`${field} w-full capitalize`} value={type} onChange={(e) => setType(e.target.value as AccountType)}>

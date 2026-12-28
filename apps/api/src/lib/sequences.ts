@@ -166,7 +166,9 @@ export function unsubscribeUrl(contactId: string): string {
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
-const publicBase = () => (process.env['PUBLIC_API_URL'] ?? process.env['API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
+/** Where customers reach this API. API_PUBLIC_URL is the documented name, the others are older. An empty value counts as not set. */
+export const publicBase = () =>
+  (process.env['API_PUBLIC_URL'] || process.env['PUBLIC_API_URL'] || process.env['API_URL'] || 'http://localhost:3001').replace(/\/+$/, '');
 
 /** Signature binding a tracking id (and, for clicks, the target URL) so links cannot be forged into open redirects. */
 export function trackingSignature(trackingId: string, url = ''): string {

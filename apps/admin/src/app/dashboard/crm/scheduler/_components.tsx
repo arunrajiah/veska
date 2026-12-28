@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useTransition } from 'react';
 import { CalendarClock, Copy, Plus, Trash2, Video } from 'lucide-react';
+import { AccountSignIn } from '@/components/account-sign-in';
 import { apiRequest } from '@/lib/api-client';
 
 interface Page {
@@ -10,6 +11,8 @@ interface Page {
   availability: { days: number[]; startHour: number; endHour: number; timezone: string };
 }
 interface Meeting { id: string; subject: string; dueAt: string; durationMinutes?: number; contactName?: string; contactEmail?: string; metadata?: { location?: string } }
+
+interface Calendar { id: string; name: string; provider: string | null; readAt: string | null; lastError: string | null }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -25,6 +28,8 @@ async function getJson<T>(path: string, fallback: T): Promise<T> {
 export function Scheduler() {
   const [pages, setPages] = useState<Page[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [calendars, setCalendars] = useState<Calendar[]>([]);
+  const [feed, setFeed] = useState({ name: '', url: '' });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('Intro call');
   const [duration, setDuration] = useState(30);
@@ -38,8 +43,8 @@ export function Scheduler() {
   const [pending, start] = useTransition();
 
   const load = useCallback(async () => {
-    const [p, m] = await Promise.all([getJson<Page[]>('/crm-scheduler/pages', []), getJson<Meeting[]>('/crm-scheduler/meetings?days=14', [])]);
-    setPages(p); setMeetings(m);
+    const [p, m, k] = await Promise.all([getJson<Page[]>('/crm-scheduler/pages', []), getJson<Meeting[]>('/crm-scheduler/meetings?days=14', []), getJson<Calendar[]>('/crm-scheduler/calendars', [])]);
+    setPages(p); setMeetings(m); setCalendars(k);
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -129,6 +134,44 @@ export function Scheduler() {
           )}
         </section>
       </div>
+
+      <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-5">
+        <div>
+          <h2 className="text-sm font-semibold text-gray-900">Your calendars</h2>
+          <p className="text-sm text-gray-500">Times when you are busy there are not offered on your booking pages. Veska keeps only the times, not what the events are.</p>
+        </div>
+        {calendars.length > 0 && (
+          <ul className="divide-y divide-gray-100">
+            {calendars.map((k) => (
+              <li key={k.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-gray-900">{k.name}</p>
+                  <p className="text-xs text-gray-500">{k.readAt ? `Last read ${new Date(k.readAt).toLocaleString()}` : 'Not read yet'}{k.provider && ' · new bookings are added to it'}</p>
+                  {k.lastError && <p className="text-xs text-red-600">{k.lastError}{k.readAt && ' The last known times still count.'}</p>}
+                </div>
+                <span className="flex shrink-0 gap-1">
+                  <button disabled={pending} onClick={() => call(() => apiRequest(`/crm-scheduler/calendars/${k.id}/refresh`, { method: 'POST' }), 'Calendar read')} className="rounded border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50">Read now</button>
+                  <button disabled={pending} aria-label={`Disconnect ${k.name}`} onClick={() => call(() => apiRequest(`/crm-scheduler/calendars/${k.id}`, { method: 'DELETE' }), 'Calendar disconnected')} className="rounded p-1.5 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <AccountSignIn calendar />
+        <form className="flex flex-wrap items-end gap-2 text-sm text-gray-600" onSubmit={(e) => {
+          e.preventDefault();
+          call(async () => {
+            const r = await apiRequest('/crm-scheduler/calendars', { method: 'POST', body: JSON.stringify({ ...feed, timezone: tz }) });
+            if (r.ok) setFeed({ name: '', url: '' });
+            return r;
+          }, 'Calendar connected');
+        }}>
+          <label>Name<input value={feed.name} placeholder="Work" onChange={(e) => setFeed({ ...feed, name: e.target.value })} className="mt-1 block w-32 rounded border border-gray-300 px-2 py-1.5" /></label>
+          <label className="min-w-0 flex-1">Private calendar address (iCal)<input required type="password" autoComplete="off" value={feed.url} placeholder="https://calendar.google.com/calendar/ical/..." onChange={(e) => setFeed({ ...feed, url: e.target.value })} className="mt-1 block w-full rounded border border-gray-300 px-2 py-1.5" /></label>
+          <button disabled={pending || !feed.url} className="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white disabled:opacity-50">Connect</button>
+        </form>
+        <p className="text-xs text-gray-500">Works with Google, Outlook, iCloud and most other calendars. In Google Calendar it is under Settings, your calendar, Secret address in iCal format. Google updates that address with some delay, so signing in is more exact.</p>
+      </section>
     </div>
   );
 }

@@ -86,7 +86,7 @@ const DATA_RULE =
 
 // ── LLM plumbing ──────────────────────────────────────────────
 
-function parseJson<T>(text: string): T | null {
+export function parseJson<T>(text: string): T | null {
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
@@ -98,7 +98,7 @@ function parseJson<T>(text: string): T | null {
   }
 }
 
-async function complete(
+export async function complete(
   tenantId: string,
   feature: string,
   system: string,

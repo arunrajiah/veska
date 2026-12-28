@@ -52,7 +52,7 @@ export const newWebhookKey = () => randomBytes(24).toString('hex');
 export const sealCredentials = (c: Credentials) => encryptSecret(JSON.stringify(c));
 
 export function apiPublicUrl(): string {
-  return (process.env['API_PUBLIC_URL'] ?? process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
+  return (process.env['API_PUBLIC_URL'] || process.env['NEXT_PUBLIC_API_URL'] || 'http://localhost:3001').replace(/\/+$/, '');
 }
 export const webhookUrl = (key: string) => `${apiPublicUrl()}/hooks/channels/${key}`;
 

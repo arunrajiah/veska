@@ -11,6 +11,7 @@ import { handleRouteError } from '../lib/api-error.js';
 import { encryptSecret } from '../lib/secrets.js';
 import { emailHtml } from '../lib/sequences.js';
 import { PROVIDERS, accountOf, logEmail, mailError, sendFromAccount, syncDueMailboxes, verifyAccount, type MailAccount } from '../lib/mailbox.js';
+import { dropIfUnused } from '../lib/connections.js';
 import { sendEmail } from '../workers/email-worker.js';
 
 type Vars = { Variables: TenantContext & Partial<SessionContext> };
@@ -39,7 +40,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 /** The signed-in user, from the session. The identity header is client-supplied, so it is only a fallback for tests. */
 const me = (c: C) => c.get('session')?.userId ?? c.get('tenantCtx').identityId;
 
-const PUBLIC = sql`id, email, "displayName", "imapHost", "imapPort", "smtpHost", "smtpPort", username, active, "lastSyncAt", "lastError", synced, "createdAt"`;
+const PUBLIC = sql`id, "connectionId" IS NOT NULL AS "signedIn", email, "displayName", "imapHost", "imapPort", "smtpHost", "smtpPort", username, active, "lastSyncAt", "lastError", synced, "createdAt"`;
 
 async function mine(c: C, id: string) {
   return rowsOf(await sharedDb.execute(sql`
@@ -96,9 +97,10 @@ crmMailboxRouter.patch('/:id', wrap('PATCH /crm-mailbox/:id', async (c) => {
   if (!box) return c.json({ error: 'Not found' }, 404);
   const b = await body(c);
   const password = text(b['password']);
+  if (password && box['connectionId']) return c.json({ error: 'This mailbox uses a sign-in. Sign in again instead.' }, 409);
   if (password) {
     try {
-      await verifyAccount({ ...accountOf({ ...box, passEncrypted: encryptSecret(password) }) });
+      await verifyAccount(await accountOf({ ...box, passEncrypted: encryptSecret(password) }));
     } catch (err) {
       return c.json({ error: mailError(err) }, 422);
     }
@@ -118,6 +120,7 @@ crmMailboxRouter.delete('/:id', wrap('DELETE /crm-mailbox/:id', async (c) => {
   const box = await mine(c, c.req.param('id')!);
   if (!box) return c.json({ error: 'Not found' }, 404);
   await sharedDb.execute(sql`DELETE FROM "crmMailboxes" WHERE id = ${String(box['id'])}`);
+  await dropIfUnused(box['connectionId'] as string | null);
   return c.json({ ok: true });
 }));
 
@@ -175,9 +178,9 @@ crmMailboxRouter.post('/send', wrap('POST /crm-mailbox/send', async (c) => {
   let messageId: string;
   if (box) {
     try {
-      messageId = await sendFromAccount(accountOf(box), { to, subject, text: message, html, references });
+      messageId = await sendFromAccount(await accountOf(box, 'send'), { to, subject, text: message, html, references });
     } catch (err) {
-      return c.json({ error: `Email not sent. ${mailError(err)}` }, 502);
+      return c.json({ error: `Email not sent. ${mailError(err, !!box['connectionId'])}` }, 502);
     }
   } else {
     const delivery = await sendEmail(tenantId, to, subject, html, 'crm.direct_email');

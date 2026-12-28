@@ -159,6 +159,21 @@ export const AGENT_TOOLS: AgentTool[] = [
     call: () => ({ method: 'GET', path: '/finance/statements/receivables' }),
   },
   {
+    name: 'bank_status',
+    description: 'Bank accounts with their balance, how many statement lines still need review, and why the bank and the books differ.',
+    properties: {},
+    route: ['GET', '/finance/bank'],
+    call: () => ({ method: 'GET', path: '/finance/bank' }),
+  },
+  {
+    name: 'list_bank_lines',
+    description: 'Bank statement lines of one account from bank_status, with what each one most likely is.',
+    properties: { bankAccountId: text, status: { type: 'string', enum: ['new', 'settled', 'ignored'] }, q: { ...text, description: 'Words in the description' }, limit },
+    required: ['bankAccountId'],
+    route: ['GET', '/finance/bank/x/lines'],
+    call: (i) => ({ method: 'GET', path: `/finance/bank/${id(i['bankAccountId'])}/lines`, query: { ...pick(i, 'status', 'q'), limit: i['limit'] ?? 10 } }),
+  },
+  {
     name: 'list_tickets',
     description: 'Customer support tickets.',
     properties: {
@@ -373,6 +388,15 @@ export const AGENT_TOOLS: AgentTool[] = [
     route: ['PATCH', '/finance/invoices/x/send'],
     call: (i) => ({ method: 'PATCH', path: `/finance/invoices/${id(i['invoiceId'])}/send`, body: {} }),
     confirm: (i) => `Send invoice ${String(i['invoiceId'])} to the customer`,
+  },
+  {
+    name: 'accept_bank_matches',
+    description: 'Accept every clear match on a bank account from bank_status: marks the matching invoices, bills and expenses as paid.',
+    properties: { bankAccountId: text },
+    required: ['bankAccountId'],
+    route: ['POST', '/finance/bank/x/accept'],
+    call: (i) => ({ method: 'POST', path: `/finance/bank/${id(i['bankAccountId'])}/accept`, body: {} }),
+    confirm: () => 'Accept all clear bank matches and mark those invoices, bills and expenses as paid',
   },
   {
     name: 'decide_approval',

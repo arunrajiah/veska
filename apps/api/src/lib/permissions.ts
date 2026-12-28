@@ -78,6 +78,8 @@ export const ROUTE_POLICY: Rule[] = [
   { prefix: '/crm-scheduler', write: 'crm:write' },
   { prefix: '/crm-ai', write: 'crm:write' },
   { prefix: '/crm-mailbox', write: 'crm:write' },
+  // Mail and calendar sign-in, used by the two pages above.
+  { prefix: '/connections', write: 'crm:write' },
   { prefix: '/crm-quota', write: 'crm:write' },
   { prefix: '/support', write: 'support:write' },
   { prefix: '/inventory', write: 'inventory:write' },

@@ -22,6 +22,8 @@ export interface Payment {
   amount?: number;
   date: string;
   method?: string;
+  /** Set when it was matched from a bank statement, so that the match can be undone. */
+  bankLineId?: string;
 }
 
 /** Adds a payment. The invoice becomes paid once nothing is owed; until then it stays open. */
@@ -46,7 +48,22 @@ export function applyPayment(d: Data, p: Payment): { data: Data; paid: number } 
       payment_date: p.date,
       ...(p.method ? { payment_method: p.method } : {}),
       ...(done ? { paid_at: new Date().toISOString() } : {}),
-      payments: [...payments, { amount: amount / 100, date: p.date, ...(p.method ? { method: p.method } : {}) }],
+      payments: [...payments, { amount: amount / 100, date: p.date, ...(p.method ? { method: p.method } : {}), ...(p.bankLineId ? { bankLineId: p.bankLineId } : {}) }],
     },
   };
+}
+
+/** Takes back the payment that a bank line made. `status` is what the invoice was before it. */
+export function removeBankPayment(d: Data, bankLineId: string, status: string): Data | null {
+  const payments = (Array.isArray(d['payments']) ? d['payments'] : []) as Array<Data>;
+  const gone = payments.find((p) => p['bankLineId'] === bankLineId);
+  if (!gone) return null;
+  const left = payments.filter((p) => p !== gone);
+  const paid = paidCents(d) - (cents(gone['amount']) ?? 0);
+  const next: Data = { ...d, amount_paid: paid / 100, payments: left, status: d['status'] === 'paid' ? status : d['status'] };
+  delete next['paid_at'];
+  const last = left[left.length - 1];
+  if (last) next['payment_date'] = last['date'];
+  else { delete next['payment_date']; delete next['payment_method']; }
+  return next;
 }

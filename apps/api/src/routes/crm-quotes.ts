@@ -12,7 +12,7 @@ import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
 import { computeQuote, validateQuoteItems, formatMoney, resolveUnitPrice, type QuoteItemInput, type PriceList, type PriceListItem } from '../lib/quotes.js';
 import { quotePdf } from '../lib/quote-pdf.js';
-import { emailHtml } from '../lib/sequences.js';
+import { emailHtml, publicBase } from '../lib/sequences.js';
 import { sendEmail } from '../workers/email-worker.js';
 
 export const crmQuotesRouter = new Hono<{ Variables: TenantContext }>();
@@ -40,7 +40,6 @@ async function body(c: Context): Promise<Row> {
   }
 }
 
-const publicBase = () => (process.env['PUBLIC_API_URL'] ?? process.env['API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
 export const quotePublicUrl = (token: string) => `${publicBase()}/forms/q/${token}`;
 
 async function triggerWorkflow(tenantId: string, workflowName: string, context: Row) {

@@ -116,7 +116,7 @@ Migration `0039_crm_mailbox_quotas.sql`. UI: **CRM > Mailbox**, the AI assistant
 **Outgoing email now works.** `nodemailer` was imported but never installed, so every email was logged as `skipped`, including sequence steps, quotes, booking confirmations and digests. Saving an SMTP password also failed unless `SETTINGS_ENCRYPTION_KEY` was set, and the portal-invite and invoice-reminder workers listened on queues that never receive jobs. All three are fixed.
 
 **Two-way mailbox sync** (`/api/v1/crm-mailbox`).
-- Each user connects their own mailbox over IMAP and SMTP with an app password. Presets: Gmail, iCloud, Yahoo, Zoho and Fastmail, plus custom servers. Microsoft 365 and Outlook.com need OAuth and are not supported yet.
+- Each user connects their own mailbox over IMAP and SMTP with an app password. Presets: Gmail, iCloud, Yahoo, Zoho and Fastmail, plus custom servers. Gmail, Microsoft 365 and Outlook.com can also be connected by signing in (see below).
 - Inbox and Sent are read every 5 minutes, starting with the last 30 days. Only messages with a known contact are stored.
 - A reply joins its thread's deal, or the contact's only open deal. It stops reply-sensitive sequences; an out-of-office message does not.
 - Messages are never logged twice. Failed mailboxes retry with increasing delays of up to 6 hours and show the reason in the UI.
@@ -128,6 +128,22 @@ Migration `0039_crm_mailbox_quotas.sql`. UI: **CRM > Mailbox**, the AI assistant
 **Forecast categories and quotas** (`/api/v1/crm-quota`).
 - A rep can mark a deal commit, best case, pipeline or omitted. Otherwise the category follows the win probability.
 - Quotas are set per user or for the whole team, by month or quarter. Attainment converts currencies with the tenant's exchange rates and says how many deals it could not convert. The daily digest includes this month's attainment.
+
+## Shipped: bank statements, calendar sync, Google and Microsoft sign-in
+
+Migration `0042_bank_connections.sql`. UI: **Finance > Bank**, **CRM > Scheduler**, **CRM > Mailbox**.
+
+**Bank statements** (`/api/v1/finance/bank`).
+- Import CSV, OFX, QFX or CAMT.053. Columns and date order are detected and can be corrected. Importing the same or an overlapping file adds nothing twice.
+- Each line is compared with open invoices, bills, approved expenses and payments already in the books. Clear matches are accepted in one click. One line can cover several documents, a part payment, or a payout less its fee.
+- Rules book recurring lines to an account. The AI suggests accounts for the rest and never books by itself.
+- Every match can be undone. The page explains any difference between the bank and the books.
+- All bank accounts in one currency share the ledger's cash account. Ignore both lines of a transfer between two of them.
+- AI tools: `bank_status`, `list_bank_lines`, `accept_bank_matches` (asks for confirmation).
+
+**Calendar sync for the scheduler.** Busy times from Google, Microsoft or any private iCal address block booking slots. New bookings are added to calendars connected by sign-in. Only times are stored, never event details.
+
+**Google and Microsoft sign-in** (`/api/v1/connections`) for mailboxes and calendars. Tokens are stored encrypted. Setup is in SELF_HOSTING.md. Tested with stand-ins for both services, not yet with real accounts.
 
 ## Platform core (repaired 2026-12-28)
 
@@ -143,12 +159,10 @@ Migration `0039_crm_mailbox_quotas.sql`. UI: **CRM > Mailbox**, the AI assistant
 
 ## Remaining platform gaps
 
-1. **Plugins against live accounts.** The plugins are tested with stand-ins for the other services. Try each one with a real test account before relying on it.
-2. **Bank feeds.** Payments are recorded by hand, by Stripe or by a plugin. Bank statements cannot be imported and matched yet.
+1. **Plugins and sign-in against live accounts.** The plugins and the Google and Microsoft sign-in are tested with stand-ins for the other services. Try each one with a real test account before relying on it.
+2. **Direct bank connections.** Statements are imported as files. Fetching them from the bank needs a paid provider.
 3. **Marketplace app.** `apps/marketplace` still shows sample listings.
 
 ## Next CRM features
 
-1. **Calendar sync for the scheduler**: read Google Calendar busy times so personal events also block slots.
-2. **Microsoft 365 and Google sign-in (OAuth) for mailboxes.**
-3. **Calling**: click to call, call logging and recording transcripts through a telephony plugin (meeting-notes extraction already handles the transcript).
+1. **Calling**: click to call, call logging and recording transcripts through a telephony plugin (meeting-notes extraction already handles the transcript).

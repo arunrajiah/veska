@@ -10,7 +10,7 @@ import { PluginManifestSchema, type EntityQuery, type PluginManifest } from '@ve
 import { BUNDLED } from '../plugins/bundled.generated.js';
 import { sharedAuditService, sharedDb, sharedQueueService } from '../shared.js';
 import { apiPublicUrl } from './channels.js';
-import { MAX_ATTEMPTS, allows, eventNames, hostAllowed, readState, retryDelay, signState } from './plugin-rules.js';
+import { MAX_ATTEMPTS, allows, eventNames, hostAllowed, readState, retryDelay, signState, redirectUri } from './plugin-rules.js';
 import { safeFetch } from './safe-fetch.js';
 import { decryptSecret, encryptSecret } from './secrets.js';
 
@@ -202,7 +202,7 @@ const stateSecret = () => {
   if (!s) throw new PluginError('Set MAGIC_LINK_SECRET first');
   return s;
 };
-export const redirectUri = () => `${(process.env['ADMIN_BASE_URL'] ?? process.env['ADMIN_URL'] ?? 'http://localhost:3000').replace(/\/+$/, '')}/oauth/callback`;
+export { redirectUri };
 
 export async function signInUrl(tenantId: string, userId: string, pluginId: string): Promise<string> {
   const i = await mustInstall(tenantId, pluginId);

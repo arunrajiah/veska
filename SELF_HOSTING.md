@@ -88,6 +88,8 @@ See [.env.example](.env.example) for the full list with descriptions. Minimum re
 | `SETTINGS_ENCRYPTION_KEY` | 32 random characters that encrypt saved mail and chat credentials. Keep it: changing it makes them unreadable |
 | `API_PUBLIC_URL` | Public https address of the API. Needed for WhatsApp, Telegram, inbound email and Slack and plugin webhooks |
 | `ADMIN_BASE_URL` | Address people open the admin at. Used in emails and as the return address when a plugin signs in (`<address>/oauth/callback`). Default `http://localhost:3000` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Sign-in with Google for mailboxes and calendars |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | Optional. Sign-in with Microsoft for mailboxes and calendars |
 | `ALLOW_CUSTOM_PLUGINS` | `true` lets admins upload plugins that are not part of Veska. Only for code you trust fully |
 
 ## First login and inviting people
@@ -103,6 +105,20 @@ Invitations and password resets are sent by email, so save your SMTP details und
 ## Connecting plugins
 
 Open **Plugins**, add one and follow the steps shown. Stripe and Shopify need the webhook address on that page. Xero, QuickBooks and Google Calendar need an app in their developer pages with the redirect address shown there.
+
+## Google and Microsoft sign-in
+
+This lets people connect their own mailbox (**CRM > Mailbox**) and calendar (**CRM > Scheduler**) by signing in. Without it, mailboxes that accept app passwords and private calendar addresses (iCal) still work. Outlook.com and Microsoft 365 mailboxes need it.
+
+The redirect address for both is `<ADMIN_BASE_URL>/oauth/callback`. Restart the API after setting the variables.
+
+**Google.** In the Google Cloud console, create a project, enable the Google Calendar API and create an OAuth client of type *Web application*. Add these scopes to the consent screen: `https://mail.google.com/`, `calendar.events` and `calendar.freebusy`. Reading mail is a restricted scope: if everyone is in your Google Workspace, set the audience to *Internal*. Otherwise Google asks for a review, and until then only the test users you list can connect and have to sign in again every 7 days.
+
+**Microsoft.** In the Entra admin center, register an app with a *Web* redirect address and create a client secret. Add these delegated permissions: `IMAP.AccessAsUser.All` (Office 365 Exchange Online), and `Mail.Send` and `Calendars.ReadWrite` (Microsoft Graph). IMAP must be allowed for the mailbox. Secrets expire, so note the date.
+
+## Importing bank statements
+
+Open **Finance > Bank**, add an account with its balance on the first day you want to import, and upload a CSV, OFX, QFX or CAMT.053 file. The opening balance is posted against Owner's equity if the books show something else for that day.
 
 ## Connecting chat channels
 

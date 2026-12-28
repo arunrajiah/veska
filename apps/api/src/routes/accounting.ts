@@ -6,6 +6,7 @@ import type { TenantContext } from '../middleware/tenant-context.js';
 import {
   STANDARD_ACCOUNTS, balanceSheet, balances, closedThrough, journalProblem, listAccounts, postJournal, profitAndLoss, type Balance,
 } from '../lib/ledger.js';
+import { bankRouter } from './bank.js';
 
 type Row = Record<string, unknown>;
 const rowsOf = (r: unknown): Row[] => (r as { rows?: Row[] }).rows ?? (r as Row[]) ?? [];
@@ -15,6 +16,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** Mounted under /finance, which needs invoices:read to look and invoices:write to post. */
 export const accountingRouter = new Hono<{ Variables: TenantContext }>();
+accountingRouter.route('/bank', bankRouter);
 
 // Amounts leave the API in currency units, like everywhere else.
 const units = (list: Balance[]) => list.map((b) => ({ ...b, debits: b.debits / 100, credits: b.credits / 100, balance: b.balance / 100 }));
@@ -255,6 +257,10 @@ accountingRouter.post('/journal/:id/reverse', async (c) => {
   const first = rows[0];
   if (!first) return c.json({ error: 'Journal not found' }, 404);
   if (first['source'] !== 'manual') return c.json({ error: 'This entry follows a document. Change or void the document instead.' }, 409);
+  const [onBank] = rowsOf(await db.execute(sql`
+    SELECT 1 FROM "bankMatches" m JOIN "ledgerEntries" e ON e.id = m."entryId" WHERE e."tenantId"::text = ${tenantId} AND e."journalId"::text = ${journalId} LIMIT 1
+  `));
+  if (onBank) return c.json({ error: 'This entry belongs to a bank line. Undo it on the Bank page instead.' }, 409);
   const marker = `Reversal of ${journalId}`;
   const [done] = rowsOf(await db.execute(sql`SELECT 1 FROM "ledgerEntries" WHERE "tenantId"::text = ${tenantId} AND description = ${marker} LIMIT 1`));
   if (done) return c.json({ error: 'This journal has already been reversed' }, 409);

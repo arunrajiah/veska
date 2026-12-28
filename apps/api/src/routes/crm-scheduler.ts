@@ -11,7 +11,10 @@ import { sharedDb, sharedQueueService } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
 import { computeSlots, isBookable, icsEvent, type BookingRules, type Busy } from '../lib/scheduling.js';
-import { normalizeWindow, trackingSignature, verifyTracking } from '../lib/sequences.js';
+import { normalizeWindow, publicBase, trackingSignature, verifyTracking } from '../lib/sequences.js';
+import { addToCalendars, calendarBusy, feedAddress, readCalendar, refreshCalendar } from '../lib/calendars.js';
+import { dropIfUnused } from '../lib/connections.js';
+import { encryptSecret } from '../lib/secrets.js';
 import { sendEmail } from '../workers/email-worker.js';
 
 export const crmSchedulerRouter = new Hono<{ Variables: TenantContext }>();
@@ -21,7 +24,6 @@ type Row = Record<string, unknown>;
 type C = Context<{ Variables: TenantContext }>;
 const rowsOf = (r: unknown): Row[] => ((r as { rows?: Row[] }).rows ?? (r as Row[])) ?? [];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const publicBase = () => (process.env['PUBLIC_API_URL'] ?? process.env['API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
 export const bookingUrl = (key: string) => `${publicBase()}/forms/book/${key}`;
 
 const wrap = (label: string, fn: (c: C) => Promise<Response>) => async (c: C) => {
@@ -49,17 +51,20 @@ const rulesOf = (p: Row): BookingRules => ({
   maxDaysAhead: Number(p['maxDaysAhead']),
 });
 
-/** Owner's upcoming meetings as busy intervals. */
+/** The owner's CRM meetings and what their connected calendars say, as busy intervals. */
 async function busyFor(tenantId: string, ownerId: string, horizonDays: number): Promise<Busy[]> {
-  const rows = rowsOf(await sharedDb.execute(sql`
-    SELECT "dueAt", COALESCE("durationMinutes", 30) AS minutes FROM "crmActivities"
-    WHERE "tenantId" = ${tenantId} AND "ownerId" = ${ownerId} AND type = 'meeting' AND "completedAt" IS NULL
-      AND "dueAt" BETWEEN now() - interval '1 day' AND now() + make_interval(days => ${horizonDays + 1}::int)
-  `));
-  return rows.map((r) => {
+  const [meetings, external] = await Promise.all([
+    sharedDb.execute(sql`
+      SELECT "dueAt", COALESCE("durationMinutes", 30) AS minutes FROM "crmActivities"
+      WHERE "tenantId" = ${tenantId} AND "ownerId" = ${ownerId} AND type = 'meeting' AND "completedAt" IS NULL
+        AND "dueAt" BETWEEN now() - interval '1 day' AND now() + make_interval(days => ${horizonDays + 1}::int)
+    `),
+    calendarBusy(tenantId, ownerId, 60),
+  ]);
+  return [...rowsOf(meetings).map((r) => {
     const start = new Date(r['dueAt'] as string);
     return { start, end: new Date(start.getTime() + Number(r['minutes']) * 60_000) };
-  });
+  }), ...external];
 }
 
 // ── Booking pages (session) ───────────────────────────────────
@@ -133,6 +138,61 @@ crmSchedulerRouter.get('/pages/:id/slots', wrap('GET /crm-scheduler/pages/:id/sl
   if (!p) return c.json({ error: 'Not found' }, 404);
   const busy = await busyFor(tenantId, String(p['ownerId']), Number(p['maxDaysAhead']));
   return c.json(computeSlots(rulesOf(p), busy).map((d) => d.toISOString()));
+}));
+
+// ── Calendars that block slots (each person manages their own) ──
+
+const CALENDAR = sql`k.id, k.name, k.timezone, k."readAt", k."lastError", u.provider, u.email, jsonb_array_length(k.busy) AS periods`;
+const myCalendars = (c: C, more = sql``) => sharedDb.execute(sql`
+  SELECT ${CALENDAR} FROM "crmCalendars" k LEFT JOIN "userConnections" u ON u.id = k."connectionId"
+  WHERE k."tenantId" = ${c.get('tenantCtx').tenantId} AND k."ownerId" = ${c.get('tenantCtx').identityId} ${more} ORDER BY k."createdAt"
+`);
+
+crmSchedulerRouter.get('/calendars', wrap('GET /crm-scheduler/calendars', async (c) => c.json(rowsOf(await myCalendars(c)))));
+
+crmSchedulerRouter.post('/calendars', wrap('POST /crm-scheduler/calendars', async (c) => {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  const b = await body(c);
+  const address = feedAddress(String(b['url'] ?? ''));
+  if (!address) return c.json({ error: 'Paste the private calendar address. It starts with https:// or webcal://' }, 400);
+  const count = Number(rowsOf(await sharedDb.execute(sql`SELECT count(*)::int AS n FROM "crmCalendars" WHERE "tenantId" = ${tenantId} AND "ownerId" = ${identityId}`))[0]?.['n'] ?? 0);
+  if (count >= 10) return c.json({ error: 'You can connect up to 10 calendars' }, 409);
+  const timezone = normalizeWindow({ timezone: b['timezone'] }).timezone;
+  const feedUrl = encryptSecret(address);
+  let busy;
+  try {
+    busy = await readCalendar({ feedUrl, timezone });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : 'This calendar could not be read' }, 422);
+  }
+  const id = String(rowsOf(await sharedDb.execute(sql`
+    INSERT INTO "crmCalendars" ("tenantId", "ownerId", name, "feedUrl", timezone, busy, "readAt", "triedAt")
+    VALUES (${tenantId}, ${identityId}, ${String(b['name'] ?? '').trim().slice(0, 100) || new URL(address).hostname}, ${feedUrl}, ${timezone}, ${JSON.stringify(busy)}::jsonb, now(), now())
+    RETURNING id
+  `))[0]!['id']);
+  return c.json(rowsOf(await myCalendars(c, sql`AND k.id = ${id}`))[0], 201);
+}));
+
+crmSchedulerRouter.post('/calendars/:id/refresh', wrap('POST /crm-scheduler/calendars/:id/refresh', async (c) => {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  const k = rowsOf(await sharedDb.execute(sql`
+    SELECT k.*, u.provider FROM "crmCalendars" k LEFT JOIN "userConnections" u ON u.id = k."connectionId"
+    WHERE k.id = ${c.req.param('id')!} AND k."tenantId" = ${tenantId} AND k."ownerId" = ${identityId}
+  `))[0];
+  if (!k) return c.json({ error: 'Not found' }, 404);
+  await refreshCalendar(k);
+  const after = rowsOf(await myCalendars(c, sql`AND k.id = ${String(k['id'])}`))[0]!;
+  return after['lastError'] ? c.json({ error: after['lastError'] }, 502) : c.json(after);
+}));
+
+crmSchedulerRouter.delete('/calendars/:id', wrap('DELETE /crm-scheduler/calendars/:id', async (c) => {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  const row = rowsOf(await sharedDb.execute(sql`
+    DELETE FROM "crmCalendars" WHERE id = ${c.req.param('id')!} AND "tenantId" = ${tenantId} AND "ownerId" = ${identityId} RETURNING "connectionId"
+  `))[0];
+  if (!row) return c.json({ error: 'Not found' }, 404);
+  await dropIfUnused(row['connectionId'] as string | null);
+  return c.json({ ok: true });
 }));
 
 // Upcoming meetings for the calendar view.
@@ -229,6 +289,8 @@ export async function book(
   const dur = Number(p['durationMinutes']);
   const end = new Date(start.getTime() + dur * 60_000);
   const email = input.email.toLowerCase();
+  // Asked before the transaction, so a slow calendar never holds the lock.
+  const external = await calendarBusy(tenantId, ownerId, 10);
 
   const result = await sharedDb.transaction(async (tx): Promise<{ error: string } | { contactId: string; meetingId: string }> => {
     const t = tx as unknown as typeof sharedDb;
@@ -242,7 +304,7 @@ export async function book(
       const s = new Date(r['dueAt'] as string);
       return { start: s, end: new Date(s.getTime() + Number(r['minutes']) * 60_000) };
     });
-    if (!isBookable(rulesOf(p), busy, start)) return { error: 'That time is no longer available. Please pick another.' };
+    if (!isBookable(rulesOf(p), [...busy, ...external], start)) return { error: 'That time is no longer available. Please pick another.' };
 
     let contact = rowsOf(await t.execute(sql`
       SELECT id FROM "crmContacts" WHERE "tenantId" = ${tenantId} AND lower(email) = ${email} ORDER BY "updatedAt" DESC LIMIT 1
@@ -278,6 +340,10 @@ export async function book(
   await sendEmail(tenantId, email, `Confirmed: ${String(p['name'])}`,
     `<p>Hi ${esc(input.name.split(/\s+/)[0])},</p><p>Your meeting <strong>${esc(p['name'])}</strong> is booked for <strong>${esc(when)}</strong>${p['location'] ? ` at ${esc(p['location'])}` : ''}.</p><p><a href="${esc(ics)}">Add to your calendar</a></p>`,
     'crm.booking_confirmed').catch(() => undefined);
+  void addToCalendars(tenantId, ownerId, {
+    id: result.meetingId, subject: `${String(p['name'])} with ${input.name}`, location: (p['location'] as string | null) ?? null, start, end,
+    description: [`${input.name} <${email}>`, input.phone, input.notes].filter(Boolean).join('\n'),
+  }).catch((err: unknown) => console.warn('[Scheduler] could not add the meeting to the calendar:', err instanceof Error ? err.message : err));
   try {
     await (sharedQueueService.enqueue as (n: string, payload: Row) => Promise<unknown>)('workflow.trigger', {
       tenantId, workflowName: 'meeting_booked', context: { ...result, bookingPageId: p['id'], start: start.toISOString() },

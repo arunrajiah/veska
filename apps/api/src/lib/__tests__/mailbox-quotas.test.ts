@@ -28,6 +28,7 @@ describe('mail parsing', () => {
 
   it('explains login failures', () => {
     expect(mailError({ authenticationFailed: true })).toMatch(/app password/);
+    expect(mailError({ authenticationFailed: true }, true)).toMatch(/Sign in again/);
     expect(mailError({ code: 'ENOTFOUND' })).toMatch(/not found/);
   });
 

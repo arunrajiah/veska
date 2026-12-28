@@ -8,6 +8,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { sharedDb } from '../shared.js';
+import { ConnectionError, accessToken, type Provider } from './connections.js';
 import { decryptSecret } from './secrets.js';
 import { stopSequencesOnReply } from './sequence-runner.js';
 import { VESKA_HEADER } from '../workers/email-worker.js';
@@ -30,6 +31,10 @@ export interface MailAccount {
   smtpPort: number;
   username: string;
   password: string;
+  /** Set instead of a password when the person signed in with Google or Microsoft. */
+  accessToken?: string;
+  /** Microsoft only: sends through Graph, since SMTP is off for most companies. */
+  graphToken?: string;
 }
 
 export const PROVIDERS = {
@@ -82,6 +87,8 @@ export function isAutoReply(h: Record<string, string>): boolean {
   return (!!auto && auto !== 'no') || !!h['x-autoreply'] || !!h['x-autorespond'] || /^(bulk|auto_reply|junk)$/i.test(h['precedence'] ?? '');
 }
 
+const imapAuth = (a: MailAccount) => (a.accessToken ? { user: a.username, accessToken: a.accessToken } : { user: a.username, pass: a.password });
+
 export async function openImap(a: MailAccount): Promise<MailSource> {
   const client = new ImapFlow({
     host: a.imapHost,
@@ -89,7 +96,7 @@ export async function openImap(a: MailAccount): Promise<MailSource> {
     secure: a.imapPort === 993,
     // Never send the password in clear text, except to a server on this machine.
     ...(a.imapPort === 993 || isLoopback(a.imapHost) ? {} : { doSTARTTLS: true }),
-    auth: { user: a.username, pass: a.password },
+    auth: imapAuth(a),
     logger: false,
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
@@ -254,7 +261,7 @@ export async function syncMailbox(box: Row, source: MailSource, now = new Date()
   return logged;
 }
 
-export const accountOf = (box: Row): MailAccount => ({
+const passwordAccount = (box: Row): MailAccount => ({
   email: String(box['email']),
   displayName: (box['displayName'] as string | null) ?? null,
   imapHost: String(box['imapHost']),
@@ -262,12 +269,29 @@ export const accountOf = (box: Row): MailAccount => ({
   smtpHost: String(box['smtpHost']),
   smtpPort: Number(box['smtpPort']),
   username: String(box['username']),
-  password: decryptSecret(String(box['passEncrypted'])),
+  password: box['passEncrypted'] ? decryptSecret(String(box['passEncrypted'])) : '',
 });
 
+/** Servers used after signing in with Google or Microsoft. */
+export const SIGN_IN_HOSTS: Record<Provider, { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }> = {
+  google: { imapHost: 'imap.gmail.com', imapPort: 993, smtpHost: 'smtp.gmail.com', smtpPort: 465 },
+  microsoft: { imapHost: 'outlook.office365.com', imapPort: 993, smtpHost: 'smtp.office365.com', smtpPort: 587 },
+};
+
+/** What is needed to reach a mailbox now, with a fresh token when the person signed in. */
+export async function accountOf(box: Row, purpose: 'read' | 'send' = 'read'): Promise<MailAccount> {
+  const id = box['connectionId'] as string | null | undefined;
+  if (!id) return passwordAccount(box);
+  const a = { ...passwordAccount({ ...box, passEncrypted: null }) };
+  if (a.imapHost === SIGN_IN_HOSTS.google.imapHost) return { ...a, accessToken: await accessToken(id, 'google') };
+  return purpose === 'send' ? { ...a, graphToken: await accessToken(id, 'graph') } : { ...a, accessToken: await accessToken(id, 'imap') };
+}
+
 /** A readable reason for a mail server failure. */
-export function mailError(err: unknown): string {
+export function mailError(err: unknown, signedIn = false): string {
+  if (err instanceof ConnectionError) return err.message;
   const e = err as { authenticationFailed?: boolean; code?: string; responseText?: string; message?: string };
+  if (signedIn && (e?.authenticationFailed || e?.code === 'EAUTH')) return 'The mail server refused the sign-in. Sign in again, and check that IMAP is allowed for this mailbox.';
   if (e?.authenticationFailed || e?.code === 'EAUTH') return 'The mail server rejected the username or password. Most providers need an app password here.';
   if (e?.code === 'ENOTFOUND' || e?.code === 'EDNS') return 'Mail server not found. Check the host name.';
   if (['ECONNREFUSED', 'ETIMEDOUT', 'CONNECT_TIMEOUT', 'ESOCKET', 'ECONNECTION'].includes(e?.code ?? '')) return 'Could not connect to the mail server. Check the host and port.';
@@ -293,7 +317,7 @@ export async function syncDueMailboxes(opts: { mailboxId?: string; limit?: numbe
     const id = String(box['id']);
     let source: MailSource | undefined;
     try {
-      source = await connect(accountOf(box));
+      source = await connect(await accountOf(box));
       const n = await syncMailbox(box, source);
       result.synced++;
       result.logged += n;
@@ -304,7 +328,7 @@ export async function syncDueMailboxes(opts: { mailboxId?: string; limit?: numbe
     } catch (err) {
       result.failed++;
       await sharedDb.execute(sql`
-        UPDATE "crmMailboxes" SET "lastError" = ${mailError(err)}, failures = failures + 1,
+        UPDATE "crmMailboxes" SET "lastError" = ${mailError(err, !!box['connectionId'])}, failures = failures + 1,
           "nextSyncAt" = now() + make_interval(mins => LEAST(360, ${SYNC_INTERVAL_MIN} * power(2, LEAST(failures, 7)))::int) WHERE id = ${id}
       `);
     } finally {
@@ -322,7 +346,7 @@ const smtp = (a: MailAccount) => nodemailer.createTransport({
   port: a.smtpPort,
   secure: a.smtpPort === 465,
   requireTLS: a.smtpPort !== 465 && !isLoopback(a.smtpHost),
-  auth: { user: a.username, pass: a.password },
+  auth: a.accessToken ? { type: 'OAuth2', user: a.username, accessToken: a.accessToken } : { user: a.username, pass: a.password },
   connectionTimeout: 15_000,
   greetingTimeout: 15_000,
   socketTimeout: 60_000,
@@ -347,6 +371,16 @@ export async function sendFromAccount(a: MailAccount, m: OutgoingMail): Promise<
     headers: { [VESKA_HEADER]: messageId.slice(1, 37) },
     ...(m.references?.length ? { inReplyTo: m.references[m.references.length - 1]!, references: m.references } : {}),
   };
+  if (a.graphToken) {
+    // Graph takes the finished message and files it under Sent by itself.
+    const built = await nodemailer.createTransport({ streamTransport: true, buffer: true }).sendMail({ ...mail, text: m.text, html: m.html });
+    const res = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', {
+      method: 'POST', headers: { Authorization: `Bearer ${a.graphToken}`, 'Content-Type': 'text/plain' },
+      body: (built.message as Buffer).toString('base64'), signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Microsoft refused to send from this account. Sign in again.' : `Microsoft answered with status ${res.status}`);
+    return messageId;
+  }
   await smtp(a).sendMail({ ...mail, text: m.text, html: m.html });
   // Gmail files sent mail by itself; other servers need a copy. It is plain text, so opening it never counts as a customer open.
   if (!/\.gmail\.com$/.test(a.smtpHost)) await saveToSent(a, { ...mail, text: m.text }).catch(() => undefined);
@@ -358,7 +392,7 @@ async function saveToSent(a: MailAccount, mail: Row): Promise<void> {
   const client = new ImapFlow({
     host: a.imapHost, port: a.imapPort, secure: a.imapPort === 993,
     ...(a.imapPort === 993 || isLoopback(a.imapHost) ? {} : { doSTARTTLS: true }),
-    auth: { user: a.username, pass: a.password }, logger: false, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
+    auth: imapAuth(a), logger: false, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
   });
   client.on('error', () => undefined);
   await client.connect();

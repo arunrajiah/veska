@@ -72,3 +72,6 @@ export function readState(raw: string, secret: string, now = Date.now()): SignIn
   const s = JSON.parse(Buffer.from(body, 'base64url').toString()) as SignInState;
   return s.expires > now ? s : null;
 }
+
+/** Where Google, Microsoft and the plugins' services send people back to after signing in. */
+export const redirectUri = () => `${(process.env['ADMIN_BASE_URL'] ?? process.env['ADMIN_URL'] ?? 'http://localhost:3000').replace(/\/+$/, '')}/oauth/callback`;

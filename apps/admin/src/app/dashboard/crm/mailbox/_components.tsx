@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState, useTransition } from 'react';
 import { Mail, RefreshCw, Trash2 } from 'lucide-react';
+import { AccountSignIn } from '@/components/account-sign-in';
 import { apiRequest } from '@/lib/api-client';
 
-interface Box { id: string; email: string; active: boolean; lastSyncAt: string | null; lastError: string | null; synced: number }
+interface Box { id: string; email: string; active: boolean; lastSyncAt: string | null; lastError: string | null; synced: number; signedIn: boolean }
 interface Provider { label: string; help: string }
 
 const INPUT = 'mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm';
@@ -84,8 +85,13 @@ export function Mailbox() {
         )}
       </section>
 
+      <section className="space-y-3 rounded-xl border border-gray-200 bg-white p-5">
+        <h2 className="text-sm font-semibold text-gray-900">Connect Gmail, Outlook or Microsoft 365</h2>
+        <AccountSignIn mail />
+      </section>
+
       <form onSubmit={(e) => { e.preventDefault(); connect(); }} className="space-y-3 rounded-xl border border-gray-200 bg-white p-5">
-        <h2 className="text-sm font-semibold text-gray-900">Connect a mailbox</h2>
+        <h2 className="text-sm font-semibold text-gray-900">Or connect with an app password</h2>
         <label className="block text-sm text-gray-600">Provider
           <select value={provider} onChange={(e) => setProvider(e.target.value)} className={INPUT}>
             {Object.entries(providers).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
@@ -106,7 +112,7 @@ export function Mailbox() {
           </>}
         </div>
         <button type="submit" disabled={pending || !form.email || !form.password} className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{pending ? 'Checking...' : 'Connect'}</button>
-        <p className="text-xs text-gray-500">The password is stored encrypted. Outlook.com and Microsoft 365 do not allow password sign-in for mail apps, so they cannot be connected yet.</p>
+        <p className="text-xs text-gray-500">The password is stored encrypted. Outlook.com and Microsoft 365 do not allow passwords for mail apps, so use the sign-in above for them.</p>
       </form>
     </div>
   );

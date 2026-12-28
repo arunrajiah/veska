@@ -65,6 +65,7 @@ import {
   Zap,
   Cpu,
   type LucideIcon,
+  Landmark,
   Scale,
 } from 'lucide-react';
 
@@ -129,6 +130,12 @@ const NAV_SECTIONS: NavSection[] = [
         href: '/dashboard/finance/invoices',
         icon: Receipt,
         label: 'Invoices',
+        requiredPermission: 'invoices:read',
+      },
+      {
+        href: '/dashboard/finance/bank',
+        icon: Landmark,
+        label: 'Bank',
         requiredPermission: 'invoices:read',
       },
       {
