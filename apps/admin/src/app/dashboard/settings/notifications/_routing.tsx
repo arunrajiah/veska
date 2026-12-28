@@ -12,6 +12,8 @@ const EVENTS = [
   { key: 'crm.hot_lead', label: 'Lead becomes hot' },
   { key: 'crm.missed_call', label: 'Missed call' },
   { key: 'crm.chat_waiting', label: 'Website visitor wants a person' },
+  { key: 'crm.survey_low', label: 'Customer gives a low score' },
+  { key: 'crm.campaign_stopped', label: 'Campaign stopped by a problem' },
   { key: 'crm.daily_digest', label: 'Daily pipeline digest' },
   { key: '*', label: 'All events' },
 ];

@@ -30,7 +30,7 @@ export async function sendEmail(
   subject: string,
   html: string,
   jobName: string,
-  opts: { attachments?: Array<{ filename: string; content: Buffer; contentType: string }> } = {},
+  opts: { attachments?: Array<{ filename: string; content: Buffer; contentType: string }>; text?: string; headers?: Record<string, string> } = {},
 ): Promise<EmailDelivery> {
   const logId = await insertEmailLog(tenantId, to, subject, jobName);
 
@@ -68,8 +68,9 @@ export async function sendEmail(
       to,
       subject,
       html,
+      ...(opts.text ? { text: opts.text } : {}),
       // Lets mailbox sync recognise (and skip) mail Veska already logged.
-      headers: { [VESKA_HEADER]: logId },
+      headers: { ...opts.headers, [VESKA_HEADER]: logId },
       ...(opts.attachments ? { attachments: opts.attachments } : {}),
     });
 

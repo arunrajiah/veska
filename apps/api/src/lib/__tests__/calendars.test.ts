@@ -55,14 +55,14 @@ describe('calendar feeds', () => {
 });
 
 describe('signing in', () => {
-  const state = { tenantId: 't', userId: 'u', provider: 'google' as const, wants: { mail: true, calendar: false }, expires: Date.now() + 1000 };
+  const state = { tenantId: 't', userId: 'u', provider: 'google' as const, wants: { mail: true, calendar: false }, expires: Date.now() + 60_000 };
   it('accepts its own state only, for a short time', () => {
     vi.stubEnv('MAGIC_LINK_SECRET', 'secret');
     const raw = signConnectState(state);
     expect(readConnectState(raw)).toEqual(state);
     expect(readConnectState(`${raw}x`)).toBeNull();
     expect(readConnectState(raw.replace('account.', ''))).toBeNull();
-    expect(readConnectState(raw, Date.now() + 5000)).toBeNull();
+    expect(readConnectState(raw, Date.now() + 120_000)).toBeNull();
   });
   it('asks only for what is needed', () => {
     vi.stubEnv('MAGIC_LINK_SECRET', 'secret');

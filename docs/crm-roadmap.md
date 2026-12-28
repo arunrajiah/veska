@@ -164,6 +164,29 @@ Migration `0043_calls_chat.sql`. UI: **CRM > Calls**, **CRM > Website chat**, an
 
 Tested with stand-ins for Twilio, the transcription service and the AI model, not yet with real calls.
 
+## Shipped: segments, campaigns and surveys
+
+Migration `0044_campaigns_surveys.sql`. UI: **CRM > Campaigns** (campaigns, segments, opt-outs) and **CRM > Surveys**.
+
+**Segments** (`/api/v1/crm-campaigns/segments`): groups of contacts by rules on contact, company, deal, activity, campaign and survey data. Rules can be written by hand or created by AI from a plain description. A segment is worked out each time it is used, so it is always current.
+
+**Campaigns** (`/api/v1/crm-campaigns`)
+
+- The AI writes a first draft and marks missing facts as `[ADD: ...]`. A campaign with such a mark, an unknown placeholder or no postal address is not sent.
+- Live preview, a test email to yourself, sending now or later, and two subjects to compare.
+- One email per address. The list of recipients is fixed when sending starts, and opt-outs are checked again right before each email.
+- Opens, clicks and unsubscribes per campaign and per person, and every email is on the contact's timeline.
+- Sending stops by itself when most emails fail. If the server stops in the middle of an email, it is marked as failed and never sent twice.
+- **Opt-outs** are kept by address, so they survive deleting, merging and importing contacts. They also stop sequences. Mail programs can use one-click unsubscribe (RFC 8058).
+
+**Surveys** (`/api/v1/crm-surveys`): Net Promoter Score (0 to 10) or satisfaction (1 to 5), at the end of a campaign or when a support ticket is solved.
+
+- Opening a link saves nothing, because mail scanners open every link. Only the button on the page does.
+- A low score creates a follow-up task and a notification. Workflow event: `survey_answered`, with `score` and `low`.
+- The AI groups the comments into themes and suggests next steps.
+
+Tested with a stand-in mail server and AI model, not yet with a real mail provider. Bounces that arrive later by email are not read yet.
+
 ## Platform core (repaired 2026-12-28)
 
 - **Accounts**: first admin screen, invitations, password reset, working sign-out, and expired sessions return to the login page.
@@ -184,4 +207,5 @@ Tested with stand-ins for Twilio, the transcription service and the AI model, no
 
 ## Next CRM features
 
-1. **Calls in the browser**: talk through the computer instead of a phone, and call queues for teams.
+1. **Bounce handling**: read delivery failures that arrive after sending and stop emailing those addresses.
+2. **Calls in the browser**: talk through the computer instead of a phone, and call queues for teams.

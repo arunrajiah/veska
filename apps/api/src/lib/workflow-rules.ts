@@ -7,7 +7,7 @@ export const ENTITY_TYPES = [
 export const CRM_EVENTS = [
   'lead_created', 'lead_qualified', 'lead_grade_changed', 'deal_won', 'deal_lost',
   'web_form_submitted', 'quote_accepted', 'quote_declined', 'meeting_booked',
-  'call_missed', 'chat_lead',
+  'call_missed', 'chat_lead', 'survey_answered',
 ] as const;
 export const TRIGGER_TYPES = ['entity_created', 'entity_updated', 'event', 'schedule', 'webhook', 'manual'] as const;
 export const ACTION_TYPES = [

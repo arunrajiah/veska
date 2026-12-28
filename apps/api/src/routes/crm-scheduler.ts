@@ -409,6 +409,10 @@ async function recordEngagement(trackingId: string, kind: 'opens' | 'clicks', ur
       || CASE WHEN ${url ?? null}::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lastClickedUrl', ${url ?? null}::text) END
     WHERE metadata ? 'trackingId' AND metadata->>'trackingId' = ${trackingId}
   `);
+  // For campaigns the tracking id is the recipient. A click also proves that the email was opened.
+  await sharedDb.execute(sql`
+    UPDATE "crmCampaignRecipients" SET "openedAt" = COALESCE("openedAt", now()), "clickedAt" = COALESCE("clickedAt", CASE WHEN ${kind} = 'clicks' THEN now() END) WHERE id = ${trackingId}
+  `);
 }
 
 trackingRouter.get('/o/:tid/:sigGif', async (c) => {

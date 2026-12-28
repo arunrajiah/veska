@@ -86,7 +86,8 @@ See [.env.example](.env.example) for the full list with descriptions. Minimum re
 | `ANTHROPIC_API_KEY` | Anthropic API key for AI agents |
 | `MAGIC_LINK_SECRET` | 32+ char secret for signing login links. The API does not start in production without it |
 | `SETTINGS_ENCRYPTION_KEY` | 32 random characters that encrypt saved mail and chat credentials. Keep it: changing it makes them unreadable |
-| `API_PUBLIC_URL` | Public https address of the API. Needed for WhatsApp, Telegram, inbound email and Slack and plugin webhooks |
+| `CAMPAIGN_EMAILS_PER_MINUTE` | Emails a minute for each campaign, 60 by default |
+| `API_PUBLIC_URL` | Public https address of the API. Needed for links in campaigns and surveys, and for WhatsApp, Telegram, inbound email and Slack and plugin webhooks |
 | `ADMIN_BASE_URL` | Address people open the admin at. Used in emails and as the return address when a plugin signs in (`<address>/oauth/callback`). Default `http://localhost:3000` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Sign-in with Google for mailboxes and calendars |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | Optional. Sign-in with Microsoft for mailboxes and calendars |
@@ -137,6 +138,13 @@ For transcripts, summaries and follow-up tasks, set `TRANSCRIPTION_BASE_URL` to 
 ## Website chat
 
 Open **CRM > Website chat > Setup**, describe what the AI may tell visitors, and paste the line of code into your website. It needs `API_PUBLIC_URL` too. Choose only knowledge base categories that the public may read. If your website sends a Content-Security-Policy header, allow the address of the API in `script-src` and `frame-src`. Chats of visitors who never leave contact details are deleted after 90 days without a message.
+
+## Email campaigns and surveys
+
+Campaigns, surveys and sequences use the outgoing email account under **Settings**. The links in them need `API_PUBLIC_URL` to be a public https address.
+
+- Set up SPF, DKIM and DMARC for your sending domain. Gmail and Yahoo reject bulk email without them.
+- Veska sends 60 emails a minute per campaign. Set `CAMPAIGN_EMAILS_PER_MINUTE` to the limit of your mail provider. Normal mailboxes such as Gmail allow only a few hundred emails a day, so use a provider made for bulk email for larger lists.
 
 ## Connecting chat channels
 

@@ -269,7 +269,8 @@ crmSequencesRouter.post('/:id/enroll', wrap('POST /crm-sequences/:id/enroll', as
   const needsEmail = steps.some((s) => s['type'] === 'email');
   const needsPhone = steps.some((s) => s['type'] === 'whatsapp' || s['type'] === 'sms');
   const contacts = rowsOf(await sharedDb.execute(sql`
-    SELECT c.id, c.email, c.phone, c."doNotContact", c."ownerId",
+    SELECT c.id, c.email, c.phone, c."ownerId",
+      (c."doNotContact" OR (${needsEmail}::boolean AND EXISTS (SELECT 1 FROM "crmEmailOptOuts" o WHERE o."tenantId" = c."tenantId" AND o.email = lower(c.email)))) AS "doNotContact",
       EXISTS (SELECT 1 FROM "crmSequenceEnrollments" e WHERE e."sequenceId" = ${id} AND e."contactId" = c.id AND e.status IN ('active', 'paused')) AS enrolled
     FROM "crmContacts" c
     WHERE c."tenantId" = ${tenantId} AND c.id IN (SELECT jsonb_array_elements_text(${JSON.stringify(contactIds)}::jsonb))

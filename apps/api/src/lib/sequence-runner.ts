@@ -101,7 +101,8 @@ async function runOne(e: Row, now: Date, senders: Senders): Promise<'sent' | 'ta
   const tenantId = String(e['tenantId']);
   const [ctx] = rowsOf(await sharedDb.execute(sql`
     SELECT s."stopOnReply", s."stopOnMeeting", s."sendWindow", s.name AS "sequenceName",
-      ct.id AS "contactId", ct.name, ct.email, ct.phone, ct.title, ct."doNotContact",
+      ct.id AS "contactId", ct.name, ct.email, ct.phone, ct.title,
+      (ct."doNotContact" OR (st.type = 'email' AND EXISTS (SELECT 1 FROM "crmEmailOptOuts" o WHERE o."tenantId" = ct."tenantId" AND o.email = lower(ct.email)))) AS "doNotContact",
       COALESCE(co.name, ct.company) AS company,
       st.id AS "stepId", st.type, st.subject, st.body,
       (SELECT count(*) FROM "crmSequenceSteps" WHERE "sequenceId" = s.id)::int AS "stepCount",
