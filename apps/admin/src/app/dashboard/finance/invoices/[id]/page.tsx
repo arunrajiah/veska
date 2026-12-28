@@ -13,10 +13,15 @@ export interface InvoiceRecord {
     customer?: string;
     customer_name?: string;
     clientEmail?: string;
+    customer_email?: string;
     status?: string;
     subtotal?: number;
     tax?: number;
+    tax_total?: number;
     total?: number;
+    amount_paid?: number;
+    payment_date?: string;
+    payments?: Array<{ amount: number; date: string; method?: string }>;
     dueDate?: string;
     due_date?: string;
     issuedAt?: string;
@@ -26,7 +31,7 @@ export interface InvoiceRecord {
       description: string;
       quantity: number;
       unit_price: number;
-      amount: number;
+      amount?: number;
     }>;
     notes?: string;
     currency?: string;
@@ -60,5 +65,5 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
     );
   }
 
-  return <InvoiceDetailClient record={record} tenantId={tenantId} />;
+  return <InvoiceDetailClient key={record.updatedAt ?? record.id} record={record} tenantId={tenantId} />;
 }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import { DAY, ISSUED, TOTAL } from '../lib/invoice-sql.js';
 import { handleRouteError } from '../lib/api-error.js';
 
 export const budgetsRouter = new Hono<{ Variables: TenantContext }>();
@@ -61,21 +62,22 @@ budgetsRouter.get('/summary', async (c) => {
         ORDER BY "createdAt" DESC
       `),
       sharedDb.execute(sql`
-        SELECT COALESCE(SUM((data->>'amount')::numeric), 0) AS total
+        SELECT COALESCE(SUM(${TOTAL}), 0) AS total
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Expense'
-          AND COALESCE(data->>'date', data->>'issueDate') >= ${`${currentYear}-01-01`}
-          AND COALESCE(data->>'date', data->>'issueDate') <= ${`${currentYear}-12-31`}
+          AND ${DAY} >= ${`${currentYear}-01-01`}::date
+          AND ${DAY} <= ${`${currentYear}-12-31`}::date
           AND "deletedAt" IS NULL
       `),
       sharedDb.execute(sql`
-        SELECT COALESCE(SUM((data->>'amount')::numeric), 0) AS total
+        SELECT COALESCE(SUM(${TOTAL}), 0) AS total
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Invoice'
-          AND COALESCE(data->>'date', data->>'issueDate') >= ${`${currentYear}-01-01`}
-          AND COALESCE(data->>'date', data->>'issueDate') <= ${`${currentYear}-12-31`}
+          AND ${ISSUED}
+          AND ${DAY} >= ${`${currentYear}-01-01`}::date
+          AND ${DAY} <= ${`${currentYear}-12-31`}::date
           AND "deletedAt" IS NULL
       `),
     ]);
@@ -476,12 +478,13 @@ budgetsRouter.get('/:id/actuals', async (c) => {
 
         if (item.entityType) {
           const actualsResult = await sharedDb.execute(sql`
-            SELECT COALESCE(SUM((data->>'amount')::numeric), 0) AS total
+            SELECT COALESCE(SUM(${TOTAL}), 0) AS total
             FROM "entityRecords"
             WHERE "tenantId" = ${tenantId}
               AND "entityType" = ${item.entityType}
-              AND COALESCE(data->>'date', data->>'issueDate')::date >= ${startDate}::date
-              AND COALESCE(data->>'date', data->>'issueDate')::date <= ${endDate}::date
+              AND ("entityType" <> 'Invoice' OR ${ISSUED})
+              AND ${DAY} >= ${startDate}::date
+              AND ${DAY} <= ${endDate}::date
               AND "deletedAt" IS NULL
           `);
           actualAmount = Number((actualsResult.rows[0] as { total: string })?.total ?? 0);
@@ -547,12 +550,13 @@ budgetsRouter.get('/:id/cashflow', async (c) => {
     // Fetch actual monthly flows for the fiscal year
     const inflowResult = await sharedDb.execute(sql`
       SELECT
-        EXTRACT(MONTH FROM COALESCE(data->>'date', data->>'issueDate')::date)::int AS month,
-        COALESCE(SUM((data->>'amount')::numeric), 0) AS total
+        EXTRACT(MONTH FROM ${DAY})::int AS month,
+        COALESCE(SUM(${TOTAL}), 0) AS total
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Invoice'
-        AND EXTRACT(YEAR FROM COALESCE(data->>'date', data->>'issueDate')::date) = ${fy}
+        AND ${ISSUED}
+        AND EXTRACT(YEAR FROM ${DAY}) = ${fy}
         AND "deletedAt" IS NULL
       GROUP BY 1
       ORDER BY 1
@@ -560,12 +564,12 @@ budgetsRouter.get('/:id/cashflow', async (c) => {
 
     const outflowResult = await sharedDb.execute(sql`
       SELECT
-        EXTRACT(MONTH FROM COALESCE(data->>'date', data->>'issueDate')::date)::int AS month,
-        COALESCE(SUM((data->>'amount')::numeric), 0) AS total
+        EXTRACT(MONTH FROM ${DAY})::int AS month,
+        COALESCE(SUM(${TOTAL}), 0) AS total
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Expense'
-        AND EXTRACT(YEAR FROM COALESCE(data->>'date', data->>'issueDate')::date) = ${fy}
+        AND EXTRACT(YEAR FROM ${DAY}) = ${fy}
         AND "deletedAt" IS NULL
       GROUP BY 1
       ORDER BY 1

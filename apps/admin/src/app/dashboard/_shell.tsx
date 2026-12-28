@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { UserCog, Menu, X, Sun, Moon, Monitor } from 'lucide-react';
 import { SidebarNav } from './_sidebar-nav.js';
 import { AskVeskaPanel } from '@/components/ask-veska/panel.js';
@@ -39,7 +40,7 @@ function ThemeToggle() {
       type="button"
       onClick={cycleTheme}
       title={label}
-      className="text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition-colors"
+      className="text-gray-400 hover:text-gray-700 transition-colors"
       aria-label={label}
     >
       {icon}
@@ -51,6 +52,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const askVeska = useAskVeskaState();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const pathname = usePathname();
 
   // Cmd+/ (or Ctrl+/) opens global search
   useEffect(() => {
@@ -64,9 +66,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Paper has no menu.
+  if (pathname.endsWith('/print')) return <main id="main-content">{children}</main>;
+
   return (
     <AskVeskaContext.Provider value={askVeska}>
-      <div className="flex min-h-screen bg-gray-50 dark:bg-gray-950">
+      <div className="flex min-h-screen bg-gray-50">
         {/* Mobile overlay */}
         {sidebarOpen && (
           <div
@@ -78,13 +83,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         {/* Sidebar */}
         <aside
           className={[
-            'fixed inset-y-0 left-0 z-30 w-56 bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-700 flex flex-col transition-transform duration-200',
+            'fixed inset-y-0 left-0 z-30 w-56 bg-white border-r border-gray-200 flex flex-col transition-transform duration-200',
             sidebarOpen ? 'translate-x-0' : '-translate-x-full',
             'md:translate-x-0',
           ].join(' ')}
         >
-          <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between">
-            <span className="font-semibold text-gray-900 dark:text-white tracking-tight">
+          <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+            <span className="font-semibold text-gray-900 tracking-tight">
               Veska
             </span>
             <div className="flex items-center gap-2">
@@ -101,17 +106,17 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
           </div>
-          <div className="px-3 py-2 border-b border-gray-100 dark:border-gray-700">
+          <div className="px-3 py-2 border-b border-gray-100">
             <GlobalSearchBar />
           </div>
 
           <SidebarNav onAIClick={askVeska.open} />
 
-          <div className="px-4 py-3 border-t border-gray-100 dark:border-gray-700">
-            <p className="text-xs text-gray-400 dark:text-gray-500">Veska</p>
+          <div className="px-4 py-3 border-t border-gray-100">
+            <p className="text-xs text-gray-400">Veska</p>
             <Link
               href="/dashboard/settings/account"
-              className="flex items-center gap-1.5 mt-2 text-xs text-slate-500 dark:text-gray-400 hover:text-slate-700 dark:hover:text-gray-200 transition-colors"
+              className="flex items-center gap-1.5 mt-2 text-xs text-slate-500 hover:text-slate-700 transition-colors"
             >
               <UserCog size={11} className="flex-shrink-0" />
               Account Settings
@@ -120,18 +125,18 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         {/* Main content */}
-        <div className="flex flex-col flex-1 min-w-0 md:ml-56 dark:bg-gray-950">
+        <div className="flex flex-col flex-1 min-w-0 md:ml-56">
           {/* Mobile top bar */}
-          <header className="md:hidden sticky top-0 z-10 flex items-center gap-3 px-4 py-3 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
+          <header className="md:hidden sticky top-0 z-10 flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-200">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              className="text-gray-500 hover:text-gray-700"
               aria-label="Open sidebar"
             >
               <Menu size={20} />
             </button>
-            <span className="font-semibold text-gray-900 dark:text-white tracking-tight flex-1">
+            <span className="font-semibold text-gray-900 tracking-tight flex-1">
               Veska
             </span>
             <GlobalSearchTrigger onClick={() => setSearchOpen(true)} />

@@ -1,23 +1,54 @@
 {
   "id": "com.veska.shopify",
   "name": "Shopify",
-  "version": "1.0.0",
-  "description": "Sync Shopify customers and orders into Veska. New Shopify customers become Contacts, orders become Invoices, and paid orders reconcile automatically.",
+  "version": "1.1.0",
+  "description": "Shopify customers become contacts and orders become invoices. Paid and cancelled orders update the invoice.",
   "author": {
     "name": "Veska",
     "developerId": "veska-official",
     "email": "arunrajiah@gmail.com"
   },
   "veskaMinVersion": "0.1.0",
-  "capabilitiesRequired": ["contact.create", "contact.read", "invoice.create", "invoice.read", "invoice.update", "audit.*"],
+  "capabilitiesRequired": [
+    "contact.read",
+    "contact.create",
+    "invoice.read",
+    "invoice.create",
+    "invoice.update",
+    "audit.*"
+  ],
   "capabilitiesProvided": [],
-  "entities": ["Contact", "Invoice"],
+  "entities": [
+    "Contact",
+    "Invoice"
+  ],
   "workflows": [],
   "agents": [],
   "channels": [],
-  "networkWhitelist": ["*.myshopify.com"],
-  "pricing": { "model": "free" },
+  "networkWhitelist": [],
+  "pricing": {
+    "model": "free"
+  },
   "license": "Apache-2.0",
   "homepage": "https://hub.arunrajiah.com/products/veska",
-  "supportEmail": "arunrajiah@gmail.com"
+  "supportEmail": "arunrajiah@gmail.com",
+  "config": [
+    {
+      "key": "webhookSecret",
+      "label": "Signing secret",
+      "type": "secret",
+      "required": true,
+      "help": "In Shopify, open Settings, Notifications, Webhooks. Add webhooks in JSON format for customer creation, order creation, order payment and order cancellation with the address shown here. The signing secret is at the bottom of that page."
+    }
+  ],
+  "inbound": {
+    "signature": "shopify",
+    "secretKey": "webhookSecret",
+    "events": {
+      "customers/create": "onCustomerCreated",
+      "orders/create": "onOrderCreated",
+      "orders/paid": "onOrderPaid",
+      "orders/cancelled": "onOrderCancelled"
+    }
+  }
 }

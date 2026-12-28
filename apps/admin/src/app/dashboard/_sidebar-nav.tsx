@@ -65,6 +65,7 @@ import {
   Zap,
   Cpu,
   type LucideIcon,
+  Scale,
 } from 'lucide-react';
 
 interface NavItem {
@@ -128,6 +129,12 @@ const NAV_SECTIONS: NavSection[] = [
         href: '/dashboard/finance/invoices',
         icon: Receipt,
         label: 'Invoices',
+        requiredPermission: 'invoices:read',
+      },
+      {
+        href: '/dashboard/finance/accounting',
+        icon: Scale,
+        label: 'Accounting',
         requiredPermission: 'invoices:read',
       },
       {
@@ -442,7 +449,7 @@ export function SidebarNav({ onAIClick }: SidebarNavProps) {
         <button
           onClick={onAIClick}
           type="button"
-          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors"
         >
           <Bot size={15} className="flex-shrink-0 text-indigo-600" />
           AI Assistant
@@ -451,7 +458,7 @@ export function SidebarNav({ onAIClick }: SidebarNavProps) {
         <Link
           href="/dashboard/analytics"
           aria-current={pathname === '/dashboard/analytics' ? 'page' : undefined}
-          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors"
+          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
         >
           <BarChart2 size={15} className="flex-shrink-0" />
           Analytics
@@ -459,7 +466,7 @@ export function SidebarNav({ onAIClick }: SidebarNavProps) {
         <Link
           href="/dashboard/workflows"
           aria-current={pathname === '/dashboard/workflows' ? 'page' : undefined}
-          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors"
+          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
         >
           <Zap size={15} className="flex-shrink-0" />
           Workflows
@@ -467,7 +474,7 @@ export function SidebarNav({ onAIClick }: SidebarNavProps) {
         <Link
           href="/dashboard/notifications"
           aria-current={pathname === '/dashboard/notifications' ? 'page' : undefined}
-          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors"
+          className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
         >
           <Bell size={15} className="flex-shrink-0" />
           <span className="flex-1">Notifications</span>
@@ -480,7 +487,7 @@ export function SidebarNav({ onAIClick }: SidebarNavProps) {
             <p
               role="heading"
               aria-level={2}
-              className="px-2 mb-1 text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider"
+              className="px-2 mb-1 text-xs font-medium text-gray-400 uppercase tracking-wider"
             >
               {section.label === 'Finance'
                 ? t('finance')
@@ -506,7 +513,7 @@ export function SidebarNav({ onAIClick }: SidebarNavProps) {
               key={item.href}
               href={item.href as any}
               aria-current={pathname === item.href ? 'page' : undefined}
-              className="flex items-center gap-2.5 px-2.5 py-2 text-sm text-gray-600 dark:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors"
+              className="flex items-center gap-2.5 px-2.5 py-2 text-sm text-gray-600 rounded-lg hover:bg-gray-100 hover:text-gray-900 transition-colors"
             >
               <item.icon size={15} className="flex-shrink-0" />
               <span className="flex-1">{item.label}</span>

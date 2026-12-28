@@ -1,5 +1,7 @@
 'use client';
 
+import { apiRequest } from '@/lib/api-client.js';
+import { AccessibleModal } from '@/components/accessible-modal.js';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -377,7 +379,7 @@ function getLineItems(record: InvoiceRecord) {
       description: li.description,
       quantity: li.quantity,
       unitPrice: li.unit_price,
-      total: li.amount,
+      total: li.amount ?? li.quantity * li.unit_price,
     }));
   }
   return [];
@@ -465,13 +467,15 @@ export function InvoiceDetailClient({
     setLoading('send');
     try {
       const res = await fetch(`/api/veska/finance/invoices/${record.id}/send`, {
-        method: 'POST',
+        method: 'PATCH',
         headers: authHeaders(tenantId),
         body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error(await res.text());
-      setRecord((prev) => ({ ...prev, data: { ...prev.data, status: 'sent' } }));
-      showToast('Invoice sent successfully');
+      const next = ((await res.json()) as { data?: { status?: string } }).data?.status ?? 'sent';
+      setRecord((prev) => ({ ...prev, data: { ...prev.data, status: next } }));
+      showToast(next === 'sent' ? 'Invoice sent' : 'This invoice needs approval first');
+      router.refresh();
     } catch {
       showToast('Failed to send invoice');
     } finally {
@@ -479,34 +483,20 @@ export function InvoiceDetailClient({
     }
   };
 
-  const handleMarkPaid = async () => {
-    setLoading('paid');
-    try {
-      const res = await fetch(`/api/veska/finance/invoices/${record.id}`, {
-        method: 'PATCH',
-        headers: authHeaders(tenantId),
-        body: JSON.stringify({ status: 'paid' }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      setRecord((prev) => ({ ...prev, data: { ...prev.data, status: 'paid' } }));
-      showToast('Invoice marked as paid');
-      router.refresh();
-    } catch {
-      showToast('Failed to update invoice');
-    } finally {
-      setLoading(null);
-    }
-  };
+  const total = Number(d.total ?? 0);
+  const paid = Number(d.amount_paid ?? (status === 'paid' ? total : 0));
+  const owed = Math.round((total - paid) * 100) / 100;
 
   const canSend = ['draft', 'viewed'].includes(status);
-  const canMarkPaid = ['sent', 'overdue', 'viewed', 'partial'].includes(status);
+  const canMarkPaid = ['draft', 'sent', 'overdue', 'viewed', 'open', 'partially_paid'].includes(status) && owed > 0;
+  const [paying, setPaying] = useState(false);
 
   // Timeline events
   const timeline: Array<{ label: string; date: string | undefined }> = [
     { label: 'Created', date: record.createdAt },
     { label: 'Issued', date: d.issuedAt ?? d.issue_date },
-    ...(status === 'sent' || status === 'paid' ? [{ label: 'Sent', date: record.updatedAt }] : []),
-    ...(status === 'paid' ? [{ label: 'Paid', date: record.updatedAt }] : []),
+    ...(d.payments ?? []).map((p) => ({ label: `Paid ${fmt(p.amount, currency)}${p.method ? ` by ${p.method}` : ''}`, date: p.date })),
+    ...(status === 'paid' && !d.payments?.length ? [{ label: 'Paid', date: d.payment_date ?? record.updatedAt }] : []),
   ];
 
   return (
@@ -515,6 +505,21 @@ export function InvoiceDetailClient({
         <div className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium bg-gray-900 text-white">
           {toast}
         </div>
+      )}
+
+      {paying && (
+        <PaymentDialog
+          invoiceId={record.id}
+          owed={owed}
+          currency={currency}
+          onClose={() => setPaying(false)}
+          onSaved={(data) => {
+            setPaying(false);
+            setRecord((prev) => ({ ...prev, data: { ...prev.data, ...data } }));
+            showToast('Payment recorded');
+            router.refresh();
+          }}
+        />
       )}
 
       <div className="mb-5">
@@ -556,12 +561,12 @@ export function InvoiceDetailClient({
           )}
           {canMarkPaid && (
             <button
-              onClick={() => void handleMarkPaid()}
+              onClick={() => setPaying(true)}
               disabled={loading !== null}
               className="inline-flex items-center gap-1.5 text-sm px-4 py-2 rounded-lg bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
             >
               <CheckCircle size={14} />
-              {loading === 'paid' ? 'Saving…' : 'Mark as Paid'}
+              Record payment
             </button>
           )}
           <Link
@@ -582,17 +587,9 @@ export function InvoiceDetailClient({
           <div className="bg-white border border-gray-200 rounded-xl p-6">
             <div className="flex justify-between mb-6">
               <div>
-                <div className="w-10 h-10 bg-gray-900 rounded-lg flex items-center justify-center mb-2">
-                  <span className="text-white text-xs font-bold">V</span>
-                </div>
-                <p className="text-xs text-gray-400">From</p>
-                <p className="text-sm font-medium text-gray-900">Your Company</p>
-                <p className="text-xs text-gray-500">billing@example.com</p>
-              </div>
-              <div className="text-right">
                 <p className="text-xs text-gray-400">To</p>
                 <p className="text-sm font-medium text-gray-900">{getClientName(record)}</p>
-                {d.clientEmail && <p className="text-xs text-gray-500">{d.clientEmail}</p>}
+                {(d.clientEmail ?? d.customer_email) && <p className="text-xs text-gray-500">{d.clientEmail ?? d.customer_email}</p>}
               </div>
             </div>
 
@@ -655,12 +652,24 @@ export function InvoiceDetailClient({
               </div>
               <div className="flex justify-between text-xs text-gray-500">
                 <span>Tax</span>
-                <span>{fmt(d.tax, currency)}</span>
+                <span>{fmt(d.tax_total ?? d.tax, currency)}</span>
               </div>
               <div className="flex justify-between text-sm font-semibold text-gray-900 pt-2 border-t border-gray-100">
                 <span>Total</span>
                 <span>{fmt(d.total, currency)}</span>
               </div>
+              {paid > 0 && (
+                <>
+                  <div className="flex justify-between text-xs text-gray-500">
+                    <span>Paid</span>
+                    <span>{fmt(paid, currency)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-semibold text-gray-900">
+                    <span>Still owed</span>
+                    <span>{fmt(owed, currency)}</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -710,63 +719,72 @@ export function InvoiceDetailClient({
   );
 }
 
-// Keep existing exports for backward-compat
-export function SendInvoiceButton({
+// ---------------------------------------------------------------------------
+// Record a payment
+// ---------------------------------------------------------------------------
+function PaymentDialog({
   invoiceId,
-  tenantId,
+  owed,
+  currency,
+  onClose,
+  onSaved,
 }: {
   invoiceId: string;
-  tenantId: string;
+  owed: number;
+  currency: string;
+  onClose: () => void;
+  onSaved: (data: InvoiceRecord['data']) => void;
 }) {
-  const [loading, setLoading] = useState(false);
-  const router = useRouter();
-  const handleSend = async () => {
-    setLoading(true);
-    try {
-      await fetch(`/api/veska/finance/invoices/${invoiceId}/send`, {
-        method: 'POST',
-        headers: authHeaders(tenantId),
-        body: JSON.stringify({}),
-      });
-      router.refresh();
-    } finally {
-      setLoading(false);
-    }
-  };
-  return (
-    <button
-      onClick={() => void handleSend()}
-      disabled={loading}
-      className="text-sm px-4 py-2 rounded-lg bg-gray-900 text-white hover:bg-gray-700 transition-colors disabled:opacity-50"
-    >
-      {loading ? 'Sending…' : 'Send invoice'}
-    </button>
-  );
-}
+  const [amount, setAmount] = useState(String(owed));
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [method, setMethod] = useState('Bank transfer');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const field = 'w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400';
 
-export function MarkAsPaidForm({ invoiceId, tenantId }: { invoiceId: string; tenantId: string }) {
-  const [loading, setLoading] = useState(false);
-  const router = useRouter();
-  const handle = async () => {
-    setLoading(true);
-    try {
-      await fetch(`/api/veska/finance/invoices/${invoiceId}`, {
-        method: 'PATCH',
-        headers: authHeaders(tenantId),
-        body: JSON.stringify({ status: 'paid' }),
-      });
-      router.refresh();
-    } finally {
-      setLoading(false);
-    }
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    const res = await apiRequest(`finance/invoices/${invoiceId}/mark-paid`, {
+      method: 'PATCH',
+      body: JSON.stringify({ amount: Number(amount), payment_date: date, method }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: unknown; invoice?: InvoiceRecord };
+    setSaving(false);
+    if (res.ok && body.invoice) onSaved(body.invoice.data);
+    else setError(typeof body.error === 'string' ? body.error : 'The payment could not be saved');
   };
+
   return (
-    <button
-      onClick={() => void handle()}
-      disabled={loading}
-      className="text-sm px-4 py-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 transition-colors disabled:opacity-50"
-    >
-      {loading ? 'Saving…' : 'Mark as paid'}
-    </button>
+    <AccessibleModal open onClose={onClose} title="Record payment">
+      <form onSubmit={(e) => void save(e)} className="space-y-4">
+        <label className="block text-xs text-gray-500">
+          Amount ({currency})
+          <input type="number" min="0.01" step="0.01" max={owed} required value={amount} onChange={(e) => setAmount(e.target.value)} className={`${field} mt-1`} />
+        </label>
+        <label className="block text-xs text-gray-500">
+          Received on
+          <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={`${field} mt-1`} />
+        </label>
+        <label className="block text-xs text-gray-500">
+          How
+          <select value={method} onChange={(e) => setMethod(e.target.value)} className={`${field} mt-1`}>
+            {['Bank transfer', 'Card', 'Cash', 'Cheque', 'Other'].map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="text-sm px-4 py-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50">
+            Cancel
+          </button>
+          <button type="submit" disabled={saving} className="text-sm px-4 py-2 rounded-lg bg-gray-900 text-white hover:bg-gray-700 disabled:opacity-50">
+            {saving ? 'Saving…' : 'Save payment'}
+          </button>
+        </div>
+      </form>
+    </AccessibleModal>
   );
 }

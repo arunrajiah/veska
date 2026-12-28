@@ -137,12 +137,15 @@ Migration `0039_crm_mailbox_quotas.sql`. UI: **CRM > Mailbox**, the AI assistant
 - **Chat channels**: Slack, WhatsApp, Telegram and inbound email, with verified webhooks and encrypted credentials. Linked staff reach the assistant, others get a ticket.
 - **Workflows**: started by record changes, schedules, webhooks or by hand, with approvals, test runs and history.
 - **Setup by chat**: proposals are stored, applied and can be undone.
+- **Accounting**: invoices, payments, expenses, vendor bills and payroll post themselves to a double-entry ledger. Profit and loss, balance sheet, trial balance, receivables by age, journal entries, own accounts and closed periods.
+- **Plugins**: Stripe, Shopify, Xero, QuickBooks Online and Google Calendar run from the admin, with settings, sign-in, retries and a history of every run.
+- **Dark mode**: one set of colours (`apps/admin/src/app/dark.css`) covers every admin page.
 
 ## Remaining platform gaps
 
-1. **Plugins.** The official plugins do not match the host API.
-2. **Accounting depth.** Invoices are not posted to the ledger.
-3. **Dark mode.** Page headings are unreadable on the dark background.
+1. **Plugins against live accounts.** The plugins are tested with stand-ins for the other services. Try each one with a real test account before relying on it.
+2. **Bank feeds.** Payments are recorded by hand, by Stripe or by a plugin. Bank statements cannot be imported and matched yet.
+3. **Marketplace app.** `apps/marketplace` still shows sample listings.
 
 ## Next CRM features
 

@@ -1,23 +1,50 @@
 {
   "id": "com.veska.stripe",
   "name": "Stripe",
-  "version": "1.0.0",
-  "description": "Sync Stripe customers, subscriptions, and invoices with Veska CRM. Automatically create Contact records when Stripe customers are created.",
+  "version": "1.1.0",
+  "description": "Stripe customers become contacts and paid Stripe invoices become paid invoices in Veska.",
   "author": {
     "name": "Veska",
     "developerId": "veska-official",
     "email": "arunrajiah@gmail.com"
   },
   "veskaMinVersion": "0.1.0",
-  "capabilitiesRequired": ["contact.create", "contact.read", "invoice.create", "invoice.read", "audit.*"],
+  "capabilitiesRequired": [
+    "contact.read",
+    "contact.create",
+    "invoice.create",
+    "audit.*"
+  ],
   "capabilitiesProvided": [],
-  "entities": ["Contact", "Invoice"],
+  "entities": [
+    "Contact",
+    "Invoice"
+  ],
   "workflows": [],
   "agents": [],
   "channels": [],
-  "networkWhitelist": ["api.stripe.com"],
-  "pricing": { "model": "free" },
+  "networkWhitelist": [],
+  "pricing": {
+    "model": "free"
+  },
   "license": "Apache-2.0",
   "homepage": "https://hub.arunrajiah.com/products/veska",
-  "supportEmail": "arunrajiah@gmail.com"
+  "supportEmail": "arunrajiah@gmail.com",
+  "config": [
+    {
+      "key": "webhookSecret",
+      "label": "Signing secret",
+      "type": "secret",
+      "required": true,
+      "help": "In Stripe, add a webhook endpoint with the address shown here and the events customer.created and invoice.paid. Stripe then shows a signing secret that starts with whsec_."
+    }
+  ],
+  "inbound": {
+    "signature": "stripe",
+    "secretKey": "webhookSecret",
+    "events": {
+      "customer.created": "onCustomerCreated",
+      "invoice.paid": "onInvoicePaid"
+    }
+  }
 }

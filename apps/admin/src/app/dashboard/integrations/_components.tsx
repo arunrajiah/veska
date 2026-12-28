@@ -350,7 +350,7 @@ function AddSlideover({
               }`}
             >
               <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#fff] shadow transition-transform ${enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
               />
             </button>
           </div>
@@ -444,7 +444,7 @@ function IntegrationRow({
           }`}
         >
           <span
-            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${integration.enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
+            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#fff] shadow transition-transform ${integration.enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
           />
         </button>
       </td>
@@ -709,7 +709,7 @@ export function IntegrationsClient() {
                           }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${integration.enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#fff] shadow transition-transform ${integration.enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
                           />
                         </button>
                       </td>

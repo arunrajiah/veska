@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+@import './dark.css';
+@import './print.css';
 @source "../../../src/**/*.{ts,tsx}";
 @source "../../**/*.{ts,tsx}";
 
@@ -35,7 +37,6 @@
   }
 }
 
-@import './print.css';
 
 /*
   WCAG AA Compliance Notes:

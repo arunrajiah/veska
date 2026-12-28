@@ -26,6 +26,7 @@
     "@veska/core": "workspace:*",
     "@veska/notifications": "workspace:*",
     "@veska/rate-limit": "workspace:*",
+    "@veska/sdk": "workspace:*",
     "@veska/storage": "workspace:*",
     "bcrypt": "^5.1.1",
     "bullmq": "^5.34.0",

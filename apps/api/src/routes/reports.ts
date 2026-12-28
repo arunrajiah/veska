@@ -4,6 +4,7 @@ import { schema } from '@veska/core';
 import { aiLimit } from '../lib/rate-limiters.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { sharedLlm } from '../shared.js';
+import { balanceOf } from '../lib/invoice-money.js';
 
 // ── Saved-report types ────────────────────────────────────────
 
@@ -232,6 +233,16 @@ reportsRouter.get('/finance', async (c) => {
 
   const today = new Date().toISOString().slice(0, 10);
 
+  // Amounts in different currencies cannot be added up, so the report covers one: the one asked for, or the most used.
+  const used = new Map<string, number>();
+  const currencyOf = (d: Record<string, unknown>) => String(d['currency'] ?? 'USD').toUpperCase();
+  for (const inv of invoices) {
+    const cur = currencyOf(inv.data as Record<string, unknown>);
+    used.set(cur, (used.get(cur) ?? 0) + 1);
+  }
+  const currencies = [...used.keys()].sort((x, y) => used.get(y)! - used.get(x)!);
+  const currency = c.req.query('currency')?.toUpperCase() ?? currencies[0] ?? 'USD';
+
   let totalInvoiced = 0;
   let totalPaid = 0;
   let totalOutstanding = 0;
@@ -259,17 +270,20 @@ reportsRouter.get('/finance', async (c) => {
     const status = (d['status'] as string) ?? '';
     const dueDate = (d['due_date'] as string) ?? '';
 
+    // Drafts and voided invoices are not money anyone owes.
+    if (currencyOf(d) !== currency || !['sent', 'viewed', 'open', 'overdue', 'partially_paid', 'paid'].includes(status)) continue;
+    if (d['vendorId'] || d['supplierId']) continue;
+    const owed = balanceOf(d);
     totalInvoiced += amount;
-
-    if (status === 'paid') totalPaid += amount;
-    if (status === 'sent' || status === 'draft') totalOutstanding += amount;
-    if (status === 'sent' && dueDate && dueDate < today) overdueCount++;
+    totalPaid += amount - owed;
+    totalOutstanding += owed;
+    if (owed > 0 && dueDate && dueDate < today) overdueCount++;
 
     const month = new Date(inv.createdAt).toISOString().slice(0, 7);
 
     if (byMonthMap[month]) {
       byMonthMap[month]!.invoiced += amount;
-      if (status === 'paid') byMonthMap[month]!.paid += amount;
+      byMonthMap[month]!.paid += amount - owed;
     }
   }
 
@@ -279,7 +293,7 @@ reportsRouter.get('/finance', async (c) => {
     paid: byMonthMap[month]?.paid ?? 0,
   }));
 
-  return c.json({ totalInvoiced, totalPaid, totalOutstanding, overdueCount, byMonth });
+  return c.json({ currency, currencies, totalInvoiced, totalPaid, totalOutstanding, overdueCount, byMonth });
 });
 
 // ── Inventory valuation ───────────────────────────────────────

@@ -1,207 +1,104 @@
-import type { VeskaPluginContext } from '@veska/sdk';
-
-// ── Shopify webhook payload shapes (subset of the fields we consume) ──────────
+import type { InboundEvent, VeskaPluginContext } from '@veska/sdk';
 
 interface ShopifyCustomer {
   id: number | string;
-  email?: string;
-  first_name?: string;
-  last_name?: string;
-  phone?: string;
-}
-
-interface ShopifyLineItem {
-  title: string;
-  quantity: number;
-  price: string; // Shopify sends money as strings, e.g. "19.99"
-  sku?: string;
+  email?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  phone?: string | null;
 }
 
 interface ShopifyOrder {
   id: number | string;
-  name: string; // human order number, e.g. "#1001"
-  email?: string;
+  /** Human order number, for example "#1001". */
+  name: string;
+  email?: string | null;
   currency: string;
+  /** Shopify sends money as text, for example "19.99". */
   total_price: string;
   subtotal_price?: string;
   total_tax?: string;
-  financial_status?: string; // "paid" | "pending" | "refunded" | ...
+  financial_status?: string | null;
   created_at?: string;
-  customer?: ShopifyCustomer;
-  line_items?: ShopifyLineItem[];
+  customer?: ShopifyCustomer | null;
+  line_items?: Array<{ title: string; quantity: number; price: string; sku?: string | null }>;
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+const day = (value?: string) => {
+  const d = new Date(value ?? Date.now());
+  return (Number.isNaN(d.getTime()) ? new Date() : d).toISOString().slice(0, 10);
+};
 
-function splitName(customer: ShopifyCustomer): { firstName: string; lastName: string } {
-  const first = customer.first_name?.trim() ?? '';
-  const last = customer.last_name?.trim() ?? '';
-  return { firstName: first, lastName: last };
-}
-
-function isoDate(value?: string): string {
-  const d = value != null ? new Date(value) : new Date();
-  const iso = Number.isNaN(d.getTime()) ? new Date() : d;
-  return iso.toISOString().split('T')[0] as string;
-}
-
-/**
- * Find an existing Contact by email, or create one. Returns the Contact id, or
- * undefined when the customer carries no email to key on.
- */
-async function upsertContact(
-  customer: ShopifyCustomer | undefined,
-  ctx: VeskaPluginContext,
-): Promise<string | undefined> {
-  const email = customer?.email?.trim();
-  if (!email) return undefined;
-
-  const existing = await ctx.entities.find({
-    entityType: 'Contact',
-    filters: { email },
-    limit: 1,
-  });
-
-  if (existing.length > 0) {
-    return (existing[0] as { id: string }).id;
-  }
-
-  const { firstName, lastName } = splitName(customer as ShopifyCustomer);
-  const created = await ctx.entities.create({
-    entityType: 'Contact',
-    data: {
-      first_name: firstName,
-      last_name: lastName,
-      email,
-      phone: customer?.phone,
-      notes: `Imported from Shopify. Customer ID: ${customer?.id ?? 'unknown'}`,
-    },
-  });
-  return created.id;
-}
-
-// ── Handlers ────────────────────────────────────────────────────────────────
-
-/** Shopify `customers/create` webhook → create a Veska Contact (deduped by email). */
-export async function onCustomerCreated(
-  input: { customer: ShopifyCustomer },
-  ctx: VeskaPluginContext,
-): Promise<void> {
-  const { customer } = input;
+async function contactFor(customer: Partial<ShopifyCustomer>, ctx: VeskaPluginContext): Promise<string | undefined> {
   const email = customer.email?.trim();
-
-  if (!email) {
-    await ctx.audit.log('shopify.customer.skipped_no_email', { shopifyId: customer.id });
-    return;
-  }
-
-  const existing = await ctx.entities.find({
+  if (!email) return undefined;
+  const [existing] = await ctx.entities.find({ entityType: 'Contact', filters: { email }, limit: 1 });
+  if (existing) return existing.id;
+  const name = [customer.first_name, customer.last_name].map((s) => s?.trim()).filter(Boolean).join(' ');
+  const { id } = await ctx.entities.create({
     entityType: 'Contact',
-    filters: { email },
-    limit: 1,
+    data: { name: name || email, email, source: 'shopify', ...(customer.phone ? { phone: customer.phone } : {}) },
   });
-
-  if (existing.length > 0) {
-    await ctx.audit.log('shopify.customer.already_exists', { shopifyId: customer.id, email });
-    return;
-  }
-
-  const { firstName, lastName } = splitName(customer);
-  await ctx.entities.create({
-    entityType: 'Contact',
-    data: {
-      first_name: firstName,
-      last_name: lastName,
-      email,
-      phone: customer.phone,
-      notes: `Imported from Shopify. Customer ID: ${customer.id}`,
-    },
-  });
-
-  await ctx.audit.log('shopify.customer.synced', { shopifyId: customer.id, email });
+  return id;
 }
 
-/**
- * Shopify `orders/create` webhook → create a Veska Invoice, upserting the
- * ordering customer as a Contact first so the invoice is linked.
- */
-export async function onOrderCreated(
-  input: { order: ShopifyOrder },
-  ctx: VeskaPluginContext,
-): Promise<void> {
-  const { order } = input;
+/** customers/create */
+export async function onCustomerCreated({ payload }: InboundEvent<ShopifyCustomer>, ctx: VeskaPluginContext) {
+  const contactId = await contactFor(payload, ctx);
+  return contactId ? { contactId } : { skipped: 'The Shopify customer has no email address' };
+}
 
-  // Prefer the embedded customer; fall back to a bare email on the order.
-  const customer: ShopifyCustomer | undefined =
-    order.customer ?? (order.email ? { id: `order-${order.id}`, email: order.email } : undefined);
+/** orders/create */
+export async function onOrderCreated({ payload: order }: InboundEvent<ShopifyOrder>, ctx: VeskaPluginContext) {
+  const known = await ctx.storage.get<string>(`order:${order.id}`);
+  if (known) return { invoiceId: known };
 
-  const contactId = await upsertContact(customer, ctx);
-
-  const lineItems = (order.line_items ?? []).map((li) => ({
-    description: li.title,
-    quantity: li.quantity,
-    unit_price: Number(li.price),
-    amount: Number(li.price) * li.quantity,
-    sku: li.sku,
-  }));
-
-  const status = order.financial_status === 'paid' ? 'paid' : 'open';
-
-  const created = await ctx.entities.create({
+  const contactId = await contactFor({ ...order.customer, email: order.customer?.email ?? order.email ?? null }, ctx);
+  const paid = order.financial_status === 'paid';
+  const total = Number(order.total_price);
+  const { id } = await ctx.entities.create({
     entityType: 'Invoice',
     data: {
       number: order.name,
-      status,
-      customer_id: contactId,
-      issue_date: isoDate(order.created_at),
+      status: paid ? 'paid' : 'sent',
+      ...(contactId ? { customer_id: contactId } : {}),
+      issue_date: day(order.created_at),
+      due_date: day(order.created_at),
       currency: order.currency.toUpperCase(),
-      subtotal: order.subtotal_price != null ? Number(order.subtotal_price) : undefined,
-      tax: order.total_tax != null ? Number(order.total_tax) : undefined,
-      total: Number(order.total_price),
-      line_items: lineItems,
-      notes: `Imported from Shopify order ${order.name} (ID: ${order.id})`,
+      ...(order.subtotal_price ? { subtotal: Number(order.subtotal_price) } : {}),
+      ...(Number(order.total_tax) ? { tax_total: Number(order.total_tax) } : {}),
+      total,
+      ...(paid ? { amount_paid: total, payment_date: day(order.created_at), payment_method: 'Shopify' } : {}),
+      line_items: (order.line_items ?? []).map((li) => ({
+        description: li.title, quantity: li.quantity, unit_price: Number(li.price), ...(li.sku ? { sku: li.sku } : {}),
+      })),
+      notes: `Imported from Shopify order ${order.name}`,
     },
   });
-
-  await ctx.audit.log('shopify.order.synced', {
-    shopifyOrderId: order.id,
-    orderName: order.name,
-    veskaInvoiceId: created.id,
-    status,
-  });
+  await ctx.storage.set(`order:${order.id}`, id);
+  await ctx.audit.log('shopify.order.synced', { shopifyOrderId: order.id, invoiceId: id });
+  return { invoiceId: id };
 }
 
-/**
- * Shopify `orders/paid` webhook → reconcile the matching Invoice to `paid`. If
- * the order was never synced (no matching invoice), create it as a paid invoice.
- */
-export async function onOrderPaid(
-  input: { order: ShopifyOrder },
-  ctx: VeskaPluginContext,
-): Promise<void> {
-  const { order } = input;
-
-  const matches = await ctx.entities.find({
-    entityType: 'Invoice',
-    filters: { number: order.name },
-    limit: 1,
+/** orders/paid. Shopify may send this before orders/create, or without it. */
+export async function onOrderPaid(input: InboundEvent<ShopifyOrder>, ctx: VeskaPluginContext) {
+  const order = input.payload;
+  const known = await ctx.storage.get<string>(`order:${order.id}`);
+  if (!known) return onOrderCreated({ ...input, payload: { ...order, financial_status: 'paid' } }, ctx);
+  const invoice = await ctx.entities.findOne<{ status?: string }>('Invoice', known);
+  if (!invoice || invoice.data.status === 'paid') return { invoiceId: known };
+  await ctx.entities.update('Invoice', known, {
+    status: 'paid', amount_paid: Number(order.total_price), payment_date: day(), payment_method: 'Shopify',
   });
+  return { invoiceId: known };
+}
 
-  const existing = matches[0] as { id: string } | undefined;
-
-  if (existing) {
-    await ctx.entities.update('Invoice', existing.id, {
-      status: 'paid',
-      paid_date: isoDate(),
-    });
-    await ctx.audit.log('shopify.order.reconciled', {
-      shopifyOrderId: order.id,
-      orderName: order.name,
-      veskaInvoiceId: existing.id,
-    });
-    return;
-  }
-
-  // Never synced — create it directly as paid.
-  await onOrderCreated({ order: { ...order, financial_status: 'paid' } }, ctx);
+/** orders/cancelled. A paid order needs a refund decision, so only unpaid ones are voided. */
+export async function onOrderCancelled({ payload: order }: InboundEvent<ShopifyOrder>, ctx: VeskaPluginContext) {
+  const known = await ctx.storage.get<string>(`order:${order.id}`);
+  const invoice = known ? await ctx.entities.findOne<{ status?: string }>('Invoice', known) : null;
+  if (!known || !invoice) return { skipped: 'This order was never imported' };
+  if (invoice.data.status === 'paid') return { skipped: 'The invoice is paid. Refund or adjust it by hand.' };
+  await ctx.entities.update('Invoice', known, { status: 'void' });
+  return { invoiceId: known };
 }

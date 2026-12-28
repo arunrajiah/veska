@@ -152,29 +152,29 @@ function DiffViewer({ entry }: { entry: AuditEntry }) {
       <div className="overflow-x-auto">
         <table className="w-full text-xs border-collapse">
           <thead>
-            <tr className="bg-gray-100 dark:bg-gray-800">
-              <th className="text-left px-3 py-2 font-medium text-gray-600 dark:text-gray-400 w-1/3">
+            <tr className="bg-gray-100">
+              <th className="text-left px-3 py-2 font-medium text-gray-600 w-1/3">
                 Field
               </th>
-              <th className="text-left px-3 py-2 font-medium text-gray-600 dark:text-gray-400 w-1/3">
+              <th className="text-left px-3 py-2 font-medium text-gray-600 w-1/3">
                 Before
               </th>
-              <th className="text-left px-3 py-2 font-medium text-gray-600 dark:text-gray-400 w-1/3">
+              <th className="text-left px-3 py-2 font-medium text-gray-600 w-1/3">
                 After
               </th>
             </tr>
           </thead>
           <tbody>
             {diffs.map((d) => (
-              <tr key={d.field} className="border-t border-gray-100 dark:border-gray-700">
-                <td className="px-3 py-2 font-mono text-gray-700 dark:text-gray-300">{d.field}</td>
+              <tr key={d.field} className="border-t border-gray-100">
+                <td className="px-3 py-2 font-mono text-gray-700">{d.field}</td>
                 <td className="px-3 py-2">
-                  <span className="inline-block bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 px-2 py-0.5 rounded font-mono break-all">
+                  <span className="inline-block bg-red-50 text-red-700 px-2 py-0.5 rounded font-mono break-all">
                     {formatValue(d.before)}
                   </span>
                 </td>
                 <td className="px-3 py-2">
-                  <span className="inline-block bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 px-2 py-0.5 rounded font-mono break-all">
+                  <span className="inline-block bg-green-50 text-green-700 px-2 py-0.5 rounded font-mono break-all">
                     {formatValue(d.after)}
                   </span>
                 </td>
@@ -190,7 +190,7 @@ function DiffViewer({ entry }: { entry: AuditEntry }) {
   const fallbackData = entry.before ?? entry.after ?? entry.diff;
   if (!fallbackData) return null;
   return (
-    <pre className="text-xs font-mono text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-3 overflow-x-auto whitespace-pre-wrap break-all">
+    <pre className="text-xs font-mono text-gray-700 bg-white border border-gray-200 rounded-lg px-4 py-3 overflow-x-auto whitespace-pre-wrap break-all">
       {diffFull(fallbackData)}
     </pre>
   );
@@ -334,15 +334,15 @@ export function AuditLogClient() {
   const hasNext = offset + PAGE_SIZE < total;
 
   return (
-    <div className="px-8 py-8 max-w-6xl dark:text-white">
+    <div className="px-8 py-8 max-w-6xl">
       {/* Header */}
       <div className="flex items-start justify-between gap-4 mb-6">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <ScrollText size={20} className="text-gray-600 dark:text-gray-400" />
-            <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">Audit Log</h1>
+            <ScrollText size={20} className="text-gray-600" />
+            <h1 className="text-2xl font-semibold text-gray-900">Audit Log</h1>
           </div>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-sm text-gray-500">
             Track all actions taken in your workspace
           </p>
         </div>
@@ -350,7 +350,7 @@ export function AuditLogClient() {
           <button
             onClick={handleRefresh}
             disabled={loading}
-            className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
+            className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-900 border border-gray-200 rounded-lg px-3 py-2 hover:bg-gray-50 transition-colors disabled:opacity-50"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             Refresh
@@ -372,7 +372,7 @@ export function AuditLogClient() {
         <div>
           <label
             htmlFor="audit-action-filter"
-            className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+            className="block text-xs font-medium text-gray-500 mb-1"
           >
             Action
           </label>
@@ -381,7 +381,7 @@ export function AuditLogClient() {
             value={action}
             onChange={(e) => setAction(e.target.value)}
             aria-label="Filter by action"
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             {ACTION_OPTIONS.map((a) => (
               <option key={a} value={a}>
@@ -395,7 +395,7 @@ export function AuditLogClient() {
         <div>
           <label
             htmlFor="audit-entity-filter"
-            className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+            className="block text-xs font-medium text-gray-500 mb-1"
           >
             Entity Type
           </label>
@@ -404,7 +404,7 @@ export function AuditLogClient() {
             value={entityType}
             onChange={(e) => setEntityType(e.target.value)}
             aria-label="Filter by entity type"
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             {ENTITY_OPTIONS.map((et) => (
               <option key={et} value={et}>
@@ -418,7 +418,7 @@ export function AuditLogClient() {
         <div>
           <label
             htmlFor="audit-from-date"
-            className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+            className="block text-xs font-medium text-gray-500 mb-1"
           >
             From
           </label>
@@ -428,7 +428,7 @@ export function AuditLogClient() {
             value={from}
             onChange={(e) => setFrom(e.target.value)}
             aria-label="From date"
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         </div>
 
@@ -436,7 +436,7 @@ export function AuditLogClient() {
         <div>
           <label
             htmlFor="audit-to-date"
-            className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+            className="block text-xs font-medium text-gray-500 mb-1"
           >
             To
           </label>
@@ -446,56 +446,56 @@ export function AuditLogClient() {
             value={to}
             onChange={(e) => setTo(e.target.value)}
             aria-label="To date"
-            className="border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         </div>
       </div>
 
       {/* Table */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden">
+      <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-100 dark:border-gray-700">
+            <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap"
                 >
                   Timestamp
                 </th>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500"
                 >
                   User
                 </th>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500"
                 >
                   Action
                 </th>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap"
                 >
                   Entity Type
                 </th>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap"
                 >
                   Entity ID
                 </th>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap"
                 >
                   Changed Fields
                 </th>
                 <th
                   scope="col"
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500"
                 >
                   Details
                 </th>
@@ -529,16 +529,16 @@ export function AuditLogClient() {
                   const preview = diffPreview(entry.diff);
                   return (
                     <React.Fragment key={entry.id}>
-                      <tr className="border-b border-gray-50 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-750 transition-colors">
+                      <tr className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
                         {/* Timestamp */}
-                        <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                        <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
                           <span title={absoluteTime(entry.createdAt)}>
                             {relativeTime(entry.createdAt)}
                           </span>
                         </td>
 
                         {/* User */}
-                        <td className="px-4 py-3 text-xs font-mono text-gray-700 dark:text-gray-300">
+                        <td className="px-4 py-3 text-xs font-mono text-gray-700">
                           {entry.actorId ? (
                             truncate(entry.actorId, 20)
                           ) : (
@@ -554,12 +554,12 @@ export function AuditLogClient() {
                         </td>
 
                         {/* Entity Type */}
-                        <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-400 capitalize">
+                        <td className="px-4 py-3 text-xs text-gray-600 capitalize">
                           {entry.entityType ?? '—'}
                         </td>
 
                         {/* Entity ID */}
-                        <td className="px-4 py-3 text-xs font-mono text-gray-500 dark:text-gray-400">
+                        <td className="px-4 py-3 text-xs font-mono text-gray-500">
                           {entry.entityId ? (
                             <span title={entry.entityId}>{truncate(entry.entityId, 12)}</span>
                           ) : (
@@ -568,28 +568,28 @@ export function AuditLogClient() {
                         </td>
 
                         {/* Changed Fields */}
-                        <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                        <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
                           {hasDiff && diffCount > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
+                            <span className="inline-flex items-center gap-1 text-indigo-600">
                               <GitCompare size={12} />
                               {diffCount} field{diffCount === 1 ? '' : 's'} changed
                             </span>
                           ) : (
-                            <span className="text-gray-300 dark:text-gray-600">—</span>
+                            <span className="text-gray-300">—</span>
                           )}
                         </td>
 
                         {/* Details */}
-                        <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 max-w-xs">
+                        <td className="px-4 py-3 text-xs text-gray-500 max-w-xs">
                           {hasDetails ? (
                             <button
                               onClick={() => setExpandedId(expanded ? null : entry.id)}
                               aria-expanded={expanded}
                               aria-label={expanded ? 'Hide details' : 'Show details'}
-                              className="flex items-center gap-1 text-left hover:text-gray-900 dark:hover:text-gray-200 transition-colors group"
+                              className="flex items-center gap-1 text-left hover:text-gray-900 transition-colors group"
                             >
                               {hasDiff ? (
-                                <span className="text-gray-500 dark:text-gray-400">View diff</span>
+                                <span className="text-gray-500">View diff</span>
                               ) : (
                                 <span className="truncate max-w-[180px]">{preview}</span>
                               )}
@@ -600,14 +600,14 @@ export function AuditLogClient() {
                               )}
                             </button>
                           ) : (
-                            <span className="text-gray-300 dark:text-gray-600">—</span>
+                            <span className="text-gray-300">—</span>
                           )}
                         </td>
                       </tr>
 
                       {/* Expanded details row */}
                       {expanded && hasDetails && (
-                        <tr className="bg-gray-50 dark:bg-gray-900 border-b border-gray-100 dark:border-gray-700">
+                        <tr className="bg-gray-50 border-b border-gray-100">
                           <td colSpan={7} className="px-4 py-3">
                             <DiffViewer entry={entry} />
                           </td>
@@ -623,8 +623,8 @@ export function AuditLogClient() {
 
         {/* Pagination */}
         {!loading && total > 0 && (
-          <div className="px-4 py-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between bg-gray-50 dark:bg-gray-900">
-            <span className="text-xs text-gray-500 dark:text-gray-400">
+          <div className="px-4 py-3 border-t border-gray-100 flex items-center justify-between bg-gray-50">
+            <span className="text-xs text-gray-500">
               Showing {from1}–{to1} of {total} entries
             </span>
             <div className="flex items-center gap-2">
@@ -633,7 +633,7 @@ export function AuditLogClient() {
                 disabled={!hasPrev}
                 aria-disabled={!hasPrev}
                 aria-label="Previous page"
-                className="text-xs border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 px-3 py-1.5 rounded-lg hover:bg-white dark:hover:bg-gray-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="text-xs border border-gray-200 text-gray-600 px-3 py-1.5 rounded-lg hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Previous
               </button>
@@ -642,7 +642,7 @@ export function AuditLogClient() {
                 disabled={!hasNext}
                 aria-disabled={!hasNext}
                 aria-label="Next page"
-                className="text-xs border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 px-3 py-1.5 rounded-lg hover:bg-white dark:hover:bg-gray-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="text-xs border border-gray-200 text-gray-600 px-3 py-1.5 rounded-lg hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Next
               </button>

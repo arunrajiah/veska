@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
-import { getStripe } from '../lib/stripe.js';
+import { fromStripeAmount, getStripe } from '../lib/stripe.js';
+import { applyPayment } from '../lib/invoice-money.js';
 
 export const stripeWebhookRouter = new Hono();
 
@@ -31,39 +32,35 @@ stripeWebhookRouter.post('/', async (c) => {
       const { tenantId, invoiceId } = session.metadata ?? {};
 
       if (tenantId && invoiceId) {
-        // Prevent double-processing
-        const existing = await sharedDb.execute(sql`
-          SELECT id FROM "stripeWebhookEvents"
-          WHERE "stripeEventId" = ${event.id}
-        `);
-        if (existing.rows.length > 0) {
-          return c.json({ received: true });
-        }
-
-        // Update invoice to paid
         const paymentIntent = typeof session.payment_intent === 'string'
           ? session.payment_intent
           : (session.payment_intent?.id ?? null);
+        const paid = fromStripeAmount(session.amount_total ?? 0, session.currency ?? 'usd') / 100;
 
-        await sharedDb.execute(sql`
-          UPDATE "entityRecords"
-          SET data = data || ${JSON.stringify({
-            status: 'paid',
-            paidAt: new Date().toISOString(),
-            stripePaymentIntentId: paymentIntent,
-          })}::jsonb,
-          "updatedAt" = now()
-          WHERE id = ${invoiceId}
-            AND "tenantId" = ${tenantId}
-            AND "entityType" = 'Invoice'
-        `);
-
-        // Record the event to prevent duplicate processing
-        await sharedDb.execute(sql`
-          INSERT INTO "stripeWebhookEvents" ("tenantId", "stripeEventId", "type")
-          VALUES (${tenantId}, ${event.id}, ${event.type})
-          ON CONFLICT ("stripeEventId") DO NOTHING
-        `);
+        // One transaction: Stripe repeats events, and each payment must count exactly once.
+        await sharedDb.transaction(async (tx) => {
+          const fresh = await tx.execute(sql`
+            INSERT INTO "stripeWebhookEvents" ("tenantId", "stripeEventId", "type")
+            VALUES (${tenantId}, ${event.id}, ${event.type})
+            ON CONFLICT ("stripeEventId") DO NOTHING RETURNING "stripeEventId"
+          `) as unknown as unknown[];
+          if (!fresh.length) return;
+          const [invoice] = await tx.execute(sql`
+            SELECT data FROM "entityRecords"
+            WHERE id::text = ${invoiceId} AND "tenantId"::text = ${tenantId} AND "entityType" = 'Invoice' FOR UPDATE
+          `) as unknown as Array<{ data: Record<string, unknown> }>;
+          if (!invoice) return;
+          const next = applyPayment(invoice.data, { amount: paid || undefined, date: new Date().toISOString().slice(0, 10), method: 'Stripe' });
+          if ('error' in next) {
+            // The money arrived but does not fit the invoice, for example two payments at once.
+            console.error(`[stripe] payment of ${paid} for invoice ${invoiceId} was not applied: ${next.error}`);
+            return;
+          }
+          await tx.execute(sql`
+            UPDATE "entityRecords" SET data = ${JSON.stringify({ ...next.data, stripePaymentIntentId: paymentIntent })}::jsonb, "updatedAt" = now()
+            WHERE id::text = ${invoiceId} AND "tenantId"::text = ${tenantId}
+          `);
+        });
       }
     }
 

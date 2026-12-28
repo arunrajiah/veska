@@ -215,7 +215,7 @@ function CategoryNode({
         <span className="truncate flex-1">{cat.name}</span>
         {cat.articleCount != null && (
           <span
-            className={`text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 ${isSelected ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-500'}`}
+            className={`text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 ${isSelected ? 'bg-[#fff]/20 text-white' : 'bg-gray-200 text-gray-500'}`}
           >
             {cat.articleCount}
           </span>
@@ -440,7 +440,7 @@ export function KBPageClient({
             <BookOpen size={11} />
             All Articles
             <span
-              className={`ml-auto text-[10px] px-1.5 py-0.5 rounded-full ${selectedCategory === null ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-500'}`}
+              className={`ml-auto text-[10px] px-1.5 py-0.5 rounded-full ${selectedCategory === null ? 'bg-[#fff]/20 text-white' : 'bg-gray-200 text-gray-500'}`}
             >
               {articles.length}
             </span>

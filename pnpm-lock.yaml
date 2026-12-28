@@ -129,6 +129,9 @@ importers:
       '@veska/rate-limit':
         specifier: workspace:*
         version: link:../../packages/rate-limit
+      '@veska/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@veska/storage':
         specifier: workspace:*
         version: link:../../packages/storage

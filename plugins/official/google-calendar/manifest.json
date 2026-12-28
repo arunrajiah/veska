@@ -1,21 +1,52 @@
 {
   "id": "com.veska.google-calendar",
   "name": "Google Calendar",
-  "version": "1.0.0",
-  "description": "Sync follow-up meetings, deal deadlines, and ticket SLA times with Google Calendar.",
+  "version": "1.1.0",
+  "description": "Deal close dates and urgent tickets show up in Google Calendar and stay up to date.",
   "author": {
     "name": "Veska",
     "developerId": "veska-official",
     "email": "arunrajiah@gmail.com"
   },
   "veskaMinVersion": "0.1.0",
-  "capabilitiesRequired": ["deal.read", "ticket.read", "contact.read", "audit.*"],
+  "capabilitiesRequired": [],
   "capabilitiesProvided": [],
-  "entities": ["Deal", "Ticket"],
+  "entities": [
+    "Deal",
+    "Ticket"
+  ],
   "workflows": [],
-  "networkWhitelist": ["www.googleapis.com"],
-  "pricing": { "model": "free" },
+  "networkWhitelist": [
+    "www.googleapis.com"
+  ],
+  "pricing": {
+    "model": "free"
+  },
   "license": "Apache-2.0",
   "homepage": "https://hub.arunrajiah.com/products/veska",
-  "supportEmail": "arunrajiah@gmail.com"
+  "supportEmail": "arunrajiah@gmail.com",
+  "config": [
+    {
+      "key": "calendarId",
+      "label": "Calendar ID",
+      "help": "Leave empty for your main calendar."
+    }
+  ],
+  "oauth": {
+    "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+    "tokenUrl": "https://oauth2.googleapis.com/token",
+    "scopes": [
+      "https://www.googleapis.com/auth/calendar.events"
+    ],
+    "authorizeParams": {
+      "access_type": "offline",
+      "prompt": "consent"
+    }
+  },
+  "events": {
+    "Deal.created": "onDealChanged",
+    "Deal.updated": "onDealChanged",
+    "Ticket.created": "onTicketChanged",
+    "Ticket.updated": "onTicketChanged"
+  }
 }

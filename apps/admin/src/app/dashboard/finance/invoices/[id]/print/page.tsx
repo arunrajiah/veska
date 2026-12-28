@@ -18,8 +18,11 @@ interface InvoiceData {
   due_date?: string;
   issuedAt?: string;
   issue_date?: string;
+  customer_email?: string;
+  tax_total?: number;
+  amount_paid?: number;
   lineItems?: Array<{ description: string; quantity: number; unitPrice: number; total: number }>;
-  line_items?: Array<{ description: string; quantity: number; unit_price: number; amount: number }>;
+  line_items?: Array<{ description: string; quantity: number; unit_price: number; amount?: number }>;
   notes?: string;
   currency?: string;
   paymentTerms?: string;
@@ -29,6 +32,7 @@ interface InvoiceData {
 interface InvoiceRecord {
   id: string;
   data: InvoiceData;
+  seller?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -62,7 +66,7 @@ function getLineItems(record: InvoiceRecord) {
       description: li.description,
       quantity: li.quantity,
       unitPrice: li.unit_price,
-      total: li.amount,
+      total: li.amount ?? li.quantity * li.unit_price,
     }));
   }
   return [];
@@ -100,7 +104,6 @@ export default async function InvoicePrintPage({ params }: { params: Promise<{ i
   return (
     <>
       <style>{`
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         body {
           font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
           font-size: 14px;
@@ -117,13 +120,6 @@ export default async function InvoicePrintPage({ params }: { params: Promise<{ i
           padding: 48px;
         }
         .inv-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 40px; }
-        .logo {
-          width: 48px; height: 48px;
-          background: #111827; border-radius: 10px;
-          display: flex; align-items: center; justify-content: center;
-          color: #fff; font-weight: 700; font-size: 20px;
-          line-height: 1;
-        }
         .company-name { font-size: 16px; font-weight: 700; margin-top: 8px; }
         .company-sub { font-size: 12px; color: #6b7280; }
         .invoice-meta { text-align: right; }
@@ -181,9 +177,7 @@ export default async function InvoicePrintPage({ params }: { params: Promise<{ i
         {/* Header */}
         <div className="inv-header">
           <div>
-            <div className="logo">V</div>
-            <div className="company-name">Your Company</div>
-            <div className="company-sub">billing@example.com</div>
+            <div className="company-name">{invoice.seller}</div>
           </div>
           <div className="invoice-meta">
             <h1>INVOICE</h1>
@@ -196,13 +190,12 @@ export default async function InvoicePrintPage({ params }: { params: Promise<{ i
         <div className="parties">
           <div className="party-block">
             <div className="party-label">From</div>
-            <div className="party-name">Your Company</div>
-            <div className="party-detail">billing@example.com</div>
+            <div className="party-name">{invoice.seller}</div>
           </div>
           <div className="party-block right">
             <div className="party-label">Bill To</div>
             <div className="party-name">{clientName}</div>
-            {d.clientEmail && <div className="party-detail">{d.clientEmail}</div>}
+            {(d.clientEmail ?? d.customer_email) && <div className="party-detail">{d.clientEmail ?? d.customer_email}</div>}
             {d.clientAddress && <div className="party-detail">{d.clientAddress}</div>}
           </div>
         </div>
@@ -267,11 +260,17 @@ export default async function InvoicePrintPage({ params }: { params: Promise<{ i
           </div>
           <div className="totals-row">
             <span>Tax</span>
-            <span>{fmt(d.tax, currency)}</span>
+            <span>{fmt(d.tax_total ?? d.tax, currency)}</span>
           </div>
+          {!!d.amount_paid && (
+            <div className="totals-row">
+              <span>Paid</span>
+              <span>{fmt(d.amount_paid, currency)}</span>
+            </div>
+          )}
           <div className="totals-row grand">
-            <span>Total Due</span>
-            <span>{fmt(d.total, currency)}</span>
+            <span>{d.amount_paid ? 'Still owed' : 'Total due'}</span>
+            <span>{fmt(Number(d.total ?? 0) - Number(d.amount_paid ?? 0), currency)}</span>
           </div>
         </div>
 

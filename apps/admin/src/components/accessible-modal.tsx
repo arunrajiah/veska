@@ -89,7 +89,7 @@ export function AccessibleModal({ open, onClose, title, children }: AccessibleMo
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 w-full max-w-lg mx-4 bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden"
+        className="relative z-10 w-full max-w-lg mx-4 bg-white rounded-2xl shadow-2xl overflow-hidden"
       >
         {children}
       </div>

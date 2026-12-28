@@ -3,7 +3,8 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
-import { getStripe } from '../lib/stripe.js';
+import { getStripe, toStripeAmount } from '../lib/stripe.js';
+import { balanceOf } from '../lib/invoice-money.js';
 
 export const portalRouter = new Hono();
 
@@ -39,6 +40,12 @@ async function resolvePortalToken(token: string): Promise<PortalToken | null> {
   return pt;
 }
 
+/** Invoices this portal visitor may see. Drafts and invoices waiting for approval are not theirs yet. */
+const ownInvoice = (pt: PortalToken) => sql`"deletedAt" IS NULL
+  AND COALESCE(data->>'status', 'draft') NOT IN ('draft', 'pending_approval', 'rejected')
+  AND data->>'vendorId' IS NULL AND data->>'supplierId' IS NULL
+  AND (data->>'contactId' = ${pt.contactId} OR data->>'customer_id' = ${pt.contactId} OR lower(COALESCE(data->>'contactEmail', data->>'customer_email')) = lower(${pt.email}))`;
+
 // ── GET /portal/:token ────────────────────────────────────────
 
 portalRouter.get('/:token', async (c) => {
@@ -53,7 +60,7 @@ portalRouter.get('/:token', async (c) => {
         FROM "entityRecords"
         WHERE "tenantId" = ${pt.tenantId}
           AND "entityType" = 'Invoice'
-          AND (data->>'contactId' = ${pt.contactId} OR data->>'contactEmail' = ${pt.email})
+          AND ${ownInvoice(pt)}
       `),
       sharedDb.execute(sql`
         SELECT COUNT(*) AS cnt
@@ -88,17 +95,18 @@ portalRouter.get('/:token/invoices', async (c) => {
       SELECT
         id,
         code,
-        data->>'invoiceNumber' AS "invoiceNumber",
+        COALESCE(data->>'number', data->>'invoiceNumber') AS "invoiceNumber",
         data->>'total'         AS total,
+        data->>'amount_paid'   AS "amountPaid",
         data->>'currency'      AS currency,
         data->>'status'        AS status,
-        data->>'dueDate'       AS "dueDate",
-        data->>'issuedAt'      AS "issuedAt",
+        COALESCE(data->>'due_date', data->>'dueDate')     AS "dueDate",
+        COALESCE(data->>'issue_date', data->>'issuedAt') AS "issuedAt",
         "createdAt"
       FROM "entityRecords"
       WHERE "tenantId" = ${pt.tenantId}
         AND "entityType" = 'Invoice'
-        AND (data->>'contactId' = ${pt.contactId} OR data->>'contactEmail' = ${pt.email})
+        AND ${ownInvoice(pt)}
       ORDER BY "createdAt" DESC
     `);
 
@@ -123,7 +131,7 @@ portalRouter.get('/:token/invoices/:invoiceId', async (c) => {
       WHERE id = ${invoiceId}
         AND "tenantId" = ${pt.tenantId}
         AND "entityType" = 'Invoice'
-        AND (data->>'contactId' = ${pt.contactId} OR data->>'contactEmail' = ${pt.email})
+        AND ${ownInvoice(pt)}
     `);
 
     const invoice = (rows as unknown as unknown[])[0];
@@ -150,7 +158,7 @@ portalRouter.post('/:token/invoices/:id/pay', async (c) => {
       WHERE id = ${id}
         AND "tenantId" = ${pt.tenantId}
         AND "entityType" = 'Invoice'
-        AND (data->>'contactId' = ${pt.contactId} OR data->>'contactEmail' = ${pt.email})
+        AND ${ownInvoice(pt)}
     `);
 
     const invoice = (rows as unknown as Array<{ id: string; data: Record<string, unknown> }>)[0];
@@ -161,12 +169,13 @@ portalRouter.post('/:token/invoices/:id/pay', async (c) => {
     if (status === 'paid') {
       return c.json({ error: 'Invoice is already paid' }, 400);
     }
+    const owed = Math.round(balanceOf(invoiceData) * 100);
+    if (owed <= 0) return c.json({ error: 'Nothing is owed on this invoice' }, 400);
 
     const stripe = getStripe();
     const portalBase = process.env['PORTAL_BASE_URL'] ?? 'http://localhost:3000';
     const invoiceNumber = (invoiceData['number'] as string | undefined) ?? (invoiceData['invoiceNumber'] as string | undefined) ?? id;
     const currency = ((invoiceData['currency'] as string | undefined) ?? 'usd').toLowerCase();
-    const total = (invoiceData['total'] as number | undefined) ?? 0;
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ['card'],
@@ -175,7 +184,7 @@ portalRouter.post('/:token/invoices/:id/pay', async (c) => {
           price_data: {
             currency,
             product_data: { name: `Invoice ${invoiceNumber}` },
-            unit_amount: Math.round(total * 100),
+            unit_amount: toStripeAmount(owed, currency),
           },
           quantity: 1,
         },

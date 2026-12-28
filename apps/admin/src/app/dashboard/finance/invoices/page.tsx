@@ -18,6 +18,8 @@ export interface Invoice {
     subtotal?: number;
     tax?: number;
     total?: number;
+    amount_paid?: number;
+    payment_date?: string;
     amount?: number;
     dueDate?: string;
     due_date?: string;

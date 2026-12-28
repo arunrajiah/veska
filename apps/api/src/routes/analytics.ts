@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import { OPEN, OWED, TOTAL, invoicePayments, usdConverter } from '../lib/invoice-sql.js';
 
 export const analyticsRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -70,14 +71,10 @@ analyticsRouter.get('/revenue', async (c) => {
   try {
     const result = await db.execute(sql`
       SELECT
-        DATE_TRUNC(${trunc}, "createdAt")::date AS bucket,
-        COALESCE(SUM(CAST(COALESCE(data->>'total', data->>'amount') AS numeric)), 0) AS revenue
-      FROM "entityRecords"
-      WHERE "tenantId" = ${tenantId}
-        AND "entityType" = 'Invoice'
-        AND data->>'status' = 'paid'
-        AND "createdAt" >= NOW() - (${days} || ' days')::interval
-        AND "deletedAt" IS NULL
+        DATE_TRUNC(${trunc}, day)::date AS bucket,
+        COALESCE(SUM(amount), 0) AS revenue
+      FROM ${await invoicePayments(tenantId)} paid
+      WHERE day >= (NOW() - (${days} || ' days')::interval)::date
       GROUP BY bucket
       ORDER BY bucket ASC
     `);
@@ -117,10 +114,11 @@ analyticsRouter.get('/expenses', async (c) => {
   const { days } = parsePeriod(c.req.query('period'));
 
   try {
+    const usd = await usdConverter();
     const result = await db.execute(sql`
       SELECT
         COALESCE(data->>'category', 'Uncategorised') AS category,
-        COALESCE(SUM(CAST(data->>'amount' AS numeric)), 0) AS total
+        COALESCE(SUM(${usd(TOTAL)}), 0) AS total
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Expense'
@@ -328,19 +326,17 @@ analyticsRouter.get('/summary', async (c) => {
     try { return await fn(); } catch { return fallback; }
   }
 
+  const usd = await usdConverter();
+  const payments = await invoicePayments(tenantId);
   const [revenue30d, expenses30d, openInvoices, headcount, openTickets, pipeline] =
     await Promise.all([
       safeQuery(() => db.execute(sql`
-        SELECT COALESCE(SUM(CAST(COALESCE(data->>'total', data->>'amount') AS numeric)), 0) AS total
-        FROM "entityRecords"
-        WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'Invoice'
-          AND data->>'status' = 'paid'
-          AND "createdAt" >= NOW() - INTERVAL '30 days'
-          AND "deletedAt" IS NULL
+        SELECT COALESCE(SUM(amount), 0) AS total
+        FROM ${payments} paid
+        WHERE day >= (NOW() - INTERVAL '30 days')::date
       `), null),
       safeQuery(() => db.execute(sql`
-        SELECT COALESCE(SUM(CAST(data->>'amount' AS numeric)), 0) AS total
+        SELECT COALESCE(SUM(${usd(TOTAL)}), 0) AS total
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Expense'
@@ -350,11 +346,11 @@ analyticsRouter.get('/summary', async (c) => {
       safeQuery(() => db.execute(sql`
         SELECT
           COUNT(*) AS count,
-          COALESCE(SUM(CAST(COALESCE(data->>'total', data->>'amount') AS numeric)), 0) AS value
+          COALESCE(SUM(${usd(OWED)}), 0) AS value
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Invoice'
-          AND data->>'status' NOT IN ('paid', 'cancelled')
+          AND ${OPEN}
           AND "deletedAt" IS NULL
       `), null),
       safeQuery(() => db.execute(sql`

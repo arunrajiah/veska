@@ -16,12 +16,16 @@ Isolated Node.js `worker_threads` with a capability-restricted SDK. Each plugin 
 
 ## Security Model
 
-1. Plugins receive a `veska` SDK proxy scoped to their declared capabilities and their tenant.
-2. Network access is enforced via a custom `fetch` wrapper that checks the plugin's declared `network_whitelist` before each request.
-3. Filesystem access is blocked (`fs` module is not available in the worker context).
-4. `require`/`import` inside the worker is restricted to the plugin's own bundle and a whitelist of safe standard modules.
-5. CPU time limits per job invocation (configurable, default 30 seconds).
-6. Memory limits per worker (configurable, default 256 MB).
+1. Plugins receive a context object scoped to their declared capabilities and their tenant. Every call is checked in the host, not in the worker.
+2. `fetch` is passed to the host, which only allows hosts in the manifest's `networkWhitelist`.
+3. The plugin's code runs in a separate `vm` context without `require`, `process` or environment variables.
+4. A run is stopped after 30 seconds, and a worker has a 64 MB heap limit.
+
+This keeps honest plugins inside their limits. It is **not** a boundary against hostile code: neither `worker_threads` nor `vm` is designed for that. So only the official plugins, which are built into the API, can be installed by default. `ALLOW_CUSTOM_PLUGINS=true` lets admins upload others, and is meant for code you trust as much as Veska itself.
+
+## Runs
+
+Database triggers write record changes to `pluginEvents`, in the same transaction as the change. The API turns these and incoming webhooks into rows in `pluginRuns`, and repeats failed runs with growing pauses. Changes a plugin makes itself are not sent back to it.
 
 ## Alternatives Considered
 

@@ -1,3 +1,5 @@
+import Link from 'next/link';
+import { formatCurrency } from '@/lib/currency.js';
 import { apiFetch } from '@/lib/api.js';
 
 interface MonthEntry {
@@ -7,6 +9,8 @@ interface MonthEntry {
 }
 
 interface FinanceReport {
+  currency?: string;
+  currencies?: string[];
   totalInvoiced: number;
   totalPaid: number;
   totalOutstanding: number;
@@ -14,11 +18,8 @@ interface FinanceReport {
   byMonth: MonthEntry[];
 }
 
-function fmt(value: number): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
-}
-
-export default async function FinanceReportPage() {
+export default async function FinanceReportPage({ searchParams }: { searchParams: Promise<{ currency?: string }> }) {
+  const { currency: wanted } = await searchParams;
   const tenantId = process.env.VESKA_TENANT_ID ?? '';
 
   let report: FinanceReport = {
@@ -30,10 +31,13 @@ export default async function FinanceReportPage() {
   };
 
   try {
-    report = await apiFetch<FinanceReport>('/api/v1/reports/finance', tenantId);
+    report = await apiFetch<FinanceReport>(`/api/v1/reports/finance${wanted ? `?currency=${encodeURIComponent(wanted)}` : ''}`, tenantId);
   } catch {
     // fall through to empty state
   }
+
+  const currency = report.currency ?? 'USD';
+  const fmt = (value: number) => formatCurrency(value, currency);
 
   const stats = [
     { label: 'Total invoiced', value: fmt(report.totalInvoiced), color: 'text-gray-900' },
@@ -47,6 +51,19 @@ export default async function FinanceReportPage() {
       <div className="mb-8">
         <h1 className="text-2xl font-semibold text-gray-900">Finance Summary</h1>
         <p className="text-sm text-gray-500 mt-1">Invoice totals, payments, and monthly trends.</p>
+        {(report.currencies?.length ?? 0) > 1 && (
+          <div className="flex gap-2 mt-3">
+            {report.currencies!.map((c) => (
+              <Link
+                key={c}
+                href={`/dashboard/reports/finance?currency=${c}`}
+                className={`text-xs px-3 py-1 rounded-full border ${c === currency ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+              >
+                {c}
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Stat cards */}

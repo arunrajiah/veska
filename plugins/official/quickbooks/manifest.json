@@ -1,21 +1,71 @@
 {
   "id": "com.veska.quickbooks",
   "name": "QuickBooks Online",
-  "version": "1.0.0",
-  "description": "Export transactions, invoices, and journal entries to QuickBooks Online. Two-way sync for customers and vendors.",
+  "version": "1.1.0",
+  "description": "New contacts, sent invoices and their payments are copied to QuickBooks Online.",
   "author": {
     "name": "Veska",
     "developerId": "veska-official",
     "email": "arunrajiah@gmail.com"
   },
   "veskaMinVersion": "0.1.0",
-  "capabilitiesRequired": ["invoice.read", "invoice.create", "contact.read", "audit.*"],
+  "capabilitiesRequired": [
+    "contact.read",
+    "audit.*"
+  ],
   "capabilitiesProvided": [],
-  "entities": ["Invoice", "Contact"],
+  "entities": [
+    "Invoice",
+    "Contact"
+  ],
   "workflows": [],
-  "networkWhitelist": ["quickbooks.api.intuit.com", "sandbox-quickbooks.api.intuit.com"],
-  "pricing": { "model": "free" },
+  "networkWhitelist": [
+    "quickbooks.api.intuit.com",
+    "sandbox-quickbooks.api.intuit.com"
+  ],
+  "pricing": {
+    "model": "free"
+  },
   "license": "Apache-2.0",
   "homepage": "https://hub.arunrajiah.com/products/veska",
-  "supportEmail": "arunrajiah@gmail.com"
+  "supportEmail": "arunrajiah@gmail.com",
+  "config": [
+    {
+      "key": "environment",
+      "label": "Company type",
+      "type": "select",
+      "default": "production",
+      "options": [
+        {
+          "value": "production",
+          "label": "Real company"
+        },
+        {
+          "value": "sandbox",
+          "label": "Sandbox (for testing)"
+        }
+      ]
+    },
+    {
+      "key": "itemId",
+      "label": "Item ID for invoice lines",
+      "help": "Leave empty to use the first service item in QuickBooks."
+    }
+  ],
+  "oauth": {
+    "authorizeUrl": "https://appcenter.intuit.com/connect/oauth2",
+    "tokenUrl": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+    "scopes": [
+      "com.intuit.quickbooks.accounting"
+    ],
+    "clientAuth": "basic",
+    "callbackParams": [
+      "realmId"
+    ]
+  },
+  "events": {
+    "Contact.created": "onContactCreated",
+    "Invoice.sent": "onInvoiceSent",
+    "Invoice.paid": "onInvoicePaid"
+  }
 }

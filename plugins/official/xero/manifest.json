@@ -1,23 +1,67 @@
 {
   "id": "com.veska.xero",
   "name": "Xero",
-  "version": "1.0.0",
-  "description": "Export invoices and contacts to Xero accounting. When a Veska invoice is paid it is posted to Xero, and new Veska contacts sync as Xero contacts.",
+  "version": "1.1.0",
+  "description": "New contacts, sent invoices and their payments are copied to Xero.",
   "author": {
     "name": "Veska",
     "developerId": "veska-official",
     "email": "arunrajiah@gmail.com"
   },
   "veskaMinVersion": "0.1.0",
-  "capabilitiesRequired": ["invoice.read", "invoice.create", "contact.read", "audit.*"],
+  "capabilitiesRequired": [
+    "contact.read",
+    "audit.*"
+  ],
   "capabilitiesProvided": [],
-  "entities": ["Invoice", "Contact"],
+  "entities": [
+    "Invoice",
+    "Contact"
+  ],
   "workflows": [],
   "agents": [],
   "channels": [],
-  "networkWhitelist": ["api.xero.com"],
-  "pricing": { "model": "free" },
+  "networkWhitelist": [
+    "api.xero.com"
+  ],
+  "pricing": {
+    "model": "free"
+  },
   "license": "Apache-2.0",
   "homepage": "https://hub.arunrajiah.com/products/veska",
-  "supportEmail": "arunrajiah@gmail.com"
+  "supportEmail": "arunrajiah@gmail.com",
+  "config": [
+    {
+      "key": "salesAccountCode",
+      "label": "Sales account code",
+      "default": "200"
+    },
+    {
+      "key": "paymentAccountCode",
+      "label": "Bank account code",
+      "help": "Payments are recorded against this account. Leave empty to copy invoices only."
+    },
+    {
+      "key": "taxType",
+      "label": "Tax type",
+      "help": "For example OUTPUT2. Without it, invoices with tax are saved as drafts in Xero for you to check."
+    }
+  ],
+  "oauth": {
+    "authorizeUrl": "https://login.xero.com/identity/connect/authorize",
+    "tokenUrl": "https://identity.xero.com/connect/token",
+    "scopes": [
+      "offline_access",
+      "accounting.contacts",
+      "accounting.invoices",
+      "accounting.payments"
+    ],
+    "clientAuth": "basic"
+  },
+  "onConnect": "onConnect",
+  "events": {
+    "Contact.created": "onContactCreated",
+    "Invoice.sent": "onInvoiceSent",
+    "Invoice.paid": "onInvoicePaid"
+  }
 }

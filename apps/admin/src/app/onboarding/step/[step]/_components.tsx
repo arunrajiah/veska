@@ -367,7 +367,7 @@ function Step2({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
                 >
                   <div
                     className={[
-                      'absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform',
+                      'absolute top-0.5 w-3 h-3 rounded-full bg-[#fff] shadow transition-transform',
                       isOn ? 'translate-x-4' : 'translate-x-0.5',
                     ].join(' ')}
                   />
@@ -636,7 +636,7 @@ function Step4({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
           >
             <div
               className={[
-                'absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-transform',
+                'absolute top-1 w-4 h-4 rounded-full bg-[#fff] shadow transition-transform',
                 aiEnabled ? 'translate-x-7' : 'translate-x-1',
               ].join(' ')}
             />
@@ -660,7 +660,7 @@ function Step4({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
           >
             <div
               className={[
-                'absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-transform',
+                'absolute top-1 w-4 h-4 rounded-full bg-[#fff] shadow transition-transform',
                 aiActions ? 'translate-x-7' : 'translate-x-1',
               ].join(' ')}
             />

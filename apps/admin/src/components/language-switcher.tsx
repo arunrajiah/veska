@@ -60,23 +60,23 @@ export function LanguageSwitcher() {
         onClick={() => setOpen((o) => !o)}
         title="Change language"
         aria-label="Change language"
-        className="flex items-center gap-1 text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition-colors text-sm"
+        className="flex items-center gap-1 text-gray-400 hover:text-gray-700 transition-colors text-sm"
       >
         <span>{current?.flag}</span>
         <span className="hidden sm:inline text-xs">{current?.code.toUpperCase()}</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1 min-w-[130px]">
+        <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-gray-200 rounded-lg shadow-lg py-1 min-w-[130px]">
           {LANGUAGES.map((lang) => (
             <button
               key={lang.code}
               type="button"
               onClick={() => selectLocale(lang.code)}
-              className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${
+              className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50 transition-colors ${
                 lang.code === currentLocale
-                  ? 'text-indigo-600 dark:text-indigo-400 font-medium'
-                  : 'text-gray-700 dark:text-gray-300'
+                  ? 'text-indigo-600 font-medium'
+                  : 'text-gray-700 '
               }`}
             >
               <span>{lang.flag}</span>

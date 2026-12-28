@@ -351,7 +351,7 @@ function QueueCard({
           />
           <code
             className={`text-xs font-mono font-semibold px-2 py-0.5 rounded ${
-              selected ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+              selected ? 'bg-[#fff]/20 text-white' : 'bg-gray-100 text-gray-700'
             }`}
           >
             {queue.name}
@@ -363,7 +363,7 @@ function QueueCard({
           title="Clean old jobs"
           className={`text-xs px-2 py-1 rounded transition-colors ${
             selected
-              ? 'bg-white/10 hover:bg-white/20 text-white/80'
+              ? 'bg-[#fff]/10 hover:bg-[#fff]/20 text-white/80'
               : 'bg-gray-100 hover:bg-gray-200 text-gray-500'
           } disabled:opacity-50`}
         >
@@ -374,17 +374,17 @@ function QueueCard({
       {/* Metric chips */}
       <div className="flex flex-wrap gap-1.5">
         <span
-          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-white/15 text-white' : 'bg-amber-50 text-amber-700 border border-amber-100'}`}
+          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-[#fff]/15 text-white' : 'bg-amber-50 text-amber-700 border border-amber-100'}`}
         >
           ⏳ {queue.waiting}
         </span>
         <span
-          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-white/15 text-white' : 'bg-blue-50 text-blue-700 border border-blue-100'}`}
+          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-[#fff]/15 text-white' : 'bg-blue-50 text-blue-700 border border-blue-100'}`}
         >
           ⚡ {queue.active}
         </span>
         <span
-          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-white/15 text-white' : 'bg-green-50 text-green-700 border border-green-100'}`}
+          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-[#fff]/15 text-white' : 'bg-green-50 text-green-700 border border-green-100'}`}
         >
           ✓ {queue.completed}
         </span>
@@ -395,14 +395,14 @@ function QueueCard({
                 ? 'bg-red-500/80 text-white'
                 : 'bg-red-50 text-red-700 border border-red-200 font-semibold'
               : selected
-                ? 'bg-white/15 text-white'
+                ? 'bg-[#fff]/15 text-white'
                 : 'bg-gray-50 text-gray-500 border border-gray-100'
           }`}
         >
           ✗ {queue.failed}
         </span>
         <span
-          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-white/15 text-white' : 'bg-purple-50 text-purple-700 border border-purple-100'}`}
+          className={`text-xs px-2 py-0.5 rounded-full font-medium ${selected ? 'bg-[#fff]/15 text-white' : 'bg-purple-50 text-purple-700 border border-purple-100'}`}
         >
           ⏱ {queue.delayed}
         </span>

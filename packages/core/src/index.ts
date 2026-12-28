@@ -32,7 +32,6 @@ export { StripeIntegrationAdapter } from './integrations/index.js';
 
 // Plugins
 export { PluginRuntime, type PluginRunContext, type PluginRunResult } from './plugins/runtime.js';
-export { PluginManager, type InstalledPlugin } from './plugins/manager.js';
 
 // Services
 export { TenantService, type CreateTenantParams, type BootstrapResult } from './services/tenant.service.js';

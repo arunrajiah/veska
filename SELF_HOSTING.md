@@ -86,13 +86,23 @@ See [.env.example](.env.example) for the full list with descriptions. Minimum re
 | `ANTHROPIC_API_KEY` | Anthropic API key for AI agents |
 | `MAGIC_LINK_SECRET` | 32+ char secret for signing login links. The API does not start in production without it |
 | `SETTINGS_ENCRYPTION_KEY` | 32 random characters that encrypt saved mail and chat credentials. Keep it: changing it makes them unreadable |
-| `API_PUBLIC_URL` | Public https address of the API. Needed for WhatsApp, Telegram, inbound email and Slack webhooks |
+| `API_PUBLIC_URL` | Public https address of the API. Needed for WhatsApp, Telegram, inbound email and Slack and plugin webhooks |
+| `ADMIN_BASE_URL` | Address people open the admin at. Used in emails and as the return address when a plugin signs in (`<address>/oauth/callback`). Default `http://localhost:3000` |
+| `ALLOW_CUSTOM_PLUGINS` | `true` lets admins upload plugins that are not part of Veska. Only for code you trust fully |
 
 ## First login and inviting people
 
 The first visit asks for a company name and an admin account. After that, sign-up is closed: invite people from **Team**. Set `ALLOW_SIGNUP=true` only if strangers may create their own company on your server.
 
 Invitations and password resets are sent by email, so save your SMTP details under **Settings** first.
+
+## Upgrading to automatic accounting
+
+`pnpm db:migrate` posts your existing invoices, payments, expenses and payroll to the ledger once. Back up the database first, then check **Finance > Accounting** and compare the profit and loss with your own books.
+
+## Connecting plugins
+
+Open **Plugins**, add one and follow the steps shown. Stripe and Shopify need the webhook address on that page. Xero, QuickBooks and Google Calendar need an app in their developer pages with the redirect address shown there.
 
 ## Connecting chat channels
 

@@ -1,86 +1,75 @@
-import type { VeskaPluginContext } from '@veska/sdk';
+import type { InboundEvent, VeskaPluginContext } from '@veska/sdk';
 
-interface StripeConfig {
-  secretKey: string;
+interface StripeCustomer {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+  phone?: string | null;
 }
 
-// Called when a Stripe customer.created webhook fires
-export async function onCustomerCreated(
-  input: { customer: { id: string; email: string; name: string; phone?: string; metadata?: Record<string, string> } },
-  ctx: VeskaPluginContext,
-): Promise<void> {
-  const { customer } = input;
-
-  // Check if contact already exists
-  const existing = await ctx.entities.find({
-    entityType: 'Contact',
-    filters: { email: customer.email },
-    limit: 1,
-  });
-
-  if (existing.length > 0) {
-    await ctx.audit.log('stripe.customer.already_exists', { stripeId: customer.id, email: customer.email });
-    return;
-  }
-
-  // Create contact
-  const nameParts = (customer.name ?? '').split(' ');
-  const firstName = nameParts[0] ?? '';
-  const lastName = nameParts.slice(1).join(' ');
-
-  await ctx.entities.create({
-    entityType: 'Contact',
-    data: {
-      first_name: firstName,
-      last_name: lastName,
-      email: customer.email,
-      phone: customer.phone,
-      notes: `Imported from Stripe. ID: ${customer.id}`,
-    },
-  });
-
-  await ctx.audit.log('stripe.customer.synced', { stripeId: customer.id, email: customer.email });
+interface StripeInvoice {
+  id: string;
+  number?: string | null;
+  customer_email?: string | null;
+  customer_name?: string | null;
+  currency: string;
+  amount_paid: number;
+  tax?: number | null;
+  created: number;
+  due_date?: number | null;
+  status_transitions?: { paid_at?: number | null };
 }
 
-// Called when a Stripe invoice.paid webhook fires
-export async function onInvoicePaid(
-  input: {
-    invoice: {
-      id: string;
-      customer_email: string;
-      amount_paid: number;
-      currency: string;
-      number: string;
-      period_start: number;
-      period_end: number;
-    };
-  },
-  ctx: VeskaPluginContext,
-): Promise<void> {
-  const { invoice } = input;
+// Stripe counts these in whole units, not hundredths.
+const WHOLE_UNITS = 'bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf'.split(' ');
+const day = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);
 
-  // Find the contact by email
-  const contacts = await ctx.entities.find({
+async function contactFor(email: string | null | undefined, name: string | null | undefined, phone: string | null | undefined, ctx: VeskaPluginContext) {
+  if (!email) return undefined;
+  const [existing] = await ctx.entities.find({ entityType: 'Contact', filters: { email }, limit: 1 });
+  if (existing) return existing.id;
+  const { id } = await ctx.entities.create({
     entityType: 'Contact',
-    filters: { email: invoice.customer_email },
-    limit: 1,
+    data: { name: name || email, email, source: 'stripe', ...(phone ? { phone } : {}) },
   });
+  return id;
+}
 
-  const contactId = (contacts[0] as { id: string } | undefined)?.id;
+/** customer.created */
+export async function onCustomerCreated({ payload }: InboundEvent<StripeCustomer>, ctx: VeskaPluginContext) {
+  const contactId = await contactFor(payload.email, payload.name, payload.phone, ctx);
+  return contactId ? { contactId } : { skipped: 'The Stripe customer has no email address' };
+}
 
-  await ctx.entities.create({
+/** invoice.paid */
+export async function onInvoicePaid({ payload: invoice }: InboundEvent<StripeInvoice>, ctx: VeskaPluginContext) {
+  // Stripe repeats events, and free trials are paid invoices of zero.
+  if (!invoice.amount_paid) return { skipped: 'Nothing was paid' };
+  const known = await ctx.storage.get<string>(`invoice:${invoice.id}`);
+  if (known) return { invoiceId: known };
+
+  const units = (n: number) => (WHOLE_UNITS.includes(invoice.currency.toLowerCase()) ? n : n / 100);
+  const paidOn = day(invoice.status_transitions?.paid_at ?? invoice.created);
+  const contactId = await contactFor(invoice.customer_email, invoice.customer_name, null, ctx);
+  const { id } = await ctx.entities.create({
     entityType: 'Invoice',
     data: {
-      number: invoice.number ?? invoice.id,
+      number: invoice.number || invoice.id,
       status: 'paid',
-      customer_id: contactId,
-      issue_date: new Date(invoice.period_start * 1000).toISOString().split('T')[0],
-      due_date: new Date(invoice.period_end * 1000).toISOString().split('T')[0],
-      total: invoice.amount_paid / 100,
+      issue_date: day(invoice.created),
+      due_date: day(invoice.due_date ?? invoice.created),
+      payment_date: paidOn,
+      payment_method: 'Stripe',
+      total: units(invoice.amount_paid),
+      amount_paid: units(invoice.amount_paid),
+      ...(invoice.tax ? { tax_total: units(invoice.tax) } : {}),
+      ...(contactId ? { customer_id: contactId } : {}),
       currency: invoice.currency.toUpperCase(),
+      line_items: [],
       notes: `Imported from Stripe invoice ${invoice.id}`,
     },
   });
-
-  await ctx.audit.log('stripe.invoice.synced', { stripeInvoiceId: invoice.id });
+  await ctx.storage.set(`invoice:${invoice.id}`, id);
+  await ctx.audit.log('stripe.invoice.synced', { stripeInvoiceId: invoice.id, invoiceId: id });
+  return { invoiceId: id };
 }

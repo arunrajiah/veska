@@ -145,6 +145,20 @@ export const AGENT_TOOLS: AgentTool[] = [
     call: (i) => ({ method: 'GET', path: '/expenses', query: pick(i, 'status') }),
   },
   {
+    name: 'profit_and_loss',
+    description: 'Income, expenses and net profit from the books for a period. Leave dates out for this year so far.',
+    properties: { from: { ...text, description: 'YYYY-MM-DD' }, to: { ...text, description: 'YYYY-MM-DD' }, currency: { ...text, description: 'For example USD' } },
+    route: ['GET', '/finance/statements/profit-loss'],
+    call: (i) => ({ method: 'GET', path: '/finance/statements/profit-loss', query: pick(i, 'from', 'to', 'currency') }),
+  },
+  {
+    name: 'who_owes_us',
+    description: 'Unpaid customer invoices with how many days late each one is, and totals by age.',
+    properties: {},
+    route: ['GET', '/finance/statements/receivables'],
+    call: () => ({ method: 'GET', path: '/finance/statements/receivables' }),
+  },
+  {
     name: 'list_tickets',
     description: 'Customer support tickets.',
     properties: {

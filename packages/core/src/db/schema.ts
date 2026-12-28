@@ -205,6 +205,8 @@ export const ledgerEntries = pgTable('ledgerEntries', {
   periodYear: text('periodYear').notNull(),
   periodMonth: text('periodMonth').notNull(),
   createdBy: uuid('createdBy'),
+  // 'auto' rows are written by database triggers (migration 0041), 'manual' ones by people.
+  source: text('source').notNull().default('manual'),
   createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   // No updatedAt — ledger entries are immutable
 }, (t) => [

@@ -1,205 +1,98 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
+import { PluginManifestSchema } from '@veska/sdk';
 import { z } from 'zod';
-import { eq, and, isNull } from 'drizzle-orm';
-import { schema, PluginManager, PluginRuntime } from '@veska/core';
-import { sharedDb, sharedAuditService, sharedQueueService } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
+import { readInbound, verifyInbound } from '../lib/plugin-rules.js';
+import {
+  OFFICIAL, PluginError, customAllowed, describe, disconnect, finishSignIn, installByHookKey, installPlugin, listPlugins, listRuns,
+  queueInbound, redirectUri, retryRun, saveSettings, signInUrl, uninstallPlugin,
+} from '../lib/plugins.js';
 
+type C = Context<{ Variables: TenantContext }>;
 export const pluginsRouter = new Hono<{ Variables: TenantContext }>();
 
-const pluginManager = new PluginManager(sharedDb);
-const runtime = new PluginRuntime({ timeoutMs: 30_000 });
-
-// ── List installed plugins ────────────────────────────────────
-
-pluginsRouter.get('/', async (c) => {
+const guarded = async (c: C, name: string, fn: () => Promise<Response>): Promise<Response> => {
   try {
-    const { tenantId } = c.get('tenantCtx');
-    const plugins = await pluginManager.list(tenantId);
-    return c.json({ plugins });
+    return await fn();
   } catch (err) {
-    return handleRouteError(c, err, 'GET /plugins');
+    if (err instanceof PluginError) return c.json({ error: err.message }, err.status);
+    return handleRouteError(c, err, name);
   }
+};
+
+pluginsRouter.get('/', (c) => guarded(c, 'GET /plugins', async () =>
+  c.json({ plugins: await listPlugins(c.get('tenantCtx').tenantId), redirectUri: redirectUri(), customAllowed: customAllowed() })));
+
+/** After signing in with the other service the browser lands on the admin, which sends the result here. */
+pluginsRouter.post('/oauth/finish', zValidator('json', z.record(z.string(), z.string())), (c) => guarded(c, 'POST /plugins/oauth/finish', async () => {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  const i = await finishSignIn(tenantId, identityId, c.req.valid('json'));
+  return c.json({ plugin: describe(i, i) });
+}));
+
+pluginsRouter.post('/custom', zValidator('json', z.object({ manifest: PluginManifestSchema, code: z.string().min(1).max(2_000_000) })), (c) =>
+  guarded(c, 'POST /plugins/custom', async () => {
+    if (!customAllowed()) throw new PluginError('This server only runs the official plugins. Set ALLOW_CUSTOM_PLUGINS=true to allow others.', 403);
+    const { tenantId, identityId } = c.get('tenantCtx');
+    const bundle = c.req.valid('json');
+    if (OFFICIAL.has(bundle.manifest.id)) throw new PluginError('This name belongs to an official plugin', 409);
+    const i = await installPlugin(tenantId, identityId, bundle.manifest.id, bundle);
+    return c.json({ plugin: describe(i, i) }, 201);
+  }));
+
+pluginsRouter.post('/runs/:runId/retry', (c) => guarded(c, 'POST /plugins/runs/:runId/retry', async () => {
+  if (!(await retryRun(c.get('tenantCtx').tenantId, c.req.param('runId') ?? ''))) throw new PluginError('Only failed runs can be tried again', 409);
+  return c.json({ success: true });
+}));
+
+pluginsRouter.post('/:pluginId/install', (c) => guarded(c, 'POST /plugins/:pluginId/install', async () => {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  const id = c.req.param('pluginId') ?? '';
+  if (!OFFICIAL.has(id)) throw new PluginError('There is no plugin with this name', 404);
+  const i = await installPlugin(tenantId, identityId, id);
+  return c.json({ plugin: describe(i, i) }, 201);
+}));
+
+pluginsRouter.put('/:pluginId', zValidator('json', z.object({
+  values: z.record(z.string(), z.string().max(5000)).default({}), enabled: z.boolean().optional(),
+})), (c) => guarded(c, 'PUT /plugins/:pluginId', async () => {
+  const { values, enabled } = c.req.valid('json');
+  const i = await saveSettings(c.get('tenantCtx').tenantId, c.req.param('pluginId') ?? '', values, enabled);
+  return c.json({ plugin: describe(i, i) });
+}));
+
+pluginsRouter.post('/:pluginId/connect', (c) => guarded(c, 'POST /plugins/:pluginId/connect', async () => {
+  const { tenantId, identityId } = c.get('tenantCtx');
+  return c.json({ url: await signInUrl(tenantId, identityId, c.req.param('pluginId') ?? '') });
+}));
+
+pluginsRouter.post('/:pluginId/disconnect', (c) => guarded(c, 'POST /plugins/:pluginId/disconnect', async () => {
+  const i = await disconnect(c.get('tenantCtx').tenantId, c.req.param('pluginId') ?? '');
+  return c.json({ plugin: describe(i, i) });
+}));
+
+pluginsRouter.get('/:pluginId/runs', (c) => guarded(c, 'GET /plugins/:pluginId/runs', async () =>
+  c.json({ runs: await listRuns(c.get('tenantCtx').tenantId, c.req.param('pluginId') ?? '') })));
+
+pluginsRouter.delete('/:pluginId', (c) => guarded(c, 'DELETE /plugins/:pluginId', async () => {
+  if (!(await uninstallPlugin(c.get('tenantCtx').tenantId, c.req.param('pluginId') ?? ''))) throw new PluginError('This plugin is not installed', 404);
+  return c.json({ success: true });
+}));
+
+/** Public: POST /hooks/plugins/:key. The key picks the install, the signature proves the sender. */
+export const pluginHooksRouter = new Hono();
+
+pluginHooksRouter.post('/:key', async (c) => {
+  const i = await installByHookKey(c.req.param('key'));
+  const inbound = i?.manifest.inbound;
+  if (!i || !inbound) return c.json({ error: 'Not found' }, 404);
+  const body = await c.req.text();
+  if (body.length > 2_000_000) return c.json({ error: 'Too large' }, 413);
+  const header = (name: string) => c.req.header(name);
+  if (!verifyInbound(inbound.signature, i.secrets[inbound.secretKey] ?? '', header, body)) return c.json({ error: 'Invalid signature' }, 401);
+  const call = readInbound(inbound.signature, header, body);
+  if (!call) return c.json({ error: 'Invalid body' }, 400);
+  return c.json({ received: true, handled: await queueInbound(i, call) });
 });
-
-// ── Install a plugin ──────────────────────────────────────────
-
-pluginsRouter.post(
-  '/install',
-  zValidator(
-    'json',
-    z.object({
-      manifest: z.object({
-        pluginId: z.string().min(1),
-        name: z.string().min(1),
-        version: z.string().min(1),
-      }),
-      code: z.string().min(1),
-      config: z.record(z.unknown()).optional(),
-    }),
-  ),
-  async (c) => {
-    try {
-      const { tenantId } = c.get('tenantCtx');
-      const { manifest, code, config } = c.req.valid('json');
-
-      const plugin = await pluginManager.install(tenantId, manifest, code, config ?? {});
-      return c.json({ plugin }, 201);
-    } catch (err) {
-      return handleRouteError(c, err, 'POST /plugins/install');
-    }
-  },
-);
-
-// ── Uninstall a plugin ────────────────────────────────────────
-
-pluginsRouter.delete('/:pluginId', async (c) => {
-  try {
-    const { tenantId } = c.get('tenantCtx');
-    const pluginId = c.req.param('pluginId');
-
-    await pluginManager.uninstall(tenantId, pluginId);
-    return c.json({ success: true });
-  } catch (err) {
-    return handleRouteError(c, err, 'DELETE /plugins/:pluginId');
-  }
-});
-
-// ── Run a plugin function ─────────────────────────────────────
-
-pluginsRouter.post(
-  '/:pluginId/run',
-  zValidator(
-    'json',
-    z.object({
-      functionName: z.string().min(1),
-      input: z.record(z.unknown()).optional(),
-    }),
-  ),
-  async (c) => {
-    try {
-    const { tenantId } = c.get('tenantCtx');
-    const pluginId = c.req.param('pluginId');
-    const { functionName, input } = c.req.valid('json');
-
-    const pluginCode = await pluginManager.getCode(tenantId, pluginId);
-
-    const sdkHandlers: Parameters<typeof runtime.run>[0]['context']['sdkHandlers'] = {
-      'entities.find': async (args) => {
-        const [entityType, filters] = args as [string, Record<string, unknown>?];
-        const conditions = [
-          eq(schema.entityRecords.tenantId, tenantId),
-          eq(schema.entityRecords.entityType, entityType),
-          isNull(schema.entityRecords.deletedAt),
-        ];
-        if (filters?.id && typeof filters.id === 'string') {
-          conditions.push(eq(schema.entityRecords.id, filters.id));
-        }
-        return sharedDb.query.entityRecords.findMany({ where: and(...conditions) });
-      },
-
-      'entities.findOne': async (args) => {
-        const [entityType, id] = args as [string, string];
-        return sharedDb.query.entityRecords.findFirst({
-          where: and(
-            eq(schema.entityRecords.tenantId, tenantId),
-            eq(schema.entityRecords.entityType, entityType),
-            eq(schema.entityRecords.id, id),
-            isNull(schema.entityRecords.deletedAt),
-          ),
-        });
-      },
-
-      'entities.create': async (args) => {
-        const [entityType, data] = args as [string, Record<string, unknown>];
-        const [record] = await sharedDb
-          .insert(schema.entityRecords)
-          .values({ tenantId, entityType, data })
-          .returning();
-        return record;
-      },
-
-      'entities.update': async (args) => {
-        const [, id, data] = args as [string, string, Record<string, unknown>];
-        const existing = await sharedDb.query.entityRecords.findFirst({
-          where: and(
-            eq(schema.entityRecords.tenantId, tenantId),
-            eq(schema.entityRecords.id, id),
-            isNull(schema.entityRecords.deletedAt),
-          ),
-        });
-        if (!existing) throw new Error(`Entity not found: ${id}`);
-        const [updated] = await sharedDb
-          .update(schema.entityRecords)
-          .set({ data: { ...(existing.data as Record<string, unknown>), ...data }, updatedAt: new Date() })
-          .where(eq(schema.entityRecords.id, id))
-          .returning();
-        return updated;
-      },
-
-      'entities.delete': async (args) => {
-        const [, id] = args as [string, string];
-        await sharedDb
-          .update(schema.entityRecords)
-          .set({ deletedAt: new Date(), updatedAt: new Date() })
-          .where(and(eq(schema.entityRecords.tenantId, tenantId), eq(schema.entityRecords.id, id)));
-        return { success: true };
-      },
-
-      'workflows.trigger': async (args) => {
-        const [workflowName, context] = args as [string, Record<string, unknown>];
-        const jobId = await (sharedQueueService.enqueue as (
-          name: string,
-          payload: Record<string, unknown>,
-        ) => Promise<string>)('workflow.trigger', { tenantId, workflowName, context });
-        return { jobId };
-      },
-
-      'channels.send': async (args) => {
-        const [channelName, recipientChannelId, message] = args as [
-          string,
-          string,
-          { text: string; threadId?: string },
-        ];
-        const jobId = await sharedQueueService.enqueue('channel.send_message', {
-          tenantId,
-          channelName,
-          recipientChannelId,
-          message,
-        });
-        return { jobId };
-      },
-
-      'audit.log': async (args) => {
-        const [event] = args as [Record<string, unknown>];
-        await sharedAuditService.log({
-          tenantId,
-          actorType: 'plugin',
-          action: (event['action'] as string) ?? 'plugin.action',
-          resourceType: event['resourceType'] as string | undefined,
-          resourceId: event['resourceId'] as string | undefined,
-          metadata: { pluginId, ...(event['metadata'] as Record<string, unknown> | undefined) },
-        });
-        return { success: true };
-      },
-    };
-
-    const result = await runtime.run({
-      pluginCode,
-      functionName,
-      input: input ?? {},
-      context: { tenantId, pluginId, sdkHandlers },
-    });
-
-    if (!result.success) {
-      return c.json({ error: result.error, durationMs: result.durationMs }, 500);
-    }
-
-    return c.json({ result: result.result, durationMs: result.durationMs });
-    } catch (err) {
-      return handleRouteError(c, err, 'POST /plugins/:pluginId/run');
-    }
-  },
-);

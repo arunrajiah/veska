@@ -15,7 +15,7 @@ import { financeRouter } from './routes/finance.js';
 import { hrRouter } from './routes/hr.js';
 import { inventoryRouter } from './routes/inventory.js';
 import { workflowsRouter } from './routes/workflows.js';
-import { pluginsRouter } from './routes/plugins.js';
+import { pluginHooksRouter, pluginsRouter } from './routes/plugins.js';
 import { integrationsRouter } from './routes/integrations.js';
 import { auditRouter } from './routes/audit.js';
 import { webhooksRouter } from './routes/webhooks.js';
@@ -93,6 +93,7 @@ import { connectAgentToApi } from './lib/agent.js';
 import { startAllSlackSockets, stopAllSlackSockets } from './lib/slack-socket.js';
 import { workflowHooksRouter } from './routes/workflow-hooks.js';
 import { registerWorkflowWorker } from './workers/workflow-worker.js';
+import { registerPluginWorker } from './workers/plugin-worker.js';
 import { registerChannelWorkers } from './workers/channel-worker.js';
 import { registerEnrichmentWorker } from './workers/enrichment-worker.js';
 import { registerAnomalyWorker } from './workers/anomaly-worker.js';
@@ -188,6 +189,7 @@ app.route('/track', trackingRouter);
 // Chat channel webhooks: one secret address per connection, checked against the provider's signature.
 app.use('/hooks/*', inMemoryRateLimit({ windowMs: 60_000, max: 600 }));
 app.route('/hooks/channels', channelHooksRouter);
+app.route('/hooks/plugins', pluginHooksRouter);
 app.route('/hooks/workflows', workflowHooksRouter);
 
 // Stripe webhook — authenticated by Stripe signature, NOT Bearer tokens.
@@ -297,6 +299,7 @@ void startAllSlackSockets().catch((err) => console.error('[slack] startup failed
 
 // Workflows: events, schedules and runs
 registerWorkflowWorker(sharedQueueService);
+registerPluginWorker(sharedQueueService);
 
 // AI entity enrichment worker
 registerEnrichmentWorker(sharedQueueService, sharedDb, sharedLlm, sharedAuditService);

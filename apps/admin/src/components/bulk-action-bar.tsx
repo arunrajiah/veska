@@ -26,7 +26,7 @@ export function BulkActionBar({ selectedCount, actions, onClear }: BulkActionBar
         aria-label="Bulk actions"
         className="pointer-events-auto flex items-center gap-3 bg-gray-900 text-white px-5 py-3 rounded-2xl shadow-2xl"
       >
-        <span aria-live="polite" className="text-sm font-medium text-gray-300 mr-1">
+        <span aria-live="polite" className="text-sm font-medium text-white/80 mr-1">
           {selectedCount} {selectedCount === 1 ? 'item' : 'items'} selected
         </span>
         {actions.map((action) => (
@@ -44,7 +44,7 @@ export function BulkActionBar({ selectedCount, actions, onClear }: BulkActionBar
         ))}
         <button
           onClick={onClear}
-          className="text-sm px-3 py-1.5 rounded-lg font-medium text-gray-400 hover:text-white transition-colors"
+          className="text-sm px-3 py-1.5 rounded-lg font-medium text-white/70 hover:text-white transition-colors"
         >
           Cancel
         </button>

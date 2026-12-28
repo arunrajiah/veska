@@ -4,6 +4,7 @@ import { AIUsageService } from '@veska/core';
 import type { Context } from 'hono';
 import { aiLimit } from '../lib/rate-limiters.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import { OPEN, OWED, usdConverter } from '../lib/invoice-sql.js';
 import type { SessionContext } from '../middleware/session.js';
 import { runAgent } from '../lib/agent.js';
 import { sharedLlm, sharedQueueService } from '../shared.js';
@@ -32,6 +33,7 @@ aiRouter.post('/insights', aiLimit, async (c) => {
   const focus = body.focus;
 
   // Fetch KPI snapshot in parallel
+  const usd = await usdConverter();
   const [
     openInvoicesResult,
     serviceTicketsResult,
@@ -41,11 +43,12 @@ aiRouter.post('/insights', aiLimit, async (c) => {
   ] = await Promise.all([
     // Total open invoices count + sum
     db.execute(sql`
-      SELECT COUNT(*) AS count, COALESCE(SUM((data->>'amount')::numeric), 0) AS total
+      SELECT COUNT(*) AS count, COALESCE(SUM(${usd(OWED)}), 0) AS total
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Invoice'
-        AND data->>'status' NOT IN ('paid', 'cancelled')
+        AND ${OPEN}
+        AND "deletedAt" IS NULL
     `),
     // Open service tickets by priority
     db.execute(sql`

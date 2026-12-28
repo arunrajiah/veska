@@ -84,7 +84,7 @@ function buildRedirectUrl(result: {
   resourceId?: string;
   action?: string;
 }): string {
-  const base = process.env['ADMIN_URL'] ?? 'http://localhost:3000';
+  const base = process.env['ADMIN_BASE_URL'] ?? process.env['ADMIN_URL'] ?? 'http://localhost:3000';
   const params = new URLSearchParams();
   if (result.tenantId) params.set('t', result.tenantId);
   if (result.resourceId) params.set('id', result.resourceId);

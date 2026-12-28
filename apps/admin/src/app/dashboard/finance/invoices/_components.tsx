@@ -27,7 +27,21 @@ function fmt(value: unknown, currency = 'USD'): string {
 }
 
 function getStatus(inv: Invoice): string {
-  return inv.data.status ?? 'draft';
+  const status = inv.data.status ?? 'draft';
+  const due = inv.data.due_date ?? inv.data.dueDate;
+  return ['sent', 'viewed', 'open'].includes(status) && due && due.slice(0, 10) < new Date().toISOString().slice(0, 10) ? 'overdue' : status;
+}
+
+function getPaid(inv: Invoice): number {
+  return Number(inv.data.amount_paid ?? (inv.data.status === 'paid' ? getTotal(inv) : 0));
+}
+
+/** One amount per currency, because different currencies cannot be added up. */
+function sumByCurrency(list: Invoice[], amount: (inv: Invoice) => number): string {
+  const sums = new Map<string, number>();
+  for (const inv of list) sums.set(inv.data.currency ?? 'USD', (sums.get(inv.data.currency ?? 'USD') ?? 0) + amount(inv));
+  const shown = [...sums].filter(([, v]) => v !== 0);
+  return shown.length ? shown.map(([cur, v]) => fmt(v, cur)).join(' + ') : fmt(0, [...sums.keys()][0]);
 }
 
 function getTotal(inv: Invoice): number {
@@ -64,6 +78,7 @@ const STATUS_COLORS: Record<string, string> = {
   sent: 'bg-blue-100 text-blue-700',
   paid: 'bg-green-100 text-green-700',
   overdue: 'bg-red-100 text-red-700',
+  pending_approval: 'bg-yellow-100 text-yellow-700',
   partial: 'bg-yellow-100 text-yellow-700',
   viewed: 'bg-indigo-100 text-indigo-700',
   void: 'bg-gray-100 text-gray-400',
@@ -293,29 +308,25 @@ function NewInvoiceSlideover({ onClose, onCreated, tenantId }: NewInvoiceSlideov
     setError('');
     try {
       const body = {
-        clientName: form.clientName,
-        clientEmail: form.clientEmail || undefined,
-        dueDate: form.dueDate,
-        issuedAt: form.issuedAt,
+        customer_name: form.clientName.trim(),
+        customer_email: form.clientEmail.trim() || undefined,
+        issue_date: form.issuedAt,
+        due_date: form.dueDate,
         notes: form.notes || undefined,
         currency: form.currency,
-        subtotal,
-        tax: taxAmount,
-        total,
-        lineItems: lineItems.map((li) => ({
+        line_items: lineItems.map((li) => ({
           description: li.description,
           quantity: li.quantity,
-          unitPrice: li.unitPrice,
-          total: li.quantity * li.unitPrice,
+          unit_price: li.unitPrice,
+          ...(taxPct ? { tax_rate: taxPct } : {}),
         })),
-        status: 'draft',
       };
       const res = await fetch(`/api/veska/finance/invoices`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error('The invoice could not be saved. Every line needs a description and a quantity.');
       const created = (await res.json()) as Invoice;
       onCreated(created);
     } catch (err) {
@@ -658,36 +669,28 @@ export function InvoicesClient({
   };
 
   // Stats
-  const totalInvoiced = invoices.reduce((s, inv) => s + getTotal(inv), 0);
-  const outstanding = invoices
-    .filter((inv) => ['sent', 'overdue', 'partial'].includes(getStatus(inv)))
-    .reduce((s, inv) => s + getTotal(inv), 0);
-  const overdue = invoices
-    .filter((inv) => getStatus(inv) === 'overdue')
-    .reduce((s, inv) => s + getTotal(inv), 0);
-  const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const paidThisMonth = invoices
-    .filter((inv) => {
-      if (getStatus(inv) !== 'paid') return false;
-      const d = new Date(inv.updatedAt ?? inv.createdAt);
-      return d >= startOfMonth;
-    })
-    .reduce((s, inv) => s + getTotal(inv), 0);
+  const issued = invoices.filter((inv) => !['draft', 'void', 'cancelled', 'pending_approval', 'rejected'].includes(getStatus(inv)));
+  const owed = (inv: Invoice) => getTotal(inv) - getPaid(inv);
+  const month = new Date().toISOString().slice(0, 7);
+  const totalInvoiced = sumByCurrency(issued, getTotal);
+  const outstanding = sumByCurrency(issued, owed);
+  const overdue = sumByCurrency(issued.filter((inv) => getStatus(inv) === 'overdue'), owed);
+  const paidThisMonth = sumByCurrency(issued.filter((inv) => (inv.data.payment_date ?? '').startsWith(month)), getPaid);
 
   const handleSend = async (inv: Invoice) => {
     setSendingId(inv.id);
     try {
       const res = await fetch(`/api/veska/finance/invoices/${inv.id}/send`, {
-        method: 'POST',
+        method: 'PATCH',
         headers: authHeaders(),
         body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error(await res.text());
+      const sentStatus = ((await res.json()) as { data?: { status?: string } }).data?.status ?? 'sent';
       setInvoices((prev) =>
-        prev.map((i) => (i.id === inv.id ? { ...i, data: { ...i.data, status: 'sent' } } : i)),
+        prev.map((i) => (i.id === inv.id ? { ...i, data: { ...i.data, status: sentStatus } } : i)),
       );
-      setToast({ message: 'Invoice sent successfully', type: 'success' });
+      setToast({ message: sentStatus === 'sent' ? 'Invoice sent' : 'This invoice needs approval first', type: 'success' });
     } catch {
       setToast({ message: 'Failed to send invoice', type: 'error' });
     } finally {
@@ -744,10 +747,10 @@ export function InvoicesClient({
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {[
-          { label: 'Total Invoiced', value: fmt(totalInvoiced) },
-          { label: 'Outstanding', value: fmt(outstanding), color: 'text-blue-700' },
-          { label: 'Overdue', value: fmt(overdue), color: 'text-red-600' },
-          { label: 'Paid This Month', value: fmt(paidThisMonth), color: 'text-green-700' },
+          { label: 'Total Invoiced', value: totalInvoiced },
+          { label: 'Outstanding', value: outstanding, color: 'text-blue-700' },
+          { label: 'Overdue', value: overdue, color: 'text-red-600' },
+          { label: 'Paid This Month', value: paidThisMonth, color: 'text-green-700' },
         ].map(({ label, value, color }) => (
           <div key={label} className="bg-white border border-gray-200 rounded-xl px-5 py-4">
             <p className="text-xs text-gray-500 mb-1">{label}</p>

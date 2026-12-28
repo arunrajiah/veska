@@ -288,6 +288,13 @@
       "when": 1747000040000,
       "tag": "0040_platform_core",
       "breakpoints": false
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1747000041000,
+      "tag": "0041_ledger_plugins",
+      "breakpoints": false
     }
   ]
 }

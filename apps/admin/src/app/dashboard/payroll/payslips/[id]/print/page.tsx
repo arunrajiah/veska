@@ -3,18 +3,12 @@ import { PrintButton } from './_print-button.js';
 
 // ── Types ─────────────────────────────────────────────────────
 interface PayrollData {
-  employeeId?: string;
-  employeeName?: string;
-  employeeTitle?: string;
-  department?: string;
-  runId?: string;
-  period?: string;
-  payDate?: string;
-  grossPay?: number;
-  netPay?: number;
-  tax?: number;
-  deductions?: Array<{ name: string; amount: number }>;
-  allowances?: Array<{ name: string; amount: number }>;
+  employee_name?: string;
+  gross_pay?: number;
+  net_pay?: number;
+  deductions?: number;
+  period_start?: string;
+  period_end?: string;
   status?: 'draft' | 'paid';
   currency?: string;
 }
@@ -22,6 +16,7 @@ interface PayrollData {
 interface PayrollRecord {
   id: string;
   data: PayrollData;
+  company?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -32,31 +27,6 @@ function fmt(value: number | undefined | null, currency = 'USD'): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
 }
 
-function buildDeductions(d: PayrollData): Array<{ name: string; amount: number }> {
-  const deductions: Array<{ name: string; amount: number }> = [];
-
-  // Use explicit deductions array if available
-  if (d.deductions && d.deductions.length > 0) {
-    deductions.push(...d.deductions);
-  } else {
-    // Fall back to derived deductions
-    const gross = d.grossPay ?? 0;
-    const net = d.netPay ?? 0;
-    const tax = d.tax ?? gross * 0.22; // estimate if not provided
-    const remaining = gross - net - tax;
-
-    if (tax > 0) deductions.push({ name: 'Federal Income Tax', amount: tax });
-    if (remaining > 0) {
-      const ss = gross * 0.062;
-      const medicare = gross * 0.0145;
-      deductions.push({ name: 'Social Security', amount: Math.min(ss, remaining * 0.7) });
-      deductions.push({ name: 'Medicare', amount: Math.min(medicare, remaining * 0.3) });
-    }
-  }
-
-  return deductions;
-}
-
 // ── Page ──────────────────────────────────────────────────────
 export default async function PayslipPrintPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -64,7 +34,7 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
 
   let payslip: PayrollRecord | null = null;
   try {
-    payslip = await apiFetch<PayrollRecord>(`/api/v1/payroll/${id}`, tenantId);
+    payslip = await apiFetch<PayrollRecord>(`/api/v1/payroll/payslips/${id}`, tenantId);
   } catch {
     payslip = null;
   }
@@ -79,17 +49,13 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
 
   const d = payslip.data;
   const currency = d.currency ?? 'USD';
-  const deductions = buildDeductions(d);
-  const totalDeductions = deductions.reduce((sum, item) => sum + item.amount, 0);
-  const allowances = d.allowances ?? [];
-  const period = d.period ?? payslip.createdAt.slice(0, 7);
-  const payDate = d.payDate ?? payslip.updatedAt?.slice(0, 10) ?? payslip.createdAt.slice(0, 10);
+  const totalDeductions = d.deductions ?? 0;
+  const period = [d.period_start, d.period_end].filter(Boolean).map((v) => v!.slice(0, 10)).join(' to ') || payslip.createdAt.slice(0, 7);
   const status = (d.status ?? 'draft').toUpperCase();
 
   return (
     <>
       <style>{`
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         body {
           font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
           font-size: 14px;
@@ -106,12 +72,6 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
           padding: 48px;
         }
         .slip-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 32px; }
-        .logo {
-          width: 48px; height: 48px;
-          background: #111827; border-radius: 10px;
-          display: flex; align-items: center; justify-content: center;
-          color: #fff; font-weight: 700; font-size: 20px; line-height: 1;
-        }
         .company-name { font-size: 16px; font-weight: 700; margin-top: 8px; }
         .company-sub { font-size: 12px; color: #6b7280; }
         .slip-meta { text-align: right; }
@@ -175,9 +135,7 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
         {/* Header */}
         <div className="slip-header">
           <div>
-            <div className="logo">V</div>
-            <div className="company-name">Veska Inc.</div>
-            <div className="company-sub">payroll@example.com</div>
+            <div className="company-name">{payslip.company}</div>
           </div>
           <div className="slip-meta">
             <h1>PAYSLIP</h1>
@@ -190,14 +148,7 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
         <div className="employee-section">
           <div className="emp-block">
             <div className="e-label">Employee</div>
-            <div className="e-value">{d.employeeName ?? 'Unknown Employee'}</div>
-            {d.employeeTitle && <div className="e-sub">{d.employeeTitle}</div>}
-            {d.department && <div className="e-sub">{d.department}</div>}
-          </div>
-          <div className="emp-block" style={{ textAlign: 'right' }}>
-            <div className="e-label">Pay Date</div>
-            <div className="e-value">{payDate}</div>
-            {d.employeeId && <div className="e-sub">ID: {d.employeeId}</div>}
+            <div className="e-value">{d.employee_name ?? 'Unknown employee'}</div>
           </div>
         </div>
 
@@ -205,7 +156,7 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
         <div className="summary-grid">
           <div className="summary-card">
             <div className="s-label">Gross Pay</div>
-            <div className="s-value">{fmt(d.grossPay, currency)}</div>
+            <div className="s-value">{fmt(d.gross_pay, currency)}</div>
           </div>
           <div className="summary-card">
             <div className="s-label">Total Deductions</div>
@@ -213,80 +164,14 @@ export default async function PayslipPrintPage({ params }: { params: Promise<{ i
           </div>
           <div className="summary-card highlight">
             <div className="s-label">Net Pay</div>
-            <div className="s-value">{fmt(d.netPay, currency)}</div>
+            <div className="s-value">{fmt(d.net_pay, currency)}</div>
           </div>
         </div>
 
-        {/* Allowances / Earnings */}
-        {allowances.length > 0 && (
-          <>
-            <div className="section-title">Earnings &amp; Allowances</div>
-            <table>
-              <thead>
-                <tr>
-                  <th>Description</th>
-                  <th>Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Base Salary</td>
-                  <td>{fmt(d.grossPay, currency)}</td>
-                </tr>
-                {allowances.map((a, i) => (
-                  <tr key={i}>
-                    <td>{a.name}</td>
-                    <td>{fmt(a.amount, currency)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td>Total Earnings</td>
-                  <td>{fmt(d.grossPay, currency)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </>
-        )}
-
-        {/* Deductions */}
-        <div className="section-title">Deductions</div>
-        <table>
-          <thead>
-            <tr>
-              <th>Description</th>
-              <th>Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {deductions.length > 0 ? (
-              deductions.map((item, i) => (
-                <tr key={i}>
-                  <td>{item.name}</td>
-                  <td>{fmt(item.amount, currency)}</td>
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={2} style={{ color: '#9ca3af', fontStyle: 'italic' }}>
-                  No deductions recorded
-                </td>
-              </tr>
-            )}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td>Total Deductions</td>
-              <td>{fmt(totalDeductions, currency)}</td>
-            </tr>
-          </tfoot>
-        </table>
-
         {/* Net pay highlight */}
         <div className="net-pay-row">
-          <span className="np-label">Net Pay — {period}</span>
-          <span className="np-value">{fmt(d.netPay, currency)}</span>
+          <span className="np-label">Net Pay: {period}</span>
+          <span className="np-value">{fmt(d.net_pay, currency)}</span>
         </div>
 
         {/* Footer */}

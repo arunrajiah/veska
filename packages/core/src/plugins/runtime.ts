@@ -21,20 +21,16 @@ interface PluginCompleteMessage {
   error?: string;
 }
 
+export type PluginSdkMethod =
+  | 'entities.find' | 'entities.findOne' | 'entities.create' | 'entities.update' | 'entities.delete'
+  | 'storage.get' | 'storage.set' | 'workflows.trigger' | 'channels.send' | 'audit.log' | 'http.fetch';
+
 export interface PluginRunContext {
   tenantId: string;
   pluginId: string;
+  config: Record<string, unknown>;
   // SDK method implementations (run in main thread)
-  sdkHandlers: {
-    'entities.find': (args: unknown[]) => Promise<unknown>;
-    'entities.findOne': (args: unknown[]) => Promise<unknown>;
-    'entities.create': (args: unknown[]) => Promise<unknown>;
-    'entities.update': (args: unknown[]) => Promise<unknown>;
-    'entities.delete': (args: unknown[]) => Promise<unknown>;
-    'workflows.trigger': (args: unknown[]) => Promise<unknown>;
-    'channels.send': (args: unknown[]) => Promise<unknown>;
-    'audit.log': (args: unknown[]) => Promise<unknown>;
-  };
+  sdkHandlers: Record<PluginSdkMethod, (args: unknown[]) => Promise<unknown>>;
 }
 
 export interface PluginRunResult {
@@ -52,8 +48,11 @@ export class PluginRuntime {
   }
 
   /**
-   * Execute a plugin function in an isolated worker thread.
-   * pluginCode is the compiled JS string (the plugin's ESM default export is a function).
+   * Execute a plugin function in a worker thread, without this process's environment.
+   * pluginCode is a single CommonJS file.
+   *
+   * This contains mistakes, not attackers: Node's vm module is not a security boundary, so
+   * only run code you would trust on this server.
    */
   async run(params: {
     pluginCode: string;
@@ -68,12 +67,16 @@ export class PluginRuntime {
 
       const worker = new Worker(workerScript, {
         eval: true,
+        env: {},
+        stdout: true,
+        stderr: true,
         workerData: {
           pluginCode: params.pluginCode,
           functionName: params.functionName,
           input: params.input,
           tenantId: params.context.tenantId,
           pluginId: params.context.pluginId,
+          config: params.context.config,
         },
         resourceLimits: {
           maxOldGenerationSizeMb: 64,
@@ -89,20 +92,21 @@ export class PluginRuntime {
       worker.on('message', async (msg: SdkCallMessage | PluginCompleteMessage) => {
         if (msg.type === 'plugin_complete') {
           clearTimeout(timeout);
-          await worker.terminate();
           resolve({
             success: !msg.error,
             result: msg.result,
             error: msg.error,
             durationMs: Date.now() - start,
           });
+          // After resolving: the exit handler must not get there first.
+          void worker.terminate();
           return;
         }
 
         if (msg.type === 'sdk_call') {
-          const handler = params.context.sdkHandlers[msg.method as keyof PluginRunContext['sdkHandlers']];
+          const handler = params.context.sdkHandlers[msg.method as PluginSdkMethod];
           try {
-            const result = handler ? await handler(msg.args) : undefined;
+            const result = await handler(msg.args);
             worker.postMessage({ id: msg.id, type: 'sdk_response', result } satisfies SdkResponseMessage);
           } catch (err) {
             worker.postMessage({
@@ -118,6 +122,11 @@ export class PluginRuntime {
         clearTimeout(timeout);
         resolve({ success: false, error: err.message, durationMs: Date.now() - start });
       });
+
+      worker.on('exit', () => {
+        clearTimeout(timeout);
+        resolve({ success: false, error: 'Plugin stopped before it finished', durationMs: Date.now() - start });
+      });
     });
   }
 }
@@ -126,6 +135,7 @@ function buildWorkerScript(): string {
   return `
 const { workerData, parentPort } = require('worker_threads');
 const { randomUUID } = require('crypto');
+const vm = require('vm');
 
 // Pending SDK call resolvers
 const pending = new Map();
@@ -153,43 +163,56 @@ function makeSdkCall(method, ...args) {
   });
 }
 
+const call = (method) => (...args) => makeSdkCall(method, ...args);
 const ctx = {
   tenantId: workerData.tenantId,
   pluginId: workerData.pluginId,
+  config: Object.freeze(workerData.config),
   entities: {
-    find: (...a) => makeSdkCall('entities.find', ...a),
-    findOne: (...a) => makeSdkCall('entities.findOne', ...a),
-    create: (...a) => makeSdkCall('entities.create', ...a),
-    update: (...a) => makeSdkCall('entities.update', ...a),
-    delete: (...a) => makeSdkCall('entities.delete', ...a),
+    find: call('entities.find'),
+    findOne: call('entities.findOne'),
+    create: call('entities.create'),
+    update: call('entities.update'),
+    delete: call('entities.delete'),
   },
-  workflows: {
-    trigger: (...a) => makeSdkCall('workflows.trigger', ...a),
-  },
-  channels: {
-    send: (...a) => makeSdkCall('channels.send', ...a),
-  },
-  audit: {
-    log: (...a) => makeSdkCall('audit.log', ...a),
-  },
+  storage: { get: call('storage.get'), set: call('storage.set') },
+  workflows: { trigger: call('workflows.trigger') },
+  channels: { send: call('channels.send') },
+  audit: { log: call('audit.log') },
 };
+
+// Requests go through the host, which only allows the addresses in the manifest.
+async function fetch(url, init = {}) {
+  const res = await makeSdkCall('http.fetch', String(url), {
+    method: init.method, headers: init.headers, body: init.body === undefined ? undefined : String(init.body),
+  });
+  return {
+    ok: res.status >= 200 && res.status < 300,
+    status: res.status,
+    headers: { get: (name) => res.headers[String(name).toLowerCase()] ?? null },
+    text: async () => res.body,
+    json: async () => JSON.parse(res.body),
+  };
+}
 
 async function main() {
   try {
-    // Execute the plugin code to get its exports
     const mod = { exports: {} };
-    const fn = new Function('module', 'exports', 'require', workerData.pluginCode);
-    fn(mod, mod.exports, () => { throw new Error('require() not allowed in plugins'); });
+    const sandbox = vm.createContext({
+      module: mod, exports: mod.exports, fetch, URL, URLSearchParams, TextEncoder, TextDecoder, setTimeout, clearTimeout, btoa, atob, console,
+      require: () => { throw new Error('require() not allowed in plugins'); },
+    });
+    vm.runInContext(workerData.pluginCode, sandbox, { filename: workerData.pluginId });
 
-    const pluginFn = mod.exports[workerData.functionName] ?? mod.exports.default;
+    const pluginFn = mod.exports[workerData.functionName];
     if (typeof pluginFn !== 'function') {
       throw new Error(\`Plugin does not export function: \${workerData.functionName}\`);
     }
 
     const result = await pluginFn(workerData.input, ctx);
-    parentPort.postMessage({ type: 'plugin_complete', result });
+    parentPort.postMessage({ type: 'plugin_complete', result: result === undefined ? null : JSON.parse(JSON.stringify(result)) });
   } catch (err) {
-    parentPort.postMessage({ type: 'plugin_complete', error: err.message });
+    parentPort.postMessage({ type: 'plugin_complete', error: String((err && err.message) || err || 'Unknown error') });
   }
 }
 

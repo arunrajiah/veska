@@ -52,14 +52,14 @@ const ENTITY_ICONS: Record<string, React.ElementType> = {
 };
 
 const ENTITY_COLORS: Record<string, string> = {
-  Invoice: 'text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-950',
-  Contact: 'text-green-600 bg-green-50 dark:text-green-400 dark:bg-green-950',
-  Employee: 'text-purple-600 bg-purple-50 dark:text-purple-400 dark:bg-purple-950',
-  Ticket: 'text-orange-600 bg-orange-50 dark:text-orange-400 dark:bg-orange-950',
-  Expense: 'text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950',
-  Project: 'text-pink-600 bg-pink-50 dark:text-pink-400 dark:bg-pink-950',
-  Deal: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-950',
-  LeaveRequest: 'text-teal-600 bg-teal-50 dark:text-teal-400 dark:bg-teal-950',
+  Invoice: 'text-blue-600 bg-blue-50 ',
+  Contact: 'text-green-600 bg-green-50 ',
+  Employee: 'text-purple-600 bg-purple-50 ',
+  Ticket: 'text-orange-600 bg-orange-50 ',
+  Expense: 'text-red-600 bg-red-50 ',
+  Project: 'text-pink-600 bg-pink-50 ',
+  Deal: 'text-indigo-600 bg-indigo-50 ',
+  LeaveRequest: 'text-teal-600 bg-teal-50 ',
 };
 
 // ── Recent searches helpers ───────────────────────────────────
@@ -97,7 +97,7 @@ function groupByType(results: SearchResult[]): Record<string, SearchResult[]> {
 function EntityIcon({ entityType }: { entityType: string }) {
   const Icon = ENTITY_ICONS[entityType] ?? Package;
   const colorClass =
-    ENTITY_COLORS[entityType] ?? 'text-gray-600 bg-gray-50 dark:text-gray-400 dark:bg-gray-800';
+    ENTITY_COLORS[entityType] ?? 'text-gray-600 bg-gray-50 ';
   return (
     <span
       className={`inline-flex items-center justify-center w-7 h-7 rounded-md flex-shrink-0 ${colorClass}`}
@@ -255,22 +255,22 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
     >
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/40 backdrop-blur-sm"
         onClick={onClose}
       />
 
       {/* Modal */}
-      <div className="relative w-full max-w-xl mx-4 bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[70vh]">
+      <div className="relative w-full max-w-xl mx-4 bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[70vh]">
         {/* Input row */}
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100">
           <Search
             size={16}
-            className={`flex-shrink-0 ${isLoading ? 'hidden' : 'text-gray-400 dark:text-gray-500'}`}
+            className={`flex-shrink-0 ${isLoading ? 'hidden' : 'text-gray-400 '}`}
           />
           {isLoading && (
             <Loader2
               size={16}
-              className="flex-shrink-0 text-gray-400 dark:text-gray-500 animate-spin"
+              className="flex-shrink-0 text-gray-400 animate-spin"
             />
           )}
           <input
@@ -283,7 +283,7 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
             }}
             onKeyDown={handleKeyDown}
             placeholder="Search invoices, contacts, employees…"
-            className="flex-1 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 bg-transparent outline-none"
+            className="flex-1 text-sm text-gray-900 placeholder-gray-400 bg-transparent outline-none"
             autoComplete="off"
             spellCheck={false}
             aria-label="Search across all records"
@@ -300,13 +300,13 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
                   setResults([]);
                   inputRef.current?.focus();
                 }}
-                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                className="text-gray-400 hover:text-gray-600"
                 aria-label="Clear"
               >
                 <X size={14} />
               </button>
             )}
-            <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+            <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-gray-100 text-gray-500 border border-gray-200">
               esc
             </kbd>
           </div>
@@ -325,7 +325,7 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
           {/* Recent searches */}
           {showRecent && (
             <div className="py-2">
-              <p className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+              <p className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                 Recent
               </p>
               {recent.map((q, i) => (
@@ -342,12 +342,12 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
                   }}
                   className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
                     activeIndex === i
-                      ? 'bg-gray-100 dark:bg-gray-800'
-                      : 'hover:bg-gray-50 dark:hover:bg-gray-800/60'
+                      ? 'bg-gray-100 '
+                      : 'hover:bg-gray-50 '
                   }`}
                 >
-                  <Clock size={14} className="flex-shrink-0 text-gray-400 dark:text-gray-500" />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">{q}</span>
+                  <Clock size={14} className="flex-shrink-0 text-gray-400" />
+                  <span className="text-sm text-gray-700">{q}</span>
                 </button>
               ))}
             </div>
@@ -356,11 +356,11 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
           {/* Empty state */}
           {showEmpty && (
             <div className="flex flex-col items-center py-16 text-center">
-              <Search size={32} className="text-gray-200 dark:text-gray-700 mb-3" />
-              <p className="text-sm text-gray-500 dark:text-gray-400">
+              <Search size={32} className="text-gray-200 mb-3" />
+              <p className="text-sm text-gray-500">
                 No results for <span className="font-medium">&quot;{query}&quot;</span>
               </p>
-              <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+              <p className="text-xs text-gray-400 mt-1">
                 Try different keywords
               </p>
             </div>
@@ -371,7 +371,7 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
             !showEmpty &&
             Object.entries(grouped).map(([entityType, items]) => (
               <div key={entityType} className="py-1">
-                <p className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                <p className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                   {entityType}
                 </p>
                 {items.map((result) => {
@@ -387,17 +387,17 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
                       onClick={() => navigate(result.href, result.title)}
                       className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
                         activeIndex === idx
-                          ? 'bg-gray-100 dark:bg-gray-800'
-                          : 'hover:bg-gray-50 dark:hover:bg-gray-800/60'
+                          ? 'bg-gray-100 '
+                          : 'hover:bg-gray-50 '
                       }`}
                     >
                       <EntityIcon entityType={entityType} />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                        <p className="text-sm font-medium text-gray-900 truncate">
                           {result.title}
                         </p>
                         {result.subtitle && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                          <p className="text-xs text-gray-500 truncate">
                             {result.subtitle}
                           </p>
                         )}
@@ -415,11 +415,11 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
             !isLoading &&
             query.trim().length < 2 && (
               <div className="flex flex-col items-center py-16 text-center">
-                <Search size={32} className="text-gray-200 dark:text-gray-700 mb-3" />
-                <p className="text-sm text-gray-400 dark:text-gray-500">
+                <Search size={32} className="text-gray-200 mb-3" />
+                <p className="text-sm text-gray-400">
                   Start typing to search across all entities
                 </p>
-                <p className="text-xs text-gray-300 dark:text-gray-600 mt-1">
+                <p className="text-xs text-gray-300 mt-1">
                   Invoices, contacts, employees, projects and more
                 </p>
               </div>
@@ -428,7 +428,7 @@ export function GlobalSearch({ open, onClose }: GlobalSearchProps) {
 
         {/* Footer hint */}
         {results.length > 0 && (
-          <div className="flex items-center justify-between px-4 py-2 border-t border-gray-100 dark:border-gray-800 text-[10px] text-gray-400 dark:text-gray-500">
+          <div className="flex items-center justify-between px-4 py-2 border-t border-gray-100 text-[10px] text-gray-400">
             <span>
               {results.length} result{results.length !== 1 ? 's' : ''}
             </span>
@@ -463,11 +463,11 @@ export function GlobalSearchTrigger({ onClick }: GlobalSearchTriggerProps) {
       onClick={onClick}
       aria-label="Open global search (Cmd+/)"
       title="Search (⌘/)"
-      className="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-700 transition-colors"
+      className="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-lg border border-gray-200 transition-colors"
     >
       <Search size={13} />
       <span className="hidden sm:inline">Search</span>
-      <kbd className="hidden sm:inline font-mono text-[10px] text-gray-400 dark:text-gray-500">
+      <kbd className="hidden sm:inline font-mono text-[10px] text-gray-400">
         ⌘/
       </kbd>
     </button>

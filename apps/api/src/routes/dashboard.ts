@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
 import { sharedDb as db } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import { OPEN, OVERDUE, OWED, TOTAL, invoicePayments, usdConverter } from '../lib/invoice-sql.js';
 
 export const dashboardRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -97,6 +98,9 @@ dashboardRouter.get('/stats', async (c) => {
     }
   }
 
+  const usd = await usdConverter();
+  const payments = await invoicePayments(tenantId);
+
   const [
     financeResult,
     hrEmployeesResult,
@@ -115,13 +119,14 @@ dashboardRouter.get('/stats', async (c) => {
     safeQuery(async () => {
       const res = await db.execute(sql`
         SELECT
-          COALESCE(SUM(CASE WHEN data->>'status' IN ('sent','overdue') THEN (data->>'amount')::numeric ELSE 0 END), 0) AS outstanding,
-          COALESCE(SUM(CASE WHEN data->>'status' = 'paid' AND "updatedAt" >= date_trunc('month', now()) THEN (data->>'amount')::numeric ELSE 0 END), 0) AS paid_this_month,
-          COALESCE(SUM(CASE WHEN data->>'status' IN ('submitted','approved') THEN (data->>'amount')::numeric ELSE 0 END), 0) AS expenses_pending,
-          COUNT(CASE WHEN data->>'status' = 'overdue' THEN 1 END) AS overdue_count
+          COALESCE(SUM(${usd(OWED)}) FILTER (WHERE "entityType" = 'Invoice' AND ${OPEN}), 0) AS outstanding,
+          (SELECT COALESCE(SUM(amount), 0) FROM ${payments} paid WHERE day >= date_trunc('month', now())::date) AS paid_this_month,
+          COALESCE(SUM(${usd(TOTAL)}) FILTER (WHERE "entityType" = 'Expense' AND data->>'status' IN ('submitted', 'approved')), 0) AS expenses_pending,
+          COUNT(*) FILTER (WHERE "entityType" = 'Invoice' AND ${OVERDUE}) AS overdue_count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" IN ('Invoice', 'Expense')
+          AND "deletedAt" IS NULL
       `);
       return firstRow(res);
     }, undefined),
@@ -369,14 +374,16 @@ dashboardRouter.get('/quick-stats', async (c) => {
     }
   }
 
+  const usd = await usdConverter();
   const [invoicesResult, employeesResult, ordersResult, approvalsResult] = await Promise.all([
     safeQuery(async () => {
       const res = await db.execute(sql`
-        SELECT COALESCE(SUM((data->>'amount')::numeric), 0) AS outstanding
+        SELECT COALESCE(SUM(${usd(OWED)}), 0) AS outstanding
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Invoice'
-          AND data->>'status' IN ('sent', 'overdue')
+          AND ${OPEN}
+          AND "deletedAt" IS NULL
       `);
       return firstRow(res);
     }, undefined),

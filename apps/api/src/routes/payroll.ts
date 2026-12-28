@@ -1,3 +1,4 @@
+import { companyName } from '../lib/company.js';
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
@@ -209,7 +210,7 @@ payrollRouter.get('/payslips/:id', async (c) => {
   });
 
   if (!record) return c.json({ error: 'Not found' }, 404);
-  return c.json(record);
+  return c.json({ ...record, company: await companyName(tenantId) });
 });
 
 payrollRouter.post(

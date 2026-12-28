@@ -95,11 +95,11 @@ function KpiCard({
   valueColor?: string | undefined;
 }) {
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl px-4 py-4">
-      <p className={`text-2xl font-semibold ${valueColor ?? 'text-gray-900 dark:text-gray-100'}`}>
+    <div className="bg-white border border-gray-100 rounded-xl px-4 py-4">
+      <p className={`text-2xl font-semibold ${valueColor ?? 'text-gray-900 '}`}>
         {value}
       </p>
-      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{label}</p>
+      <p className="text-xs text-gray-500 mt-0.5">{label}</p>
     </div>
   );
 }
@@ -139,7 +139,7 @@ export function DashboardBody({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-2">
-          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 dark:text-gray-100">
+          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">
             {welcomeText}
           </h1>
           <span className="text-sm text-gray-400 hidden sm:inline">&middot; {todayLabel}</span>
@@ -155,49 +155,49 @@ export function DashboardBody({
 
       {/* Top stat chips */}
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
+        <div className="bg-white border border-gray-200 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
           <div className="w-9 h-9 rounded-lg bg-orange-100 flex items-center justify-center flex-shrink-0">
             <DollarSign size={18} className="text-orange-500" />
           </div>
           <div>
-            <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <p className="text-lg font-semibold text-gray-900">
               {s ? fmt(converted.totalOutstandingInvoices) : dash}
             </p>
             <p className="text-xs text-gray-500">Outstanding</p>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
+        <div className="bg-white border border-gray-200 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
           <div className="w-9 h-9 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
             <Users size={18} className="text-blue-500" />
           </div>
           <div>
-            <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <p className="text-lg font-semibold text-gray-900">
               {s ? s.hr.activeEmployees : dash}
             </p>
             <p className="text-xs text-gray-500">{activeEmployeesLabel}</p>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
+        <div className="bg-white border border-gray-200 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
           <div className="w-9 h-9 rounded-lg bg-green-100 flex items-center justify-center flex-shrink-0">
             <ShoppingCart size={18} className="text-green-600" />
           </div>
           <div>
-            <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <p className="text-lg font-semibold text-gray-900">
               {s ? s.sales.openOrdersCount : dash}
             </p>
             <p className="text-xs text-gray-500">Open Orders</p>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
+        <div className="bg-white border border-gray-200 rounded-xl px-5 py-4 flex items-center gap-3 flex-1">
           <div className="w-9 h-9 rounded-lg bg-indigo-100 flex items-center justify-center flex-shrink-0">
             <CheckSquare size={18} className="text-indigo-500" />
           </div>
           <div className="flex-1">
             <div className="flex items-center gap-2">
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+              <p className="text-lg font-semibold text-gray-900">
                 {s ? s.purchasing.pendingApprovals : dash}
               </p>
               {s && s.purchasing.pendingApprovals > 0 && (
@@ -305,7 +305,7 @@ export function DashboardBody({
         </div>
 
         {/* Activity Feed */}
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 h-full">
+        <div className="bg-white border border-gray-200 rounded-xl p-5 h-full">
           <div className="flex items-center gap-2 mb-4">
             <Clock size={15} className="text-gray-400" />
             <h2 className="text-sm font-semibold text-gray-900">Recent Activity</h2>
