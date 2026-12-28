@@ -89,9 +89,33 @@ const ValidateDiscountSchema = z.object({
   code: z.string().min(1),
   orderValue: z.number().min(0),
   productIds: z.array(z.string()).optional().default([]),
+  // Check the code without counting it as a use.
+  preview: z.boolean().optional().default(false),
 });
 
 // ── Products (via entityRecords) ──────────────────────────────
+//
+// These are the same products as /inventory/products: type 'Product', price in unit_price
+// and unit in unit_of_measure, which is what stock, quotes and orders read. The catalog
+// calls them basePrice and unit. Older catalog rows have the lower-case type.
+
+/** Catalog field names to the stored ones. */
+function toStored(body: Record<string, unknown>): Record<string, unknown> {
+  const { basePrice, unit, ...rest } = body;
+  return {
+    ...rest,
+    ...(basePrice !== undefined ? { unit_price: basePrice } : {}),
+    ...(unit !== undefined ? { unit_of_measure: unit } : {}),
+  };
+}
+
+function presentProduct(row: Record<string, unknown>): Record<string, unknown> {
+  const d = (row['data'] ?? {}) as Record<string, unknown>;
+  return {
+    ...row,
+    data: { ...d, basePrice: d['unit_price'] ?? d['basePrice'] ?? null, unit: d['unit_of_measure'] ?? d['unit'] ?? null },
+  };
+}
 
 const productsQuerySchema = z.object({
   search: z.string().optional(),
@@ -113,26 +137,30 @@ productCatalogRouter.get('/products', zValidator('query', productsQuerySchema), 
       SELECT
         er.*,
         COUNT(pv.id)::int AS "variantCount",
+        COALESCE(
+          jsonb_agg(to_jsonb(pv) ORDER BY pv."isDefault" DESC, pv."createdAt" ASC) FILTER (WHERE pv.id IS NOT NULL),
+          '[]'::jsonb
+        ) AS variants,
         (
           SELECT pv2.price
           FROM "productVariants" pv2
-          WHERE pv2."productId" = er.id
+          WHERE pv2."productId" = er.id::text
             AND pv2."tenantId" = ${tenantId}
             AND pv2."isDefault" = true
           LIMIT 1
         ) AS "defaultVariantPrice"
       FROM "entityRecords" er
       LEFT JOIN "productVariants" pv
-        ON pv."productId" = er.id AND pv."tenantId" = ${tenantId}
+        ON pv."productId" = er.id::text AND pv."tenantId" = ${tenantId}
       WHERE er."tenantId" = ${tenantId}
-        AND er."entityType" = 'product'
+        AND er."entityType" IN ('Product', 'product')
         AND er."deletedAt" IS NULL
         ${searchClause}
       GROUP BY er.id
       ORDER BY er."createdAt" DESC
     `);
 
-    return c.json(rows);
+    return c.json((rows as unknown as Record<string, unknown>[]).map(presentProduct));
   } catch (err) {
     return handleRouteError(c, err, 'GET /catalog/products');
   }
@@ -148,7 +176,7 @@ productCatalogRouter.get('/products/:id', async (c) => {
       sharedDb.execute(sql`
         SELECT * FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'product'
+          AND "entityType" IN ('Product', 'product')
           AND id = ${id}
           AND "deletedAt" IS NULL
         LIMIT 1
@@ -164,7 +192,7 @@ productCatalogRouter.get('/products/:id', async (c) => {
     const product = (productRows as unknown as Record<string, unknown>[])[0];
     if (!product) return c.json({ error: 'Product not found' }, 404);
 
-    return c.json({ ...product, variants: variantRows });
+    return c.json({ ...presentProduct(product), variants: variantRows });
   } catch (err) {
     return handleRouteError(c, err, 'GET /catalog/products/:id');
   }
@@ -185,15 +213,15 @@ productCatalogRouter.post(
         )
         VALUES (
           ${tenantId},
-          'product',
-          ${JSON.stringify(body)}::jsonb,
+          'Product',
+          ${JSON.stringify({ ...toStored(body), status: 'active' })}::jsonb,
           now(),
           now()
         )
         RETURNING *
       `);
 
-      return c.json((rows as unknown as Record<string, unknown>[])[0], 201);
+      return c.json(presentProduct((rows as unknown as Record<string, unknown>[])[0]!), 201);
     } catch (err) {
       return handleRouteError(c, err, 'POST /catalog/products');
     }
@@ -213,10 +241,10 @@ productCatalogRouter.put(
       const rows = await sharedDb.execute(sql`
         UPDATE "entityRecords"
         SET
-          data = data || ${JSON.stringify(body)}::jsonb,
+          data = data || ${JSON.stringify(toStored(body))}::jsonb,
           "updatedAt" = now()
         WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'product'
+          AND "entityType" IN ('Product', 'product')
           AND id = ${id}
           AND "deletedAt" IS NULL
         RETURNING *
@@ -224,7 +252,7 @@ productCatalogRouter.put(
 
       const updated = (rows as unknown as Record<string, unknown>[])[0];
       if (!updated) return c.json({ error: 'Product not found' }, 404);
-      return c.json(updated);
+      return c.json(presentProduct(updated));
     } catch (err) {
       return handleRouteError(c, err, 'PUT /catalog/products/:id');
     }
@@ -506,7 +534,9 @@ productCatalogRouter.get('/price-lists/:id', async (c) => {
         LIMIT 1
       `),
       sharedDb.execute(sql`
-        SELECT pli.*, pv.sku AS "variantSku", pv.name AS "variantName"
+        SELECT pli.*, pv.sku AS "variantSku", pv.name AS "variantName",
+          (SELECT er.data->>'name' FROM "entityRecords" er
+           WHERE er.id::text = pli."productId" AND er."tenantId"::text = ${tenantId}) AS "productName"
         FROM "priceListItems" pli
         LEFT JOIN "productVariants" pv ON pv.id = pli."variantId"
         WHERE pli."priceListId" = ${id} AND pli."tenantId" = ${tenantId}
@@ -722,11 +752,11 @@ productCatalogRouter.post(
         if (v) basePrice = Number(v['price'] ?? 0);
       } else {
         const pRows = await sharedDb.execute(sql`
-          SELECT data->>'basePrice' AS "basePrice"
+          SELECT COALESCE(data->>'unit_price', data->>'basePrice') AS "basePrice"
           FROM "entityRecords"
           WHERE id = ${productId}
             AND "tenantId" = ${tenantId}
-            AND "entityType" = 'product'
+            AND "entityType" IN ('Product', 'product')
             AND "deletedAt" IS NULL
           LIMIT 1
         `);
@@ -771,7 +801,7 @@ productCatalogRouter.post(
           AND "tenantId" = ${tenantId}
           AND "minQuantity" <= ${qty}
           AND (
-            ("variantId" = ${variantId ?? null} AND ${variantId ?? null} IS NOT NULL)
+            "variantId" = ${variantId ?? null}::text
             OR ("productId" = ${productId} AND "variantId" IS NULL)
             OR ("productId" IS NULL AND "variantId" IS NULL)
           )
@@ -829,7 +859,7 @@ productCatalogRouter.post(
   async (c) => {
     try {
       const { tenantId } = c.get('tenantCtx');
-      const { code, orderValue, productIds } = c.req.valid('json');
+      const { code, orderValue, productIds, preview } = c.req.valid('json');
       const today = new Date().toISOString().slice(0, 10);
 
       const rows = await sharedDb.execute(sql`
@@ -899,12 +929,13 @@ productCatalogRouter.post(
         savings = 0; // complex, return type info and let caller compute
       }
 
-      // Increment usedCount
-      await sharedDb.execute(sql`
-        UPDATE "discountRules"
-        SET "usedCount" = "usedCount" + 1, "updatedAt" = now()
-        WHERE id = ${discount['id'] as string} AND "tenantId" = ${tenantId}
-      `);
+      if (!preview) {
+        await sharedDb.execute(sql`
+          UPDATE "discountRules"
+          SET "usedCount" = "usedCount" + 1, "updatedAt" = now()
+          WHERE id = ${discount['id'] as string} AND "tenantId" = ${tenantId}
+        `);
+      }
 
       return c.json({
         valid: true,

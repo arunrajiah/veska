@@ -3,17 +3,28 @@
 import { useState, useRef } from 'react';
 import { Upload, Download, FileText, CheckCircle, XCircle } from 'lucide-react';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { apiUrl } from '@/lib/api-client';
+import { errorText } from '../settings/_errors';
 
-function apiHeaders() {
-  return {
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
+const EXPORT_TYPES = ['contacts', 'leads', 'deals', 'products', 'employees', 'invoices', 'expenses'] as const;
+type EntityType = (typeof EXPORT_TYPES)[number];
+
+/** The columns each import reads. */
+const IMPORT_COLUMNS = {
+  contacts: ['name', 'email', 'phone', 'company', 'role'],
+  leads: ['name', 'email', 'phone', 'company', 'role'],
+  products: ['name', 'sku', 'price', 'cost_price', 'stock', 'category'],
+  employees: ['name', 'email', 'department', 'role', 'salary', 'startDate'],
+} as const;
+type ImportType = keyof typeof IMPORT_COLUMNS;
+const IMPORT_TYPES = Object.keys(IMPORT_COLUMNS) as ImportType[];
+
+/** apiFetch only reads JSON and always sends it, so files go through fetch. */
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(apiUrl(path), init);
+  if (!res.ok) throw new Error(errorText(new Error(`API error ${res.status}: ${await res.text()}`)));
+  return res;
 }
-
-const ENTITY_TYPES = ['contacts', 'leads', 'deals', 'products', 'employees', 'invoices'] as const;
-type EntityType = (typeof ENTITY_TYPES)[number];
 
 interface JobRecord {
   id: string;
@@ -27,7 +38,8 @@ interface JobRecord {
 
 // ─── Import Section ───────────────────────────────────────────────────────────
 function ImportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void }) {
-  const [entityType, setEntityType] = useState<EntityType>('contacts');
+  const [entityType, setEntityType] = useState<ImportType>('contacts');
+  const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,34 +51,30 @@ function ImportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
     setLoading(true);
     setSuccess(null);
     setError(null);
+    setRowErrors([]);
     try {
       const form = new FormData();
       form.append('file', file);
-      form.append('entityType', entityType);
-      const res = await fetch(`/api/veska/import-export/import`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: form,
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        count?: number;
-        imported?: number;
-        message?: string;
+      const res = await send(`import-export/import/${entityType}`, { method: 'POST', body: form });
+      const { imported, skipped, errors } = (await res.json()) as {
+        imported: number;
+        skipped: number;
+        errors: string[];
       };
-      const count = data.count ?? data.imported ?? 0;
-      const msg = `Imported ${count} records successfully`;
+      setRowErrors(errors);
+      const msg = `Imported ${imported} ${entityType}${skipped ? `, skipped ${skipped} that already exist or have no name or email` : ''}`;
       setSuccess(msg);
       onJobAdded({
         id: crypto.randomUUID(),
         type: entityType,
         format: 'CSV',
-        records: count,
+        records: imported,
         status: 'completed',
         direction: 'import',
         date: new Date().toLocaleString(),
       });
-    } catch {
-      setError('Import failed. Please check your file and try again.');
+    } catch (err) {
+      setError(errorText(err, 'Import failed.'));
       onJobAdded({
         id: crypto.randomUUID(),
         type: entityType,
@@ -98,10 +106,10 @@ function ImportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
           <label className="block text-xs font-medium text-gray-700 mb-1">Entity Type</label>
           <select
             value={entityType}
-            onChange={(e) => setEntityType(e.target.value as EntityType)}
+            onChange={(e) => setEntityType(e.target.value as ImportType)}
             className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
           >
-            {ENTITY_TYPES.map((t) => (
+            {IMPORT_TYPES.map((t) => (
               <option key={t} value={t}>
                 {t.charAt(0).toUpperCase() + t.slice(1)}
               </option>
@@ -128,7 +136,9 @@ function ImportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
             Drag &amp; drop a CSV file here, or{' '}
             <span className="text-indigo-600 font-medium">browse</span>
           </p>
-          <p className="text-xs text-gray-400 mt-1">Accepts .csv files</p>
+          <p className="text-xs text-gray-400 mt-1">
+            Columns: {IMPORT_COLUMNS[entityType].join(', ')}
+          </p>
           <input
             ref={fileRef}
             type="file"
@@ -145,6 +155,13 @@ function ImportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
           <div className="flex items-center gap-2 text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-4 py-2">
             <CheckCircle size={14} /> {success}
           </div>
+        )}
+        {rowErrors.length > 0 && (
+          <ul className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2 space-y-1 max-h-40 overflow-y-auto">
+            {rowErrors.map((e, i) => (
+              <li key={i}>{e}</li>
+            ))}
+          </ul>
         )}
         {error && (
           <div className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-2">
@@ -176,13 +193,10 @@ function ExportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ entityType, format });
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      if (dateTo) params.set('dateTo', dateTo);
-      const res = await fetch(`/api/veska/import-export/export?${params.toString()}`, {
-        headers: apiHeaders(),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const params = new URLSearchParams({ format: format.toLowerCase() });
+      if (dateFrom) params.set('from', dateFrom);
+      if (dateTo) params.set('to', dateTo);
+      const res = await send(`import-export/export/${entityType}?${params.toString()}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -200,8 +214,8 @@ function ExportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
         direction: 'export',
         date: new Date().toLocaleString(),
       });
-    } catch {
-      setError('Export failed. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Export failed.'));
       onJobAdded({
         id: crypto.randomUUID(),
         type: entityType,
@@ -229,7 +243,7 @@ function ExportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
               onChange={(e) => setEntityType(e.target.value as EntityType)}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             >
-              {ENTITY_TYPES.map((t) => (
+              {EXPORT_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {t.charAt(0).toUpperCase() + t.slice(1)}
                 </option>
@@ -250,7 +264,7 @@ function ExportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Date From</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Created from</label>
             <input
               type="date"
               value={dateFrom}
@@ -259,7 +273,7 @@ function ExportSection({ onJobAdded }: { onJobAdded: (job: JobRecord) => void })
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Date To</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Created to</label>
             <input
               type="date"
               value={dateTo}
@@ -341,7 +355,7 @@ export function ImportExportClient() {
                     <td className="px-4 py-3 text-sm text-gray-700 capitalize">{job.type}</td>
                     <td className="px-4 py-3 text-xs text-gray-500">{job.format}</td>
                     <td className="px-4 py-3 text-sm text-gray-700">
-                      {job.records != null ? job.records.toLocaleString() : '—'}
+                      {job.records != null ? job.records.toLocaleString() : '-'}
                     </td>
                     <td className="px-4 py-3">
                       <span

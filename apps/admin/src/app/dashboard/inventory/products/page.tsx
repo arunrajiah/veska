@@ -1,17 +1,18 @@
-import { apiFetch } from '@/lib/api.js';
 import { ProductsClient } from './_components.js';
 import type { ProductRecord } from './_components.js';
+import type { WarehouseOption } from '../_shared.js';
+import { LoadError, baseCurrency, load } from '../_server.js';
 
 export default async function ProductsPage() {
-  let products: ProductRecord[] = [];
-  try {
-    const res = await apiFetch<{ data: ProductRecord[] } | ProductRecord[]>(
-      '/api/v1/inventory/products?limit=50',
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-    products = Array.isArray(res) ? res : ((res as { data: ProductRecord[] }).data ?? []);
-  } catch {
-    products = [];
-  }
-  return <ProductsClient products={products} />;
+  const [products, warehouses, currency] = await Promise.all([
+    load<ProductRecord[]>('/inventory/products', []),
+    load<WarehouseOption[]>('/inventory/warehouses', []),
+    baseCurrency(),
+  ]);
+  return (
+    <>
+      <LoadError errors={[products.error, warehouses.error]} />
+      <ProductsClient products={products.data} warehouses={warehouses.data} currency={currency} />
+    </>
+  );
 }

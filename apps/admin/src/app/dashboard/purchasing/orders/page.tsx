@@ -1,20 +1,25 @@
-import { apiFetch } from '@/lib/api.js';
 import { OrdersClient } from './_components.js';
-import type { PurchaseOrder } from './_components.js';
+import type { PurchaseOrder, VendorOption } from './_components.js';
+import type { ProductOption } from '../../inventory/_shared.js';
+import { LoadError, baseCurrency, load } from '../../inventory/_server.js';
 
 export default async function PurchaseOrdersPage() {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+  const [orders, vendors, products, currency] = await Promise.all([
+    load<PurchaseOrder[]>('/purchasing/orders', []),
+    load<VendorOption[]>('/purchasing/vendors', []),
+    load<ProductOption[]>('/inventory/products', []),
+    baseCurrency(),
+  ]);
 
-  let orders: PurchaseOrder[] = [];
-  try {
-    const res = await apiFetch<{ data: PurchaseOrder[] } | PurchaseOrder[]>(
-      '/api/v1/purchasing/orders?limit=50',
-      tenantId,
-    );
-    orders = Array.isArray(res) ? res : (res.data ?? []);
-  } catch {
-    orders = [];
-  }
-
-  return <OrdersClient orders={orders} />;
+  return (
+    <>
+      <LoadError errors={[orders.error, vendors.error, products.error]} />
+      <OrdersClient
+        orders={orders.data}
+        vendors={vendors.data}
+        products={products.data}
+        currency={currency}
+      />
+    </>
+  );
 }

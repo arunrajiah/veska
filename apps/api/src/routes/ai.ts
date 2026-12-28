@@ -58,17 +58,10 @@ aiRouter.post('/insights', aiLimit, async (c) => {
         AND status NOT IN ('resolved', 'closed')
       GROUP BY priority
     `),
-    // Budget utilization
+    // Planned amount of each budget
     db.execute(sql`
-      SELECT
-        b.name AS budget_name,
-        COALESCE(SUM(bli."plannedAmount"), 0) AS planned,
-        COALESCE(SUM(bli."actualAmount"), 0) AS actual,
-        CASE
-          WHEN COALESCE(SUM(bli."plannedAmount"), 0) > 0
-          THEN ROUND(SUM(bli."actualAmount") / SUM(bli."plannedAmount") * 100, 1)
-          ELSE 0
-        END AS utilization_pct
+      SELECT b.name AS budget_name, b.currency, b.period, b."fiscalYear" AS fiscal_year,
+        COALESCE(SUM(bli."plannedAmount"), 0) AS planned
       FROM budgets b
       LEFT JOIN "budgetLineItems" bli ON bli."budgetId" = b.id
       WHERE b."tenantId" = ${tenantId}
@@ -76,11 +69,9 @@ aiRouter.post('/insights', aiLimit, async (c) => {
     `),
     // Deals in pipeline
     db.execute(sql`
-      SELECT COUNT(*) AS count, COALESCE(SUM((data->>'value')::numeric), 0) AS total_value
-      FROM "entityRecords"
-      WHERE "tenantId" = ${tenantId}
-        AND "entityType" = 'CRMDeal'
-        AND data->>'status' NOT IN ('won', 'lost')
+      SELECT COUNT(*) AS count, COALESCE(SUM(${usd(sql`value`)}), 0) AS total_value
+      FROM (SELECT value, jsonb_build_object('currency', currency) AS data
+            FROM "crmDeals" WHERE "tenantId" = ${tenantId} AND status = 'open') d
     `),
     // Overdue contracts
     db.execute(sql`
@@ -104,12 +95,7 @@ aiRouter.post('/insights', aiLimit, async (c) => {
       priority: string;
       count: string;
     }>,
-    budgetUtilization: budgetResult.rows as Array<{
-      budget_name: string;
-      planned: string;
-      actual: string;
-      utilization_pct: string;
-    }>,
+    plannedBudgets: budgetResult.rows,
     pipelineDeals: {
       count: Number((dealsResult.rows[0] as { count: string; total_value: string })?.count ?? 0),
       totalValue: Number(
@@ -126,6 +112,7 @@ aiRouter.post('/insights', aiLimit, async (c) => {
   const userMessage = `Metrics snapshot:\n${JSON.stringify(snapshot, null, 2)}\n\nRespond ONLY with a JSON array of insight objects.`;
 
   let insights: unknown[] = [];
+  let error: string | undefined;
 
   const insightsStart = Date.now();
   try {
@@ -160,10 +147,10 @@ aiRouter.post('/insights', aiLimit, async (c) => {
       .catch(() => {});
   } catch (err) {
     console.error('[AI /insights] LLM or parse error:', err);
-    insights = [];
+    error = 'The AI provider did not return usable insights. Check the AI provider settings and try again.';
   }
 
-  return c.json({ insights, generatedAt: new Date().toISOString() });
+  return c.json({ insights, ...(error ? { error } : {}), generatedAt: new Date().toISOString() });
 });
 
 // ── POST /enrich/:entityId — enqueue entity enrichment ────────

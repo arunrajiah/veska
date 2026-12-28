@@ -1,56 +1,26 @@
 'use client';
 
-import { apiUrl } from '@/lib/api-client';
+import { apiFetch } from '@/lib/api-client';
 import { useState } from 'react';
 import { Trash2, GitBranch } from 'lucide-react';
 import type { NotifChannel, NotifRoute } from './page.js';
+import { errorText } from '../settings/_errors';
 
-const COMMON_EVENTS = [
-  'ticket.created',
-  'ticket.status_changed',
-  'invoice.created',
-  'invoice.overdue',
-  'invoice.paid',
-  'deal.won',
-  'deal.lost',
-  'lead.assigned',
-  'approval.requested',
-  'approval.decided',
-  'alert.anomaly',
-  'workflow.failed',
-];
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function getCookie(name: string): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split('; ').find((r) => r.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-}
-
-async function clientFetch(path: string, init: RequestInit = {}) {
-  const tenantId = getCookie('veska_tenant') || TENANT_ID;
-  const identityId = getCookie('veska_identity') || getCookie('veska_user') || 'system';
-  const sessionToken = getCookie('veska_session');
-
-  const res = await fetch(apiUrl(path), {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Veska-Tenant-Id': tenantId,
-      'X-Veska-Identity-Id': identityId,
-      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-      ...(init.headers ?? {}),
-    },
-  });
-  return res;
-}
+/** The events the server sends to channels. */
+const EVENTS: Record<string, string> = {
+  'workflow.approval': 'Workflow is waiting for approval',
+  'workflow.notification': 'Workflow sends a notification',
+  'crm.hot_lead': 'Lead becomes hot',
+  'crm.daily_digest': 'Daily pipeline digest',
+  '*': 'All events',
+};
 
 const CHANNEL_TYPE_LABELS: Record<string, string> = {
   slack: 'Slack',
   email: 'Email',
   whatsapp: 'WhatsApp',
   telegram: 'Telegram',
+  webhook: 'Webhook',
 };
 
 interface Props {
@@ -76,23 +46,19 @@ export function RoutingTab({ channels, routes, onRoutesChange }: Props) {
     setAddError('');
 
     try {
-      const res = await clientFetch('/api/v1/notification-channels/routes', {
+      const route = await apiFetch<{ id: string; event: string; channelId: string }>('/notification-channels/routes', {
         method: 'POST',
         body: JSON.stringify({ event: newEvent, channelId: newChannelId }),
       });
-
-      if (!res.ok) {
-        const text = await res.text();
-        setAddError(`Failed: ${text}`);
-        return;
-      }
-
-      const route = (await res.json()) as NotifRoute;
-      onRoutesChange([route, ...routes]);
+      const channel = channels.find((ch) => ch.id === route.channelId);
+      onRoutesChange([
+        { ...route, channelName: channel?.name ?? '', channelType: channel?.type ?? '' },
+        ...routes.filter((r) => r.id !== route.id),
+      ]);
       setNewEvent('');
       setNewChannelId('');
     } catch (err) {
-      setAddError(err instanceof Error ? err.message : 'Unexpected error');
+      setAddError(errorText(err));
     } finally {
       setAdding(false);
     }
@@ -100,15 +66,14 @@ export function RoutingTab({ channels, routes, onRoutesChange }: Props) {
 
   async function handleDeleteRoute(id: string) {
     setDeletingId(id);
+    setAddError('');
     try {
-      const res = await clientFetch(`/api/v1/notification-channels/routes/${id}`, {
+      await apiFetch(`/notification-channels/routes/${id}`, {
         method: 'DELETE',
       });
-      if (res.ok) {
-        onRoutesChange(routes.filter((r) => r.id !== id));
-      }
-    } catch {
-      // silently ignore
+      onRoutesChange(routes.filter((r) => r.id !== id));
+    } catch (err) {
+      setAddError(errorText(err));
     } finally {
       setDeletingId(null);
     }
@@ -143,9 +108,9 @@ export function RoutingTab({ channels, routes, onRoutesChange }: Props) {
               {routes.map((route) => (
                 <tr key={route.id} className="hover:bg-gray-50 transition-colors">
                   <td className="px-4 py-3">
-                    <code className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded">
-                      {route.event}
-                    </code>
+                    {EVENTS[route.event] ?? (
+                      <span className="text-gray-400">{route.event} (never sent, remove this rule)</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-gray-700">{route.channelName}</td>
                   <td className="px-4 py-3">
@@ -188,9 +153,9 @@ export function RoutingTab({ channels, routes, onRoutesChange }: Props) {
                 className={`${selectClass} w-full`}
               >
                 <option value="">Select event…</option>
-                {COMMON_EVENTS.map((ev) => (
+                {Object.entries(EVENTS).map(([ev, label]) => (
                   <option key={ev} value={ev}>
-                    {ev}
+                    {label}
                   </option>
                 ))}
               </select>

@@ -1,5 +1,5 @@
-import DealForm from './deal-form.js';
+import { redirect } from 'next/navigation';
 
-export default function NewDealPage() {
-  return <DealForm />;
+export default function Page() {
+  redirect('/dashboard/crm/deals');
 }

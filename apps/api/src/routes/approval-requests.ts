@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import { ApprovalService } from '@veska/core';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import type { SessionContext } from '../middleware/session.js';
@@ -50,7 +49,10 @@ approvalRequestsRouter.get('/', async (c) => {
   }
 
   const result = await db.execute(sql`
-    SELECT ar.*, ac."name" AS "chainName"
+    SELECT ar.*, ac."name" AS "chainName", (
+      SELECT COALESCE(u."name", u."email") FROM "users" u
+      WHERE u."tenantId"::text = ar."tenantId"::text AND ar."requestedBy"::text IN (u.id::text, u."identityId"::text) LIMIT 1
+    ) AS "requestedByName"
     FROM "approvalRequests" ar
     JOIN "approvalChains" ac ON ac."id" = ar."chainId"
     WHERE ${whereClause}
@@ -112,29 +114,65 @@ approvalRequestsRouter.post('/', zValidator('json', createSchema), async (c) => 
 
 // Registered before /:id: Hono matches in declaration order, so a literal
 // segment placed after /:id is swallowed by it and parsed as a UUID.
-// ── GET /pending-count — count of pending triggers for tenant ──
+// ── GET /pending-count: everything waiting for a decision, both kinds ──
 
 approvalRequestsRouter.get('/pending-count', async (c) => {
   const { tenantId, db } = c.get('tenantCtx');
 
   const result = (await db.execute(sql`
-    SELECT COUNT(*)::int AS count
-    FROM "approvalTriggers"
-    WHERE "tenantId" = ${tenantId}::uuid
-      AND status = 'pending'
+    SELECT (
+      (SELECT COUNT(*) FROM "approvalTriggers" WHERE "tenantId"::text = ${tenantId} AND status = 'pending')
+      + (SELECT COUNT(*) FROM "approvalRequests" WHERE "tenantId"::text = ${tenantId} AND status = 'pending')
+    )::int AS count
   `)) as unknown as { rows: Array<{ count: number }> };
 
   const count = result.rows[0]?.count ?? 0;
   return c.json({ count });
 });
 
-// ── GET /triggers — list pending approvalTriggers ──────────────
+// ── GET /triggers: approvals started by expenses, leave, invoices and purchase orders ──
+// Pending ones by default; ?status=all (or one status) also returns decided ones.
+
+async function loadTriggers(tenantId: string, filter: { id?: string; status?: string }) {
+  const result = await sharedDb.execute(sql`
+    SELECT t.*, er.data AS entity_data, ac."name" AS "chainName", ac."steps" AS "chainSteps",
+      GREATEST(COALESCE(jsonb_array_length(ac."steps"), 0), 1) AS "totalSteps",
+      COALESCE(u."name", u."email") AS "requestedByName",
+      COALESCE(d."name", d."email") AS "decidedByName"
+    FROM "approvalTriggers" t
+    LEFT JOIN "entityRecords" er ON er.id = t."entityId" AND er."tenantId"::text = t."tenantId"::text
+    LEFT JOIN "approvalChains" ac ON ac."id"::text = t."chainId"::text AND ac."tenantId"::text = t."tenantId"::text
+    LEFT JOIN LATERAL (
+      SELECT "name", "email" FROM "users"
+      WHERE "tenantId"::text = t."tenantId"::text AND t."requestedBy" IN (id::text, "identityId"::text) LIMIT 1
+    ) u ON true
+    LEFT JOIN LATERAL (
+      SELECT "name", "email" FROM "users"
+      WHERE "tenantId"::text = t."tenantId"::text
+        AND COALESCE(t."approvedBy"::text, t."rejectedBy"::text) IN (id::text, "identityId"::text) LIMIT 1
+    ) d ON true
+    WHERE t."tenantId" = ${tenantId}::uuid
+      ${filter.id ? sql`AND t.id = ${filter.id}::uuid` : sql``}
+      ${filter.status ? sql`AND t.status = ${filter.status}` : sql``}
+    ORDER BY t."createdAt" DESC
+    LIMIT 200
+  `);
+  return result.rows as Record<string, unknown>[];
+}
 
 approvalRequestsRouter.get('/triggers', async (c) => {
-  const { tenantId, db } = c.get('tenantCtx');
-  const approvalSvc = new ApprovalService(db);
-  const pending = await approvalSvc.getPending(tenantId);
-  return c.json({ data: pending, total: pending.length });
+  const { tenantId } = c.get('tenantCtx');
+  const status = c.req.query('status') ?? 'pending';
+  const data = await loadTriggers(tenantId, status === 'all' ? {} : { status });
+  return c.json({ data, total: data.length });
+});
+
+approvalRequestsRouter.get('/triggers/:id', async (c) => {
+  const { tenantId } = c.get('tenantCtx');
+  const id = c.req.param('id');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return c.json({ error: 'Not found' }, 404);
+  const [row] = await loadTriggers(tenantId, { id });
+  return row ? c.json(row) : c.json({ error: 'Not found' }, 404);
 });
 
 // ── Get single with decisions ─────────────────────────────────

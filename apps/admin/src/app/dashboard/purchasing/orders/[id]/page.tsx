@@ -1,44 +1,22 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
 import { OrderDetailClient } from './_components.js';
-import type { PurchaseOrder } from './_components.js';
-
-interface GRN {
-  id: string;
-  data: {
-    grnNumber?: string;
-    poId?: string;
-    status?: string;
-    receivedDate?: string;
-    items?: Array<{ description: string; orderedQty: number; receivedQty: number }>;
-  };
-}
+import type { PurchaseOrder } from '../_components.js';
+import type { GRN } from '../../grn/_components.js';
+import { LoadError, baseCurrency, load } from '../../../inventory/_server.js';
 
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
-  let order: PurchaseOrder | null = null;
-  let grns: GRN[] = [];
+  const [order, grns, currency] = await Promise.all([
+    load<PurchaseOrder | null>(`/purchasing/orders/${encodeURIComponent(id)}`, null),
+    load<GRN[]>(`/grn?poId=${encodeURIComponent(id)}`, []),
+    baseCurrency(),
+  ]);
 
-  try {
-    order = await apiFetch<PurchaseOrder>(`/api/v1/purchasing/orders/${id}`, tenantId);
-  } catch {
-    order = null;
-  }
-
-  try {
-    const res = await apiFetch<{ data: GRN[] } | GRN[]>(`/api/v1/grn?limit=50`, tenantId);
-    const all = Array.isArray(res) ? res : (res.data ?? []);
-    grns = all.filter((g) => g.data.poId === id);
-  } catch {
-    grns = [];
-  }
-
-  if (!order) {
+  if (!order.data) {
     return (
       <div className="px-8 py-8">
-        <p className="text-gray-500">Purchase order not found.</p>
+        <p className="text-gray-500">{order.error ?? 'Purchase order not found.'}</p>
         <Link
           href="/dashboard/purchasing/orders"
           className="text-sm text-gray-600 hover:text-gray-900 mt-2 inline-block"
@@ -49,5 +27,10 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
     );
   }
 
-  return <OrderDetailClient order={order} grns={grns} />;
+  return (
+    <>
+      <LoadError errors={[grns.error]} />
+      <OrderDetailClient order={order.data} grns={grns.data} currency={currency} />
+    </>
+  );
 }

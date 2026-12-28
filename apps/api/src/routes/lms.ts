@@ -106,7 +106,8 @@ lmsRouter.get('/courses', zValidator('query', coursesQuerySchema), async (c) => 
 
     const rows = await sharedDb.execute(sql`
       SELECT c.*,
-        COUNT(e.id) AS "enrollmentCount"
+        COUNT(e.id) AS "enrollmentCount",
+        COUNT(e.id) FILTER (WHERE e.status = 'completed') AS "completedCount"
       FROM "lmsCourses" c
       LEFT JOIN "lmsEnrollments" e ON e."courseId" = c.id AND e."tenantId" = c."tenantId"
       WHERE c."tenantId" = ${tenantId}
@@ -271,6 +272,26 @@ lmsRouter.put('/courses/:id/publish', async (c) => {
     return c.json((rows as unknown as unknown[])[0]);
   } catch (err) {
     return handleRouteError(c, err, 'PUT /lms/courses/:id/publish');
+  }
+});
+
+// PUT /lms/courses/:id/unpublish
+lmsRouter.put('/courses/:id/unpublish', async (c) => {
+  try {
+    const { tenantId } = c.get('tenantCtx');
+    const { id } = c.req.param();
+
+    const rows = await sharedDb.execute(sql`
+      UPDATE "lmsCourses"
+      SET status = 'draft', "updatedAt" = now()
+      WHERE id = ${id} AND "tenantId" = ${tenantId}
+      RETURNING *
+    `);
+
+    if ((rows as unknown as unknown[]).length === 0) return c.json({ error: 'Not found' }, 404);
+    return c.json((rows as unknown as unknown[])[0]);
+  } catch (err) {
+    return handleRouteError(c, err, 'PUT /lms/courses/:id/unpublish');
   }
 });
 

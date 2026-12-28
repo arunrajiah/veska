@@ -4,20 +4,23 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { BarChart2, Plus, Trash2, Edit2, Play, ChevronLeft, X, Wand2 } from 'lucide-react';
-
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, type RunResult, type SavedReport } from './_shared';
 
 const ENTITY_TYPES = [
-  'invoice',
-  'customer',
-  'employee',
-  'expense',
-  'purchase-order',
-  'inventory-item',
-  'project',
+  { value: 'Invoice', label: 'Invoices' },
+  { value: 'Expense', label: 'Expenses' },
+  { value: 'Employee', label: 'Employees' },
+  { value: 'Contact', label: 'Contacts' },
+  { value: 'Deal', label: 'Deals' },
+  { value: 'Ticket', label: 'Tickets' },
+  { value: 'Project', label: 'Projects' },
+  { value: 'Task', label: 'Tasks' },
+  { value: 'LeaveRequest', label: 'Leave requests' },
 ];
 
 const AGGREGATIONS = ['sum', 'avg', 'count', 'min', 'max'];
-const OPERATORS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains', 'startsWith'];
+const OPERATORS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'];
 
 interface Metric {
   field: string;
@@ -46,31 +49,10 @@ interface ReportConfig {
   dateRange: DateRange;
 }
 
-interface Report {
-  id: string;
-  name: string;
-  entityType: string;
-  description?: string;
-  createdAt?: string;
-  config?: Partial<ReportConfig>;
-}
-
-interface RunResult {
-  rows: Record<string, unknown>[];
-  summary?: Record<string, unknown>;
-}
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
-
 function emptyConfig(): ReportConfig {
   return {
     name: '',
-    entityType: 'invoice',
+    entityType: 'Invoice',
     metrics: [],
     filters: [],
     groupBy: '',
@@ -135,7 +117,7 @@ function RunResultsPanel({ results }: { results: RunResult }) {
                       className="px-4 py-2.5 text-gray-700 whitespace-nowrap font-mono text-xs"
                     >
                       {row[col] === null || row[col] === undefined ? (
-                        <span className="text-gray-300">—</span>
+                        <span className="text-gray-300">-</span>
                       ) : (
                         String(row[col])
                       )}
@@ -155,9 +137,9 @@ function RunResultsPanel({ results }: { results: RunResult }) {
 // Report Builder Form
 // ──────────────────────────────────────────────
 interface ReportBuilderProps {
-  initial?: Report | null;
+  initial?: SavedReport | null;
   onBack: () => void;
-  onSaved: () => void;
+  onSaved: (report: SavedReport) => void;
 }
 
 function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
@@ -165,11 +147,11 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
     if (!initial) return emptyConfig();
     return {
       name: initial.name ?? '',
-      entityType: initial.entityType ?? 'invoice',
-      metrics: initial.config?.metrics ?? [],
-      filters: initial.config?.filters ?? [],
-      groupBy: initial.config?.groupBy ?? '',
-      dateRange: initial.config?.dateRange ?? { field: '', from: '', to: '' },
+      entityType: initial.config.entityType,
+      metrics: initial.config.metrics ?? [],
+      filters: initial.config.filters ?? [],
+      groupBy: initial.config.groupBy ?? '',
+      dateRange: initial.config.dateRange ?? { field: '', from: '', to: '' },
     };
   });
   const [saving, setSaving] = useState(false);
@@ -215,15 +197,12 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
     setSaving(true);
     setError('');
     try {
-      const method = savedId ? 'PUT' : 'POST';
-      const url = savedId ? `/api/veska/reports/${savedId}` : `/api/veska/reports`;
-      const res = await fetch(url, {
-        method,
-        headers: tenantHeaders(),
+      const res = await apiRequest(savedId ? `/reports/saved/${savedId}` : '/reports/saved', {
+        method: savedId ? 'PUT' : 'POST',
         body: JSON.stringify({
-          name: config.name,
-          entityType: config.entityType,
+          name: config.name.trim(),
           config: {
+            entityType: config.entityType,
             metrics: config.metrics,
             filters: config.filters,
             groupBy: config.groupBy,
@@ -232,13 +211,12 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
         }),
       });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Failed to save');
+        setError(await errorOf(res));
         return;
       }
-      const saved = (await res.json()) as { id?: string };
-      if (saved.id) setSavedId(saved.id);
-      onSaved();
+      const saved = (await res.json()) as SavedReport;
+      setSavedId(saved.id);
+      onSaved(saved);
     } catch {
       setError('Failed to save report');
     } finally {
@@ -256,14 +234,9 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
     setError('');
     setRunResults(null);
     try {
-      const res = await fetch(`/api/veska/reports/${id}/run`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({}),
-      });
+      const res = await apiRequest(`/reports/saved/${id}/run`, { method: 'POST' });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Run failed');
+        setError(await errorOf(res));
         return;
       }
       const data = (await res.json()) as RunResult;
@@ -313,8 +286,8 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
               >
                 {ENTITY_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                  <option key={t.value} value={t.value}>
+                    {t.label}
                   </option>
                 ))}
               </select>
@@ -335,7 +308,9 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
             </button>
           </div>
           {config.metrics.length === 0 ? (
-            <p className="text-xs text-gray-400 py-2">No metrics yet. Add one above.</p>
+            <p className="text-xs text-gray-400 py-2">
+              No metrics yet. Without one the report counts the records.
+            </p>
           ) : (
             config.metrics.map((m, i) => (
               <div key={i} className="flex gap-2 items-center">
@@ -343,7 +318,7 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
                   type="text"
                   value={m.field}
                   onChange={(e) => updateMetric(i, { field: e.target.value })}
-                  placeholder="Field name"
+                  placeholder="Field, e.g. total"
                   className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
                 />
                 <select
@@ -452,7 +427,7 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
                 onChange={(e) =>
                   updateConfig({ dateRange: { ...config.dateRange, field: e.target.value } })
                 }
-                placeholder="e.g. createdAt"
+                placeholder="e.g. issue_date, createdAt"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
@@ -513,18 +488,19 @@ function ReportBuilder({ initial, onBack, onSaved }: ReportBuilderProps) {
 // Reports List Client
 // ──────────────────────────────────────────────
 interface ReportsClientProps {
-  reports: Report[];
+  reports: SavedReport[];
+  loadError: string;
 }
 
-export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
+export function ReportsClient({ reports: initialReports, loadError }: ReportsClientProps) {
   const router = useRouter();
-  const [reports, setReports] = useState<Report[]>(initialReports);
+  const [reports, setReports] = useState<SavedReport[]>(initialReports);
   const [view, setView] = useState<'list' | 'builder'>('list');
-  const [editing, setEditing] = useState<Report | null>(null);
+  const [editing, setEditing] = useState<SavedReport | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [runResults, setRunResults] = useState<{ id: string; data: RunResult } | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(loadError);
 
   if (view === 'builder') {
     return (
@@ -534,9 +510,13 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
           setView('list');
           setEditing(null);
         }}
-        onSaved={() => {
-          router.refresh();
-        }}
+        onSaved={(saved) =>
+          setReports((prev) =>
+            prev.some((r) => r.id === saved.id)
+              ? prev.map((r) => (r.id === saved.id ? saved : r))
+              : [saved, ...prev],
+          )
+        }
       />
     );
   }
@@ -546,10 +526,11 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
     setDeletingId(id);
     setError('');
     try {
-      await fetch(`/api/veska/reports/${id}`, {
-        method: 'DELETE',
-        headers: tenantHeaders(),
-      });
+      const res = await apiRequest(`/reports/saved/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        setError(await errorOf(res));
+        return;
+      }
       setReports((prev) => prev.filter((r) => r.id !== id));
     } catch {
       setError('Failed to delete report');
@@ -563,14 +544,9 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
     setRunResults(null);
     setError('');
     try {
-      const res = await fetch(`/api/veska/reports/${id}/run`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({}),
-      });
+      const res = await apiRequest(`/reports/saved/${id}/run`, { method: 'POST' });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Run failed');
+        setError(await errorOf(res));
         return;
       }
       const data = (await res.json()) as RunResult;
@@ -620,28 +596,30 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
       )}
 
       {reports.length === 0 ? (
-        <div className="flex flex-col items-center py-20 text-center">
-          <BarChart2 size={40} className="text-gray-300 mb-4" />
-          <p className="text-sm font-medium text-gray-500">No reports yet</p>
-          <p className="text-xs text-gray-400 mt-1">Create your first report to get started.</p>
-          <div className="mt-4 flex items-center gap-2">
-            <Link
-              href="/dashboard/reports/builder"
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 transition-colors"
-            >
-              <Wand2 size={15} /> Build Custom Report
-            </Link>
-            <button
-              onClick={() => {
-                setEditing(null);
-                setView('builder');
-              }}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium hover:bg-gray-700 transition-colors"
-            >
-              <Plus size={15} /> New report
-            </button>
+        loadError ? null : (
+          <div className="flex flex-col items-center py-20 text-center">
+            <BarChart2 size={40} className="text-gray-300 mb-4" />
+            <p className="text-sm font-medium text-gray-500">No reports yet</p>
+            <p className="text-xs text-gray-400 mt-1">Create your first report to get started.</p>
+            <div className="mt-4 flex items-center gap-2">
+              <Link
+                href="/dashboard/reports/builder"
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 transition-colors"
+              >
+                <Wand2 size={15} /> Build Custom Report
+              </Link>
+              <button
+                onClick={() => {
+                  setEditing(null);
+                  setView('builder');
+                }}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium hover:bg-gray-700 transition-colors"
+              >
+                <Plus size={15} /> New report
+              </button>
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
           <table className="w-full text-sm">
@@ -660,14 +638,19 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
                   className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                 >
                   <td className="px-5 py-3">
-                    <p className="font-medium text-gray-900">{report.name}</p>
+                    <Link
+                      href={`/dashboard/reports/${report.id}`}
+                      className="font-medium text-gray-900 hover:underline"
+                    >
+                      {report.name}
+                    </Link>
                     {report.description && (
                       <p className="text-xs text-gray-400 mt-0.5">{report.description}</p>
                     )}
                   </td>
                   <td className="px-5 py-3">
                     <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
-                      {report.entityType}
+                      {report.config.entityType}
                     </span>
                   </td>
                   <td className="px-5 py-3 text-gray-500 text-xs">
@@ -677,7 +660,7 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
                           day: 'numeric',
                           year: 'numeric',
                         })
-                      : '—'}
+                      : '-'}
                   </td>
                   <td className="px-5 py-3">
                     <div className="flex items-center justify-end gap-2">
@@ -691,6 +674,10 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
                       </button>
                       <button
                         onClick={() => {
+                          if (report.config.fields) {
+                            router.push(`/dashboard/reports/builder?id=${report.id}`);
+                            return;
+                          }
                           setEditing(report);
                           setView('builder');
                         }}
@@ -718,7 +705,7 @@ export function ReportsClient({ reports: initialReports }: ReportsClientProps) {
         <div className="mt-6">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-gray-900">
-              Run results — {reports.find((r) => r.id === runResults.id)?.name}
+              Run results: {reports.find((r) => r.id === runResults.id)?.name}
             </h2>
             <button
               onClick={() => setRunResults(null)}

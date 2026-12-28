@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { eq, and, isNull, sql } from 'drizzle-orm';
+import { eq, and, desc, isNull, sql } from 'drizzle-orm';
 import { schema } from '@veska/core';
 import type { TenantContext } from '../middleware/tenant-context.js';
 
@@ -10,6 +10,25 @@ export const projectsRouter = new Hono<{ Variables: TenantContext }>();
 const PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'completed', 'cancelled'] as const;
 const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done'] as const;
 const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+
+/** Older and seeded records use camelCase keys. Every answer also carries the names this API accepts. */
+const FIELD_ALIASES: Record<string, string> = {
+  startDate: 'start_date',
+  endDate: 'end_date',
+  managerName: 'owner',
+  projectId: 'project_id',
+  assigneeName: 'assignee',
+  dueDate: 'due_date',
+  estimatedHours: 'estimated_hours',
+};
+
+function withFieldNames<T extends { data: unknown }>(record: T): T {
+  const data = { ...(record.data as Record<string, unknown>) };
+  for (const [old, name] of Object.entries(FIELD_ALIASES)) {
+    if (data[name] === undefined && data[old] !== undefined) data[name] = data[old];
+  }
+  return { ...record, data };
+}
 
 // ── Tasks (registered before /:id to avoid route conflict) ────
 
@@ -32,7 +51,7 @@ projectsRouter.get('/tasks', zValidator('query', tasksQuerySchema), async (c) =>
   ];
 
   if (projectId) {
-    conditions.push(sql`${schema.entityRecords.data}->>'project_id' = ${projectId}`);
+    conditions.push(sql`COALESCE(${schema.entityRecords.data}->>'project_id', ${schema.entityRecords.data}->>'projectId') = ${projectId}`);
   }
   if (assigneeId) {
     conditions.push(sql`${schema.entityRecords.data}->>'assignee_id' = ${assigneeId}`);
@@ -43,12 +62,13 @@ projectsRouter.get('/tasks', zValidator('query', tasksQuerySchema), async (c) =>
 
   const records = await db.query.entityRecords.findMany({
     where: and(...conditions),
+    orderBy: desc(schema.entityRecords.createdAt),
   });
 
-  return c.json(records);
+  return c.json(records.map(withFieldNames));
 });
 
-projectsRouter.get('/tasks/:id', async (c) => {
+projectsRouter.get('/tasks/:id{[0-9a-fA-F-]{36}}', async (c) => {
   const id = c.req.param('id');
   const { db, tenantId } = c.get('tenantCtx');
 
@@ -62,7 +82,7 @@ projectsRouter.get('/tasks/:id', async (c) => {
   });
 
   if (!record) return c.json({ error: 'Task not found' }, 404);
-  return c.json(record);
+  return c.json(withFieldNames(record));
 });
 
 projectsRouter.post(
@@ -77,6 +97,7 @@ projectsRouter.post(
       status: z.enum(TASK_STATUSES).optional().default('todo'),
       priority: z.enum(TASK_PRIORITIES).optional().default('medium'),
       due_date: z.string().optional(),
+      estimated_hours: z.number().nonnegative().optional(),
       notes: z.string().optional(),
     }),
   ),
@@ -95,7 +116,7 @@ projectsRouter.post(
 );
 
 projectsRouter.patch(
-  '/tasks/:id',
+  '/tasks/:id{[0-9a-fA-F-]{36}}',
   zValidator(
     'json',
     z.object({
@@ -106,6 +127,7 @@ projectsRouter.patch(
       status: z.enum(TASK_STATUSES).optional(),
       priority: z.enum(TASK_PRIORITIES).optional(),
       due_date: z.string().optional(),
+      estimated_hours: z.number().nonnegative().optional(),
       notes: z.string().optional(),
     }),
   ),
@@ -134,7 +156,7 @@ projectsRouter.patch(
       .where(eq(schema.entityRecords.id, id))
       .returning();
 
-    return c.json(updated);
+    return c.json(updated && withFieldNames(updated));
   },
 );
 
@@ -157,14 +179,15 @@ projectsRouter.get('/milestones', zValidator('query', milestonesQuerySchema), as
   ];
 
   if (projectId) {
-    conditions.push(sql`${schema.entityRecords.data}->>'project_id' = ${projectId}`);
+    conditions.push(sql`COALESCE(${schema.entityRecords.data}->>'project_id', ${schema.entityRecords.data}->>'projectId') = ${projectId}`);
   }
 
   const records = await db.query.entityRecords.findMany({
     where: and(...conditions),
+    orderBy: desc(schema.entityRecords.createdAt),
   });
 
-  return c.json(records);
+  return c.json(records.map(withFieldNames));
 });
 
 projectsRouter.post(
@@ -195,7 +218,7 @@ projectsRouter.post(
 );
 
 projectsRouter.patch(
-  '/milestones/:id',
+  '/milestones/:id{[0-9a-fA-F-]{36}}',
   zValidator(
     'json',
     z.object({
@@ -227,7 +250,7 @@ projectsRouter.patch(
       .where(eq(schema.entityRecords.id, id))
       .returning();
 
-    return c.json(updated);
+    return c.json(updated && withFieldNames(updated));
   },
 );
 
@@ -255,9 +278,10 @@ projectsRouter.get('/', zValidator('query', projectsQuerySchema), async (c) => {
 
   const records = await db.query.entityRecords.findMany({
     where: and(...conditions),
+    orderBy: desc(schema.entityRecords.createdAt),
   });
 
-  return c.json(records);
+  return c.json(records.map(withFieldNames));
 });
 
 projectsRouter.post(
@@ -289,7 +313,7 @@ projectsRouter.post(
   },
 );
 
-projectsRouter.get('/:id', async (c) => {
+projectsRouter.get('/:id{[0-9a-fA-F-]{36}}', async (c) => {
   const id = c.req.param('id');
   const { db, tenantId } = c.get('tenantCtx');
 
@@ -303,11 +327,11 @@ projectsRouter.get('/:id', async (c) => {
   });
 
   if (!record) return c.json({ error: 'Project not found' }, 404);
-  return c.json(record);
+  return c.json(withFieldNames(record));
 });
 
 projectsRouter.patch(
-  '/:id',
+  '/:id{[0-9a-fA-F-]{36}}',
   zValidator(
     'json',
     z.object({
@@ -346,6 +370,6 @@ projectsRouter.patch(
       .where(eq(schema.entityRecords.id, id))
       .returning();
 
-    return c.json(updated);
+    return c.json(updated && withFieldNames(updated));
   },
 );

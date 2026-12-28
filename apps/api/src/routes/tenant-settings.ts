@@ -48,13 +48,13 @@ function sanitizeRow(row: Record<string, unknown>) {
 // ── Schema ────────────────────────────────────────────────────
 
 const UpdateSettingsSchema = z.object({
-  companyName: z.string().optional(),
-  companyEmail: z.string().email().optional(),
-  companyPhone: z.string().optional(),
-  companyAddress: z.string().optional(),
-  companyCity: z.string().optional(),
-  companyCountry: z.string().optional(),
-  companyPostcode: z.string().optional(),
+  companyName: z.string().optional().nullable(),
+  companyEmail: z.string().email().optional().nullable(),
+  companyPhone: z.string().optional().nullable(),
+  companyAddress: z.string().optional().nullable(),
+  companyCity: z.string().optional().nullable(),
+  companyCountry: z.string().optional().nullable(),
+  companyPostcode: z.string().optional().nullable(),
   logoUrl: z.string().url().optional().nullable(),
   website: z.string().optional().nullable(),
   taxId: z.string().optional().nullable(),
@@ -158,13 +158,13 @@ export async function upsertSettings(
       now()
     )
     ON CONFLICT ("tenantId") DO UPDATE SET
-      "companyName"       = COALESCE(EXCLUDED."companyName",       "tenantSettings"."companyName"),
-      "companyEmail"      = COALESCE(EXCLUDED."companyEmail",      "tenantSettings"."companyEmail"),
-      "companyPhone"      = COALESCE(EXCLUDED."companyPhone",      "tenantSettings"."companyPhone"),
-      "companyAddress"    = COALESCE(EXCLUDED."companyAddress",    "tenantSettings"."companyAddress"),
-      "companyCity"       = COALESCE(EXCLUDED."companyCity",       "tenantSettings"."companyCity"),
-      "companyCountry"    = COALESCE(EXCLUDED."companyCountry",    "tenantSettings"."companyCountry"),
-      "companyPostcode"   = COALESCE(EXCLUDED."companyPostcode",   "tenantSettings"."companyPostcode"),
+      "companyName"       = CASE WHEN ${body.companyName !== undefined} THEN EXCLUDED."companyName" ELSE "tenantSettings"."companyName" END,
+      "companyEmail"      = CASE WHEN ${body.companyEmail !== undefined} THEN EXCLUDED."companyEmail" ELSE "tenantSettings"."companyEmail" END,
+      "companyPhone"      = CASE WHEN ${body.companyPhone !== undefined} THEN EXCLUDED."companyPhone" ELSE "tenantSettings"."companyPhone" END,
+      "companyAddress"    = CASE WHEN ${body.companyAddress !== undefined} THEN EXCLUDED."companyAddress" ELSE "tenantSettings"."companyAddress" END,
+      "companyCity"       = CASE WHEN ${body.companyCity !== undefined} THEN EXCLUDED."companyCity" ELSE "tenantSettings"."companyCity" END,
+      "companyCountry"    = CASE WHEN ${body.companyCountry !== undefined} THEN EXCLUDED."companyCountry" ELSE "tenantSettings"."companyCountry" END,
+      "companyPostcode"   = CASE WHEN ${body.companyPostcode !== undefined} THEN EXCLUDED."companyPostcode" ELSE "tenantSettings"."companyPostcode" END,
       "logoUrl"           = CASE WHEN ${body.logoUrl !== undefined} THEN EXCLUDED."logoUrl"       ELSE "tenantSettings"."logoUrl" END,
       "website"           = CASE WHEN ${body.website !== undefined} THEN EXCLUDED."website"       ELSE "tenantSettings"."website" END,
       "taxId"             = CASE WHEN ${body.taxId !== undefined} THEN EXCLUDED."taxId"           ELSE "tenantSettings"."taxId" END,

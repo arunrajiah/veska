@@ -1,20 +1,17 @@
-import { apiFetch } from '@/lib/api.js';
 import { PurchasingVendorsClient } from './_components.js';
 import type { PurchasingVendor } from './_components.js';
+import { LoadError, baseCurrency, load } from '../../inventory/_server.js';
 
 export default async function PurchasingVendorsPage() {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+  const [vendors, currency] = await Promise.all([
+    load<PurchasingVendor[]>('/purchasing/vendors', []),
+    baseCurrency(),
+  ]);
 
-  let vendors: PurchasingVendor[] = [];
-  try {
-    const res = await apiFetch<{ data: PurchasingVendor[] } | PurchasingVendor[]>(
-      '/api/v1/purchasing/vendors?limit=50',
-      tenantId,
-    );
-    vendors = Array.isArray(res) ? res : (res.data ?? []);
-  } catch {
-    vendors = [];
-  }
-
-  return <PurchasingVendorsClient vendors={vendors} />;
+  return (
+    <>
+      <LoadError errors={[vendors.error]} />
+      <PurchasingVendorsClient vendors={vendors.data} currency={currency} />
+    </>
+  );
 }

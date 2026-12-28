@@ -1,16 +1,12 @@
-import { serverFetch } from '@/lib/api.js';
+import { load } from '../service-desk/_load';
 import { SearchPageClient } from './_components.js';
 
-
-interface SearchResult {
+export interface SearchResult {
   id: string;
-  type: string;
-  data: Record<string, unknown>;
-  createdAt?: string;
-}
-
-interface SearchResponse {
-  results: SearchResult[];
+  entityType: string;
+  title: string;
+  subtitle: string;
+  href: string;
 }
 
 interface SearchPageProps {
@@ -19,24 +15,21 @@ interface SearchPageProps {
 
 export default async function SearchPage({ searchParams }: SearchPageProps) {
   const params = await searchParams;
-  const q = params.q ?? '';
+  const q = (params.q ?? '').trim();
   const types = params.types ?? '';
 
-  let results: SearchResult[] = [];
+  // The type chips filter in the page, so every type keeps its count.
+  const { data, error } = q
+    ? await load<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}&limit=50`)
+    : { data: null, error: null };
 
-  if (q.trim()) {
-    try {
-      const query = new URLSearchParams({ q: q.trim(), ...(types ? { types } : {}) });
-
-      const res = await serverFetch(`/search?${query}`);
-      if (res.ok) {
-        const json = (await res.json()) as SearchResponse | SearchResult[];
-        results = Array.isArray(json) ? json : (json.results ?? []);
-      }
-    } catch {
-      // fall through to empty results
-    }
-  }
-
-  return <SearchPageClient results={results} query={q} initialTypes={types} />;
+  return (
+    <SearchPageClient
+      key={q}
+      results={data?.results ?? []}
+      query={q}
+      initialTypes={types}
+      loadError={error}
+    />
+  );
 }

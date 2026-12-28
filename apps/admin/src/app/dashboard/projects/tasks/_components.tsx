@@ -3,37 +3,8 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
-
-interface Task {
-  id: string;
-  data: {
-    title?: string;
-    description?: string;
-    status?: 'todo' | 'in_progress' | 'review' | 'done';
-    priority?: 'low' | 'medium' | 'high' | 'critical';
-    assigneeId?: string;
-    assigneeName?: string;
-    dueDate?: string;
-    estimatedHours?: number;
-    loggedHours?: number;
-    projectId?: string;
-  };
-}
-
-interface Project {
-  id: string;
-  data: { name?: string };
-}
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, fmtDate, TASK_STATUSES, type Project, type Task } from '../_shared';
 
 const STATUS_STYLES: Record<string, string> = {
   todo: 'bg-gray-100 text-gray-600',
@@ -46,7 +17,7 @@ const PRIORITY_STYLES: Record<string, string> = {
   low: 'bg-gray-100 text-gray-500',
   medium: 'bg-yellow-50 text-yellow-700',
   high: 'bg-orange-50 text-orange-700',
-  critical: 'bg-red-50 text-red-700',
+  urgent: 'bg-red-50 text-red-700',
 };
 
 const TABS = ['All', 'Todo', 'In Progress', 'Review', 'Done'] as const;
@@ -58,15 +29,6 @@ const TAB_STATUS: Record<Tab, string | null> = {
   Review: 'review',
   Done: 'done',
 };
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
 
 function NewTaskSlideOver({
   open,
@@ -81,14 +43,10 @@ function NewTaskSlideOver({
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? '');
+  const [selectedProjectId, setSelectedProjectId] = useState('');
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!selectedProjectId) {
-      setError('Please select a project');
-      return;
-    }
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
@@ -97,18 +55,17 @@ function NewTaskSlideOver({
       description: fd.get('description') || undefined,
       status: fd.get('status') ?? 'todo',
       priority: fd.get('priority') ?? 'medium',
-      assigneeName: fd.get('assigneeName') || undefined,
-      dueDate: fd.get('dueDate') || undefined,
-      estimatedHours: fd.get('estimatedHours') ? Number(fd.get('estimatedHours')) : undefined,
-      projectId: selectedProjectId,
+      assignee: fd.get('assignee') || undefined,
+      due_date: fd.get('due_date') || undefined,
+      estimated_hours: fd.get('estimated_hours') ? Number(fd.get('estimated_hours')) : undefined,
+      project_id: selectedProjectId || undefined,
     };
     try {
-      const res = await fetch(`/api/veska/projects/${selectedProjectId}/tasks`, {
+      const res = await apiRequest('/projects/tasks', {
         method: 'POST',
-        headers: apiHeaders(),
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       onCreated();
       onClose();
     } catch (err) {
@@ -132,13 +89,13 @@ function NewTaskSlideOver({
         </div>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Project *</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Project</label>
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             >
-              {projects.length === 0 && <option value="">No projects available</option>}
+              <option value="">No project</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.data?.name ?? p.id}
@@ -188,14 +145,14 @@ function NewTaskSlideOver({
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High</option>
-                <option value="critical">Critical</option>
+                <option value="urgent">Urgent</option>
               </select>
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Assignee Name</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Assignee</label>
             <input
-              name="assigneeName"
+              name="assignee"
               placeholder="Assignee name"
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             />
@@ -204,7 +161,7 @@ function NewTaskSlideOver({
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Due Date</label>
               <input
-                name="dueDate"
+                name="due_date"
                 type="date"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
@@ -212,7 +169,7 @@ function NewTaskSlideOver({
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Est. Hours</label>
               <input
-                name="estimatedHours"
+                name="estimated_hours"
                 type="number"
                 min="0"
                 step="0.5"
@@ -244,11 +201,34 @@ function NewTaskSlideOver({
   );
 }
 
-export function AllTasksClient({ tasks, projects }: { tasks: Task[]; projects: Project[] }) {
+export function AllTasksClient({
+  tasks,
+  projects,
+  loadError,
+}: {
+  tasks: Task[];
+  projects: Project[];
+  loadError: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState<Tab>('All');
   const [showNew, setShowNew] = useState(false);
+  const [error, setError] = useState('');
+
+  async function changeStatus(id: string, status: string) {
+    setError('');
+    try {
+      const res = await apiRequest(`/projects/tasks/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error(await errorOf(res));
+      startTransition(() => router.refresh());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update task');
+    }
+  }
 
   const projectMap = Object.fromEntries(projects.map((p) => [p.id, p.data?.name ?? p.id]));
 
@@ -278,6 +258,8 @@ export function AllTasksClient({ tasks, projects }: { tasks: Task[]; projects: P
           + New Task
         </button>
       </div>
+
+      {(error || loadError) && <p className="text-sm text-red-600 mb-4">{error || loadError}</p>}
 
       {/* Stats */}
       <div className="grid grid-cols-4 gap-4 mb-8">
@@ -344,29 +326,29 @@ export function AllTasksClient({ tasks, projects }: { tasks: Task[]; projects: P
                 const d = task.data;
                 const status = d?.status ?? 'todo';
                 const priority = d?.priority ?? 'medium';
-                const projectName = d?.projectId
-                  ? (projectMap[d.projectId] ?? d.projectId.slice(0, 8) + '…')
-                  : '—';
+                const projectName = d?.project_id
+                  ? (projectMap[d.project_id] ?? 'Deleted project')
+                  : '-';
 
                 return (
                   <tr
                     key={task.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-5 py-3 font-medium text-gray-900">{d?.title ?? '—'}</td>
+                    <td className="px-5 py-3 font-medium text-gray-900">{d?.title ?? '-'}</td>
                     <td className="px-5 py-3 text-xs text-gray-500">
-                      {d?.projectId ? (
+                      {d?.project_id ? (
                         <a
-                          href={`/dashboard/projects/${d.projectId}`}
+                          href={`/dashboard/projects/${d.project_id}`}
                           className="hover:text-gray-900"
                         >
                           {projectName}
                         </a>
                       ) : (
-                        '—'
+                        '-'
                       )}
                     </td>
-                    <td className="px-5 py-3 text-gray-500">{d?.assigneeName ?? '—'}</td>
+                    <td className="px-5 py-3 text-gray-500">{d?.assignee ?? '-'}</td>
                     <td className="px-5 py-3">
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${PRIORITY_STYLES[priority] ?? 'bg-gray-100 text-gray-500'}`}
@@ -375,17 +357,22 @@ export function AllTasksClient({ tasks, projects }: { tasks: Task[]; projects: P
                       </span>
                     </td>
                     <td className="px-5 py-3">
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_STYLES[status] ?? 'bg-gray-100 text-gray-600'}`}
+                      <select
+                        aria-label="Status"
+                        value={status}
+                        onChange={(e) => void changeStatus(task.id, e.target.value)}
+                        className={`text-xs px-2 py-0.5 rounded-full font-medium outline-none ${STATUS_STYLES[status] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {status.replace(/_/g, ' ')}
-                      </span>
+                        {TASK_STATUSES.map((s) => (
+                          <option key={s.key} value={s.key}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
                     </td>
-                    <td className="px-5 py-3 text-xs text-gray-500">{fmtDate(d?.dueDate)}</td>
+                    <td className="px-5 py-3 text-xs text-gray-500">{fmtDate(d?.due_date)}</td>
                     <td className="px-5 py-3 text-xs text-gray-500">
-                      {d?.estimatedHours != null ? `${d.estimatedHours}h est` : ''}
-                      {d?.loggedHours != null ? ` / ${d.loggedHours}h logged` : ''}
-                      {d?.estimatedHours == null && d?.loggedHours == null ? '—' : ''}
+                      {d?.estimated_hours != null ? `${d.estimated_hours}h est` : '-'}
                     </td>
                   </tr>
                 );

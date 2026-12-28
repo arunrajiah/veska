@@ -1,53 +1,24 @@
-import { apiFetch } from '@/lib/api.js';
-import { AllTasksClient } from './_components.js';
-
-interface Task {
-  id: string;
-  data: {
-    title?: string;
-    description?: string;
-    status?: 'todo' | 'in_progress' | 'review' | 'done';
-    priority?: 'low' | 'medium' | 'high' | 'critical';
-    assigneeId?: string;
-    assigneeName?: string;
-    dueDate?: string;
-    estimatedHours?: number;
-    loggedHours?: number;
-    projectId?: string;
-  };
-}
-
-interface Project {
-  id: string;
-  data: { name?: string };
-}
+import { serverFetch } from '@/lib/api';
+import type { Project, Task } from '../_shared';
+import { AllTasksClient } from './_components';
 
 export default async function TasksPage() {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+  const [taskRes, projectRes] = await Promise.all([
+    serverFetch('/projects/tasks').catch(() => null),
+    serverFetch('/projects').catch(() => null),
+  ]);
+  const tasks = taskRes?.ok ? ((await taskRes.json()) as Task[]) : [];
+  const projects = projectRes?.ok ? ((await projectRes.json()) as Project[]) : [];
 
-  let tasks: Task[] = [];
-  let projects: Project[] = [];
-
-  try {
-    const res = await apiFetch<{ data: Project[] }>('/api/v1/projects?limit=50', tenantId);
-    projects = Array.isArray(res?.data) ? res.data : [];
-  } catch {
-    projects = [];
-  }
-
-  // Fetch tasks across all projects
-  const taskResults = await Promise.allSettled(
-    projects
-      .slice(0, 10)
-      .map((p) => apiFetch<{ data: Task[] }>(`/api/v1/projects/${p.id}/tasks?limit=100`, tenantId)),
+  return (
+    <AllTasksClient
+      tasks={tasks}
+      projects={projects}
+      loadError={
+        taskRes?.ok && projectRes?.ok
+          ? ''
+          : 'Some of this page could not be loaded. Refresh to try again.'
+      }
+    />
   );
-
-  for (const result of taskResults) {
-    if (result.status === 'fulfilled') {
-      const t = Array.isArray(result.value?.data) ? result.value.data : [];
-      tasks.push(...t);
-    }
-  }
-
-  return <AllTasksClient tasks={tasks} projects={projects} />;
 }

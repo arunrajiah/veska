@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useTransition } from 'react';
+import { Fragment, useState, useEffect, useCallback, useTransition } from 'react';
 import {
   RefreshCw,
   ChevronDown,
@@ -11,21 +11,8 @@ import {
   ServerCrash,
 } from 'lucide-react';
 
-function getCookieToken(): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split('; ').find((row) => row.startsWith('veska_session='));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-}
-
-function apiHeaders(): HeadersInit {
-  const token = getCookieToken();
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': tenantId,
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../../settings/_errors';
 
 // ── Types ──────────────────────────────────────────────────────
 
@@ -57,12 +44,12 @@ const TAB_STATUSES: TabStatus[] = ['failed', 'active', 'waiting', 'completed', '
 // ── Helpers ────────────────────────────────────────────────────
 
 function fmt(ts: number | null | undefined): string {
-  if (!ts) return '—';
+  if (!ts) return '-';
   return new Date(ts).toLocaleString();
 }
 
 function relativeTime(ts: number | null | undefined): string {
-  if (!ts) return '—';
+  if (!ts) return '-';
   const diffMs = Date.now() - ts;
   const s = Math.floor(diffMs / 1000);
   if (s < 60) return `${s}s ago`;
@@ -83,21 +70,21 @@ function JobTable({ queueName }: { queueName: string }) {
   const [loading, setLoading] = useState(false);
   const [offset, setOffset] = useState(0);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const [error, setError] = useState('');
   const [, startTransition] = useTransition();
 
   const fetchJobs = useCallback(
     async (status: TabStatus, off: number) => {
       setLoading(true);
       try {
-        const res = await fetch(
-          `/api/veska/job-queues/${queueName}/jobs?status=${status}&limit=${PAGE_SIZE}&offset=${off}`,
-          { headers: apiHeaders() },
+        const data = await apiFetch<{ jobs: JobRow[] }>(
+          `/job-queues/${queueName}/jobs?status=${status}&limit=${PAGE_SIZE}&offset=${off}`,
         );
-        if (!res.ok) throw new Error(await res.text());
-        const data = (await res.json()) as { jobs: JobRow[] };
         setJobs(data.jobs);
-      } catch {
+        setError('');
+      } catch (err) {
         setJobs([]);
+        setError(errorText(err));
       } finally {
         setLoading(false);
       }
@@ -116,21 +103,19 @@ function JobTable({ queueName }: { queueName: string }) {
     setOffset(0);
   }
 
-  async function retryJob(id: string) {
-    await fetch(`/api/veska/job-queues/${queueName}/jobs/${id}/retry`, {
-      method: 'POST',
-      headers: apiHeaders(),
-    });
-    startTransition(() => void fetchJobs(activeTab, offset));
+  async function jobAction(path: string, method: 'POST' | 'DELETE') {
+    try {
+      await apiFetch(`/job-queues/${queueName}/jobs/${path}`, { method });
+      startTransition(() => void fetchJobs(activeTab, offset));
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
 
+  const retryJob = (id: string) => jobAction(`${id}/retry`, 'POST');
+
   async function removeJob(id: string) {
-    if (!confirm('Remove this job?')) return;
-    await fetch(`/api/veska/job-queues/${queueName}/jobs/${id}`, {
-      method: 'DELETE',
-      headers: apiHeaders(),
-    });
-    startTransition(() => void fetchJobs(activeTab, offset));
+    if (confirm('Remove this job?')) await jobAction(id, 'DELETE');
   }
 
   function prevPage() {
@@ -164,6 +149,8 @@ function JobTable({ queueName }: { queueName: string }) {
         ))}
       </div>
 
+      {error && <p className="px-4 py-3 text-sm text-red-700 bg-red-50">{error}</p>}
+
       {/* Table */}
       {loading ? (
         <div className="flex items-center justify-center py-12">
@@ -171,7 +158,7 @@ function JobTable({ queueName }: { queueName: string }) {
         </div>
       ) : jobs.length === 0 ? (
         <div className="py-12 text-center text-sm text-gray-400">
-          No {activeTab} jobs in this queue.
+          {error ? 'Jobs could not be loaded.' : `No ${activeTab} jobs in this queue.`}
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -200,14 +187,13 @@ function JobTable({ queueName }: { queueName: string }) {
                 const rowId = job.id ?? String(job.timestamp);
                 const isExpanded = expandedRow === rowId;
                 return (
-                  <>
+                  <Fragment key={rowId}>
                     <tr
-                      key={rowId}
                       className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                     >
                       <td className="px-4 py-2.5">
                         <code className="text-xs font-mono text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
-                          {job.id ?? '—'}
+                          {job.id ?? '-'}
                         </code>
                       </td>
                       <td className="px-4 py-2.5 text-gray-800 font-medium">{job.name}</td>
@@ -227,7 +213,7 @@ function JobTable({ queueName }: { queueName: string }) {
                               <span className="truncate max-w-[180px]">{job.failedReason}</span>
                             </button>
                           ) : (
-                            <span className="text-gray-300 text-xs">—</span>
+                            <span className="text-gray-300 text-xs">-</span>
                           )}
                         </td>
                       )}
@@ -255,7 +241,7 @@ function JobTable({ queueName }: { queueName: string }) {
                       </td>
                     </tr>
                     {isExpanded && job.failedReason && (
-                      <tr key={`${rowId}-expanded`} className="bg-red-50">
+                      <tr className="bg-red-50">
                         <td colSpan={activeTab === 'failed' ? 7 : 6} className="px-4 py-3">
                           <p className="text-xs font-mono text-red-700 break-all whitespace-pre-wrap">
                             {job.failedReason}
@@ -263,7 +249,7 @@ function JobTable({ queueName }: { queueName: string }) {
                         </td>
                       </tr>
                     )}
-                  </>
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -275,7 +261,7 @@ function JobTable({ queueName }: { queueName: string }) {
       {jobs.length > 0 && (
         <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100 bg-gray-50">
           <span className="text-xs text-gray-400">
-            Showing {offset + 1}–{offset + jobs.length}
+            Showing {offset + 1} to {offset + jobs.length}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -329,9 +315,14 @@ function QueueCard({
   const hasFailed = queue.failed > 0;
 
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
-      className={`w-full text-left rounded-xl border p-4 transition-all ${
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) onSelect();
+      }}
+      className={`w-full cursor-pointer text-left rounded-xl border p-4 transition-all ${
         selected
           ? 'border-gray-900 bg-gray-900 text-white shadow-md'
           : 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-sm text-gray-800'
@@ -407,7 +398,7 @@ function QueueCard({
           ⏱ {queue.delayed}
         </span>
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -419,19 +410,16 @@ export function JobQueuesDashboard() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [selectedQueue, setSelectedQueue] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchQueues = useCallback(async (showSpinner = false) => {
     if (showSpinner) setRefreshing(true);
     try {
-      const res = await fetch(`/api/veska/job-queues`, {
-        headers: apiHeaders(),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const data = (await res.json()) as QueueStats[];
-      setQueues(data);
+      setQueues(await apiFetch<QueueStats[]>('/job-queues'));
       setLastUpdated(new Date());
-    } catch {
-      // silently degrade
+      setError('');
+    } catch (err) {
+      setError(errorText(err, 'Could not load the job queues.'));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -446,19 +434,19 @@ export function JobQueuesDashboard() {
   }, [fetchQueues]);
 
   async function cleanQueue(queueName: string) {
-    await Promise.all([
-      fetch(`/api/veska/job-queues/${queueName}/clean`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify({ status: 'completed' }),
-      }),
-      fetch(`/api/veska/job-queues/${queueName}/clean`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify({ status: 'failed' }),
-      }),
-    ]);
-    await fetchQueues();
+    try {
+      await Promise.all(
+        ['completed', 'failed'].map((status) =>
+          apiFetch(`/job-queues/${queueName}/clean`, {
+            method: 'POST',
+            body: JSON.stringify({ status }),
+          }),
+        ),
+      );
+      await fetchQueues();
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
 
   const allHealthy =
@@ -489,6 +477,12 @@ export function JobQueuesDashboard() {
         </div>
       </div>
 
+      {error && (
+        <p className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {error}
+        </p>
+      )}
+
       {/* Queue cards */}
       {loading ? (
         <div className="flex items-center justify-center py-20">
@@ -500,7 +494,7 @@ export function JobQueuesDashboard() {
             <div className="mb-6 bg-green-50 border border-green-200 rounded-xl px-5 py-3 flex items-center gap-2">
               <span className="inline-block w-2 h-2 rounded-full bg-green-400" />
               <p className="text-sm text-green-700 font-medium">
-                All queues are healthy — no failed or waiting jobs to display
+                All queues are healthy. There are no failed or waiting jobs.
               </p>
             </div>
           )}

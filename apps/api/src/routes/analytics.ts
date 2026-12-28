@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
 import type { TenantContext } from '../middleware/tenant-context.js';
-import { OPEN, OWED, TOTAL, invoicePayments, usdConverter } from '../lib/invoice-sql.js';
+import { DAY, OPEN, OWED, TOTAL, invoicePayments, usdConverter } from '../lib/invoice-sql.js';
 
 export const analyticsRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -88,14 +88,15 @@ analyticsRouter.get('/revenue', async (c) => {
       const from = new Date(Date.now() - days * 86400_000);
       labels = buildDateSpine(from, new Date());
     } else if (trunc === 'week') {
-      labels = buildDateSpine(new Date(Date.now() - days * 86400_000), new Date()).filter(
-        (_d, i) => i % 7 === 0,
-      );
+      // Weeks start on Monday, as they do in the query
+      const from = new Date(Date.now() - days * 86400_000);
+      from.setUTCDate(from.getUTCDate() - ((from.getUTCDay() + 6) % 7));
+      labels = buildDateSpine(from, new Date()).filter((_d, i) => i % 7 === 0);
     } else {
       labels = buildMonthSpine(12);
     }
 
-    const data = labels.map((l) => byBucket.get(l) ?? 0);
+    const data = labels.map((l) => byBucket.get(trunc === 'month' ? `${l}-01` : l) ?? 0);
 
     return c.json({
       labels,
@@ -122,7 +123,8 @@ analyticsRouter.get('/expenses', async (c) => {
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Expense'
-        AND "createdAt" >= NOW() - (${days} || ' days')::interval
+        AND COALESCE(data->>'status', '') <> 'rejected'
+        AND ${DAY} >= (NOW() - (${days} || ' days')::interval)::date
         AND "deletedAt" IS NULL
       GROUP BY category
       ORDER BY total DESC
@@ -170,6 +172,7 @@ analyticsRouter.get('/headcount', async (c) => {
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Employee'
+        AND COALESCE(data->>'status', 'active') <> 'inactive'
         AND "deletedAt" IS NULL
       GROUP BY department
       ORDER BY headcount DESC
@@ -201,12 +204,13 @@ analyticsRouter.get('/pipeline', async (c) => {
   const { db, tenantId } = c.get('tenantCtx');
 
   try {
+    const usd = await usdConverter();
     const result = await db.execute(sql`
       SELECT
         COALESCE(s.name, 'No stage') AS stage,
         COUNT(*) AS deal_count,
-        COALESCE(SUM(d.value), 0) AS pipeline_value
-      FROM "crmDeals" d
+        COALESCE(SUM(${usd(sql`d.value`)}), 0) AS pipeline_value
+      FROM (SELECT *, jsonb_build_object('currency', currency) AS data FROM "crmDeals") d
       LEFT JOIN "dealStages" s ON s.id = d."stageId"
       WHERE d."tenantId" = ${tenantId}
         AND d.status = 'open'
@@ -322,70 +326,72 @@ analyticsRouter.get('/ticket-volume', async (c) => {
 analyticsRouter.get('/summary', async (c) => {
   const { db, tenantId } = c.get('tenantCtx');
 
-  async function safeQuery<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-    try { return await fn(); } catch { return fallback; }
+  try {
+    const usd = await usdConverter();
+    const payments = await invoicePayments(tenantId);
+    const [revenue30d, expenses30d, openInvoices, headcount, openTickets, pipeline] =
+      await Promise.all([
+        db.execute(sql`
+          SELECT COALESCE(SUM(amount), 0) AS total
+          FROM ${payments} paid
+          WHERE day >= (NOW() - INTERVAL '30 days')::date
+        `),
+        db.execute(sql`
+          SELECT COALESCE(SUM(${usd(TOTAL)}), 0) AS total
+          FROM "entityRecords"
+          WHERE "tenantId" = ${tenantId}
+            AND "entityType" = 'Expense'
+            AND COALESCE(data->>'status', '') <> 'rejected'
+            AND ${DAY} >= (NOW() - INTERVAL '30 days')::date
+            AND "deletedAt" IS NULL
+        `),
+        db.execute(sql`
+          SELECT
+            COUNT(*) AS count,
+            COALESCE(SUM(${usd(OWED)}), 0) AS value
+          FROM "entityRecords"
+          WHERE "tenantId" = ${tenantId}
+            AND "entityType" = 'Invoice'
+            AND ${OPEN}
+            AND "deletedAt" IS NULL
+        `),
+        db.execute(sql`
+          SELECT COUNT(*) AS count
+          FROM "entityRecords"
+          WHERE "tenantId" = ${tenantId}
+            AND "entityType" = 'Employee'
+            AND COALESCE(data->>'status', 'active') <> 'inactive'
+            AND "deletedAt" IS NULL
+        `),
+        db.execute(sql`
+          SELECT COUNT(*) AS count
+          FROM "entityRecords"
+          WHERE "tenantId" = ${tenantId}
+            AND "entityType" IN ('SupportTicket', 'Ticket', 'ServiceTicket')
+            AND data->>'status' NOT IN ('resolved', 'closed')
+            AND "deletedAt" IS NULL
+        `),
+        db.execute(sql`
+          SELECT COALESCE(SUM(${usd(sql`value`)}), 0) AS total
+          FROM (SELECT *, jsonb_build_object('currency', currency) AS data FROM "crmDeals") d
+          WHERE "tenantId" = ${tenantId}
+            AND status = 'open'
+        `),
+      ]);
+
+    const n = (result: unknown, key = 'total') => Number(firstRow(result)?.[key] ?? 0);
+
+    return c.json({
+      revenue30d: n(revenue30d),
+      expenses30d: n(expenses30d),
+      openInvoicesCount: n(openInvoices, 'count'),
+      openInvoicesValue: n(openInvoices, 'value'),
+      headcount: n(headcount, 'count'),
+      openTickets: n(openTickets, 'count'),
+      pipelineValue: n(pipeline),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 500);
   }
-
-  const usd = await usdConverter();
-  const payments = await invoicePayments(tenantId);
-  const [revenue30d, expenses30d, openInvoices, headcount, openTickets, pipeline] =
-    await Promise.all([
-      safeQuery(() => db.execute(sql`
-        SELECT COALESCE(SUM(amount), 0) AS total
-        FROM ${payments} paid
-        WHERE day >= (NOW() - INTERVAL '30 days')::date
-      `), null),
-      safeQuery(() => db.execute(sql`
-        SELECT COALESCE(SUM(${usd(TOTAL)}), 0) AS total
-        FROM "entityRecords"
-        WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'Expense'
-          AND "createdAt" >= NOW() - INTERVAL '30 days'
-          AND "deletedAt" IS NULL
-      `), null),
-      safeQuery(() => db.execute(sql`
-        SELECT
-          COUNT(*) AS count,
-          COALESCE(SUM(${usd(OWED)}), 0) AS value
-        FROM "entityRecords"
-        WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'Invoice'
-          AND ${OPEN}
-          AND "deletedAt" IS NULL
-      `), null),
-      safeQuery(() => db.execute(sql`
-        SELECT COUNT(*) AS count
-        FROM "entityRecords"
-        WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'Employee'
-          AND "deletedAt" IS NULL
-      `), null),
-      safeQuery(() => db.execute(sql`
-        SELECT COUNT(*) AS count
-        FROM "entityRecords"
-        WHERE "tenantId" = ${tenantId}
-          AND "entityType" IN ('SupportTicket', 'Ticket', 'ServiceTicket')
-          AND data->>'status' NOT IN ('resolved', 'closed')
-          AND "deletedAt" IS NULL
-      `), null),
-      safeQuery(() => db.execute(sql`
-        SELECT COALESCE(SUM(value), 0) AS total
-        FROM "crmDeals"
-        WHERE "tenantId" = ${tenantId}
-          AND status = 'open'
-      `), null),
-    ]);
-
-  const n = (result: unknown, key = 'total') => Number(firstRow(result)?.[key] ?? 0);
-
-  return c.json({
-    revenue30d: n(revenue30d),
-    expenses30d: n(expenses30d),
-    openInvoicesCount: n(openInvoices, 'count'),
-    openInvoicesValue: n(openInvoices, 'value'),
-    headcount: n(headcount, 'count'),
-    openTickets: n(openTickets, 'count'),
-    pipelineValue: n(pipeline),
-    budgetUtilizationPct: 0,
-  });
 });

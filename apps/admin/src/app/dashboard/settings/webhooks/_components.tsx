@@ -12,32 +12,17 @@ import {
   XCircle,
   Send,
   Loader2,
+  Copy,
 } from 'lucide-react';
-
-function getCookieToken(): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split('; ').find((row) => row.startsWith('veska_session='));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-}
-
-function apiHeaders(): HeadersInit {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-  const token = getCookieToken();
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': tenantId,
-  };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  return headers;
-}
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
 export interface WebhookEndpoint {
   id: string;
   url: string;
-  description?: string;
+  description?: string | null;
   events: string[];
   enabled: boolean;
   createdAt: string;
@@ -55,17 +40,18 @@ export interface WebhookDelivery {
 
 // ─── Event options ──────────────────────────────────────────────────────────
 
+// The events the API sends today.
 const EVENT_OPTIONS = [
   'invoice.created',
+  'invoice.sent',
   'invoice.paid',
+  'expense.created',
   'expense.submitted',
-  'ticket.created',
-  'approval.approved',
   'leave_request.created',
-  'entity.created',
-  'entity.updated',
-  'entity.deleted',
-  'workflow.completed',
+  'approval.approved',
+  'approval.rejected',
+  'ticket.created',
+  'ticket.updated',
 ];
 
 // ─── Slide-over form ────────────────────────────────────────────────────────
@@ -79,7 +65,7 @@ function WebhookSlideOver({
   open: boolean;
   onClose: () => void;
   endpoint?: WebhookEndpoint | null;
-  onSaved: () => void;
+  onSaved: (secret?: string) => void;
 }) {
   const [url, setUrl] = useState(endpoint?.url ?? '');
   const [description, setDescription] = useState(endpoint?.description ?? '');
@@ -105,25 +91,22 @@ function WebhookSlideOver({
     setError('');
     setSaving(true);
     try {
-      const apiUrl = endpoint
-        ? `/api/veska/webhooks/endpoints/${endpoint.id}`
-        : `/api/veska/webhooks/endpoints`;
-      const method = endpoint ? 'PATCH' : 'POST';
-      const res = await fetch(apiUrl, {
-        method,
-        headers: apiHeaders(),
-        body: JSON.stringify({
-          url: url.trim(),
-          description: description.trim() || undefined,
-          events: selectedEvents,
-          enabled,
-        }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      onSaved();
+      const saved = await apiFetch<{ secret?: string }>(
+        endpoint ? `/webhooks/endpoints/${endpoint.id}` : '/webhooks/endpoints',
+        {
+          method: endpoint ? 'PATCH' : 'POST',
+          body: JSON.stringify({
+            url: url.trim(),
+            description: description.trim(),
+            events: selectedEvents,
+            enabled,
+          }),
+        },
+      );
+      onSaved(endpoint ? undefined : saved.secret);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save webhook');
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -171,7 +154,7 @@ function WebhookSlideOver({
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-2">Events *</label>
             <div className="space-y-1.5 max-h-52 overflow-y-auto border border-gray-200 rounded-lg p-3">
-              {EVENT_OPTIONS.map((ev) => (
+              {[...new Set(['*', ...EVENT_OPTIONS, ...(endpoint?.events ?? [])])].map((ev) => (
                 <label key={ev} className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -179,7 +162,9 @@ function WebhookSlideOver({
                     onChange={() => toggleEvent(ev)}
                     className="rounded border-gray-300"
                   />
-                  <span className="text-xs font-mono text-gray-700">{ev}</span>
+                  <span className="text-xs font-mono text-gray-700">
+                    {ev === '*' ? '* (every event)' : ev}
+                  </span>
                 </label>
               ))}
             </div>
@@ -236,9 +221,16 @@ interface TestResult {
   responseBody?: string;
 }
 
+
 // ─── Main client ─────────────────────────────────────────────────────────────
 
-export function WebhookSettingsClient({ endpoints: initial }: { endpoints: WebhookEndpoint[] }) {
+export function WebhookSettingsClient({
+  endpoints: initial,
+  loadError = '',
+}: {
+  endpoints: WebhookEndpoint[];
+  loadError?: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [endpoints, setEndpoints] = useState<WebhookEndpoint[]>(initial);
@@ -246,37 +238,33 @@ export function WebhookSettingsClient({ endpoints: initial }: { endpoints: Webho
   const [editingEndpoint, setEditingEndpoint] = useState<WebhookEndpoint | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
+  const [error, setError] = useState(loadError);
+  const [newSecret, setNewSecret] = useState('');
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
 
-  const reload = useCallback(() => {
-    startTransition(() => router.refresh());
-    // Optimistically re-fetch to update local state
-    void (async () => {
-      try {
-        const res = await fetch(`/api/veska/webhooks/endpoints`, {
-          headers: apiHeaders(),
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as { endpoints: WebhookEndpoint[] };
-        setEndpoints(data.endpoints ?? []);
-      } catch {
-        // silently ignore
-      }
-    })();
-  }, [router, startTransition]);
+  const reload = useCallback(
+    (secret?: string) => {
+      if (secret) setNewSecret(secret);
+      startTransition(() => router.refresh());
+      apiFetch<{ endpoints: WebhookEndpoint[] }>('/webhooks/endpoints')
+        .then((data) => {
+          setEndpoints(data.endpoints);
+          setError('');
+        })
+        .catch((err) => setError(errorText(err)));
+    },
+    [router, startTransition],
+  );
 
   async function handleDelete(id: string) {
     if (!confirm('Delete this webhook endpoint?')) return;
     setDeleting(id);
     try {
-      const res = await fetch(`/api/veska/webhooks/endpoints/${id}`, {
-        method: 'DELETE',
-        headers: apiHeaders(),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await apiFetch(`/webhooks/endpoints/${id}`, { method: 'DELETE' });
+      setError('');
       setEndpoints((prev) => prev.filter((e) => e.id !== id));
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete');
+      setError(errorText(err));
     } finally {
       setDeleting(null);
     }
@@ -290,18 +278,14 @@ export function WebhookSettingsClient({ endpoints: initial }: { endpoints: Webho
       return next;
     });
     try {
-      const res = await fetch(`/api/veska/webhooks/test/${endpointId}`, {
-        method: 'POST',
-        headers: apiHeaders(),
-      });
-      const data = (await res.json()) as TestResult;
+      const data = await apiFetch<TestResult>(`/webhooks/test/${endpointId}`, { method: 'POST' });
       setTestResults((prev) => ({ ...prev, [endpointId]: data }));
     } catch (err) {
       setTestResults((prev) => ({
         ...prev,
         [endpointId]: {
           status: 'failed',
-          responseBody: err instanceof Error ? err.message : 'Request failed',
+          responseBody: errorText(err),
         },
       }));
     } finally {
@@ -327,7 +311,44 @@ export function WebhookSettingsClient({ endpoints: initial }: { endpoints: Webho
         </button>
       </div>
 
-      {endpoints.length === 0 ? (
+      {error && (
+        <p className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {error}
+        </p>
+      )}
+
+      {newSecret && (
+        <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+          <p className="text-sm font-medium text-amber-800">
+            Copy the signing secret now. It is not shown again.
+          </p>
+          <p className="text-xs text-amber-700 mt-1">
+            Each request carries an X-Veska-Signature header: an HMAC SHA-256 of the body made with
+            this secret.
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <code className="flex-1 break-all text-xs bg-white border border-amber-200 rounded-lg px-3 py-2 text-gray-800">
+              {newSecret}
+            </code>
+            <button
+              onClick={() => void navigator.clipboard.writeText(newSecret)}
+              title="Copy"
+              className="p-2 text-amber-700 hover:bg-amber-100 rounded-lg"
+            >
+              <Copy size={14} />
+            </button>
+            <button
+              onClick={() => setNewSecret('')}
+              title="Dismiss"
+              className="p-2 text-amber-700 hover:bg-amber-100 rounded-lg"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {endpoints.length === 0 && !error ? (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-16 text-center shadow-sm">
           <Webhook size={32} className="mx-auto mb-3 text-gray-300" />
           <p className="text-gray-500 text-sm font-medium mb-1">No webhooks configured</p>
@@ -375,7 +396,7 @@ export function WebhookSettingsClient({ endpoints: initial }: { endpoints: Webho
                       )}
                     </div>
 
-                    <p className="text-xs text-gray-400">
+                    <p suppressHydrationWarning className="text-xs text-gray-400">
                       Created {new Date(ep.createdAt).toLocaleString()}
                     </p>
                   </div>
@@ -450,8 +471,8 @@ export function WebhookSettingsClient({ endpoints: initial }: { endpoints: Webho
                     )}
                     <span>
                       {testResult.status === 'delivered'
-                        ? `Delivered — HTTP ${testResult.statusCode ?? '200'}`
-                        : `Failed${testResult.statusCode ? ` — HTTP ${testResult.statusCode}` : ''}: ${testResult.responseBody ?? 'unknown error'}`}
+                        ? `Delivered (HTTP ${testResult.statusCode})`
+                        : `Failed${testResult.statusCode ? ` (HTTP ${testResult.statusCode})` : ''}: ${(testResult.responseBody || 'no response text').slice(0, 300)}`}
                     </span>
                   </div>
                 )}
@@ -461,7 +482,9 @@ export function WebhookSettingsClient({ endpoints: initial }: { endpoints: Webho
         </div>
       )}
 
-      <WebhookSlideOver open={showNew} onClose={() => setShowNew(false)} onSaved={reload} />
+      {showNew && (
+        <WebhookSlideOver open={true} onClose={() => setShowNew(false)} onSaved={reload} />
+      )}
       {editingEndpoint && (
         <WebhookSlideOver
           open={true}

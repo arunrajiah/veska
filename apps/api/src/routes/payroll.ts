@@ -4,6 +4,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { eq, and, isNull, sql } from 'drizzle-orm';
 import { schema } from '@veska/core';
+import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 
 export const payrollRouter = new Hono<{ Variables: TenantContext }>();
@@ -23,6 +24,64 @@ async function createNotification(
   } catch {
     // best-effort; don't fail the main request
   }
+}
+
+// ── Runs from the payrollRuns table ──────────────────────────
+// Those are what the payroll screens and the ledger work with. The reads below show them in
+// the same shape as the older PayRun and Payslip records.
+
+type Row = Record<string, unknown>;
+
+async function runRecords(tenantId: string, where = sql`true`): Promise<Row[]> {
+  const found = await sharedDb.execute(sql`
+    SELECT r.*, r."periodStart"::text AS "startDay", r."periodEnd"::text AS "endDay"
+    FROM "payrollRuns" r WHERE r."tenantId" = ${tenantId} AND ${where} ORDER BY r."createdAt" DESC
+  `);
+  return (found.rows as Row[]).map((r) => ({
+    id: r['id'],
+    entityType: 'PayRun',
+    createdAt: r['createdAt'],
+    updatedAt: r['updatedAt'],
+    data: {
+      name: r['name'],
+      period: r['period'],
+      period_start: r['startDay'],
+      period_end: r['endDay'],
+      status: r['status'],
+      currency: r['currency'],
+      total_gross: Number(r['totalGross']),
+      total_net: Number(r['totalNet']),
+      total_deductions: Number(r['totalDeductions']),
+      employee_count: Number(r['employeeCount']),
+      notes: r['notes'] ?? undefined,
+    },
+  }));
+}
+
+async function payslipRecords(tenantId: string, where = sql`true`): Promise<Row[]> {
+  const found = await sharedDb.execute(sql`
+    SELECT i.*, r.status AS "runStatus", r.currency, r."periodStart"::text AS "startDay", r."periodEnd"::text AS "endDay"
+    FROM "payrollItems" i JOIN "payrollRuns" r ON r.id = i."runId" AND r."tenantId" = i."tenantId"
+    WHERE i."tenantId" = ${tenantId} AND r.status <> 'cancelled' AND ${where}
+    ORDER BY r."periodStart" DESC, i."employeeName"
+  `);
+  return (found.rows as Row[]).map((i) => ({
+    id: i['id'],
+    entityType: 'Payslip',
+    createdAt: i['createdAt'],
+    data: {
+      pay_run_id: i['runId'],
+      employee_id: i['employeeId'],
+      employee_name: i['employeeName'],
+      gross_pay: Number(i['grossPay']),
+      deductions: Number(i['totalDeductions']),
+      net_pay: Number(i['netPay']),
+      currency: i['currency'],
+      period_start: i['startDay'],
+      period_end: i['endDay'],
+      status: i['runStatus'] === 'paid' ? 'paid' : 'draft',
+    },
+  }));
 }
 
 // ── Pay Runs ─────────────────────────────────────────────────
@@ -46,7 +105,7 @@ payrollRouter.get('/runs', async (c) => {
     orderBy: (t, { desc }) => [desc(t.createdAt)],
   });
 
-  return c.json(records);
+  return c.json([...(await runRecords(tenantId, status ? sql`r.status = ${status}` : undefined)), ...records]);
 });
 
 payrollRouter.get('/runs/:id', async (c) => {
@@ -62,7 +121,11 @@ payrollRouter.get('/runs/:id', async (c) => {
     ),
   });
 
-  if (!record) return c.json({ error: 'Not found' }, 404);
+  if (!record) {
+    const [run] = await runRecords(tenantId, sql`r.id = ${id}`);
+    if (!run) return c.json({ error: 'Not found' }, 404);
+    return c.json({ ...run, payslips: await payslipRecords(tenantId, sql`r.id = ${id}`) });
+  }
 
   // Fetch all payslips for this pay run
   const payslips = await db.query.entityRecords.findMany({
@@ -194,13 +257,18 @@ payrollRouter.get('/payslips', async (c) => {
     orderBy: (t, { desc }) => [desc(t.createdAt)],
   });
 
-  return c.json(records);
+  const slips = await payslipRecords(
+    tenantId,
+    sql`(${payRunId ?? null}::text IS NULL OR i."runId" = ${payRunId ?? null})
+      AND (${employeeId ?? null}::text IS NULL OR i."employeeId" = ${employeeId ?? null})`,
+  );
+  return c.json([...slips, ...records]);
 });
 
 payrollRouter.get('/payslips/:id', async (c) => {
   const { db, tenantId } = c.get('tenantCtx');
 
-  const record = await db.query.entityRecords.findFirst({
+  const found = await db.query.entityRecords.findFirst({
     where: and(
       eq(schema.entityRecords.id, c.req.param('id')),
       eq(schema.entityRecords.tenantId, tenantId),
@@ -209,6 +277,7 @@ payrollRouter.get('/payslips/:id', async (c) => {
     ),
   });
 
+  const record = found ?? (await payslipRecords(tenantId, sql`i.id = ${c.req.param('id')}`))[0];
   if (!record) return c.json({ error: 'Not found' }, 404);
   return c.json({ ...record, company: await companyName(tenantId) });
 });

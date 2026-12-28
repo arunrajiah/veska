@@ -1,5 +1,5 @@
-import ProductForm from './product-form.js';
+import { redirect } from 'next/navigation';
 
-export default function NewProductPage() {
-  return <ProductForm />;
+export default function Page() {
+  redirect('/dashboard/inventory/products?new=true');
 }

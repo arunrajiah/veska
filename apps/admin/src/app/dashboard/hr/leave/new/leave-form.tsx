@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { callApi, messageOf } from '../../../service-desk/_api';
+import { EmployeeField, type EmployeeOption, type EmployeeValue } from '../../_fields';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
-
-export default function LeaveForm() {
+export default function LeaveForm({ employees }: { employees: EmployeeOption[] }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [employee, setEmployee] = useState<EmployeeValue>({ employee_name: '' });
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -17,7 +18,7 @@ export default function LeaveForm() {
 
     const fd = new FormData(e.currentTarget);
     const body = {
-      employee_name: fd.get('employee_name') as string,
+      ...employee,
       leave_type: fd.get('leave_type') as string,
       start_date: fd.get('start_date') as string,
       end_date: fd.get('end_date') as string,
@@ -25,20 +26,11 @@ export default function LeaveForm() {
     };
 
     try {
-      const res = await fetch(`/api/veska/hr/leave`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await callApi('/hr/leave', 'POST', body);
       router.push('/dashboard/hr/leave');
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create leave request');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -56,12 +48,7 @@ export default function LeaveForm() {
       >
         <div>
           <label className="block text-xs font-medium text-gray-700 mb-1">Employee *</label>
-          <input
-            name="employee_name"
-            required
-            placeholder="Employee name"
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-          />
+          <EmployeeField employees={employees} value={employee} onChange={setEmployee} required />
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-700 mb-1">Leave type</label>

@@ -1,27 +1,19 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, X } from 'lucide-react';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
+import { send } from '../_shared.js';
 
 export interface WarehouseRecord {
   id: string;
+  /** Units on hand, counted from stock movements. */
+  stock: number;
   data: {
     name?: string;
     location?: string;
     capacity?: number;
-    currentStock?: number;
     manager?: string;
   };
   createdAt: string;
@@ -36,7 +28,7 @@ function UtilizationBar({
 }) {
   const cap = capacity ?? 0;
   const cur = current ?? 0;
-  if (cap === 0) return <span className="text-xs text-gray-400">—</span>;
+  if (cap === 0) return <span className="text-xs text-gray-400">-</span>;
   const pct = Math.min(100, Math.round((cur / cap) * 100));
   const color = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-yellow-500' : 'bg-green-500';
   return (
@@ -62,16 +54,10 @@ function AddWarehouseSlideOver({ onClose, onSaved }: { onClose: () => void; onSa
       name: fd.get('name') as string,
       location: (fd.get('location') as string) || undefined,
       capacity: fd.get('capacity') ? Number(fd.get('capacity')) : undefined,
-      currentStock: 0,
       manager: (fd.get('manager') as string) || undefined,
     };
     try {
-      const res = await fetch(`/api/veska/inventory/warehouses`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await send('POST', '/inventory/warehouses', body);
       onSaved();
       onClose();
     } catch (err) {
@@ -137,7 +123,8 @@ function AddWarehouseSlideOver({ onClose, onSaved }: { onClose: () => void; onSa
 export function WarehousesClient({ warehouses: initial }: { warehouses: WarehouseRecord[] }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [showAdd, setShowAdd] = useState(false);
+  const searchParams = useSearchParams();
+  const [showAdd, setShowAdd] = useState(searchParams.get('new') === 'true');
 
   return (
     <div className="px-8 py-8 max-w-5xl">
@@ -183,18 +170,18 @@ export function WarehousesClient({ warehouses: initial }: { warehouses: Warehous
                     key={wh.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-4 py-3 font-medium text-gray-900">{d.name || '—'}</td>
-                    <td className="px-4 py-3 text-gray-500">{d.location || '—'}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">{d.name || '-'}</td>
+                    <td className="px-4 py-3 text-gray-500">{d.location || '-'}</td>
                     <td className="px-4 py-3 text-right text-gray-600">
-                      {d.capacity?.toLocaleString() ?? '—'}
+                      {d.capacity?.toLocaleString() ?? '-'}
                     </td>
                     <td className="px-4 py-3 text-right text-gray-600">
-                      {d.currentStock?.toLocaleString() ?? '—'}
+                      {wh.stock.toLocaleString()}
                     </td>
                     <td className="px-4 py-3">
-                      <UtilizationBar capacity={d.capacity} current={d.currentStock} />
+                      <UtilizationBar capacity={d.capacity} current={wh.stock} />
                     </td>
-                    <td className="px-4 py-3 text-gray-500">{d.manager || '—'}</td>
+                    <td className="px-4 py-3 text-gray-500">{d.manager || '-'}</td>
                   </tr>
                 );
               })}

@@ -1,5 +1,5 @@
-import CompanyForm from './company-form.js';
+import { redirect } from 'next/navigation';
 
-export default function NewCompanyPage() {
-  return <CompanyForm />;
+export default function Page() {
+  redirect('/dashboard/crm/companies');
 }

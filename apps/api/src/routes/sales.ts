@@ -1,13 +1,29 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { eq, and, isNull, sql } from 'drizzle-orm';
+import { eq, and, isNull, desc, sql } from 'drizzle-orm';
 import { schema } from '@veska/core';
 import type { TenantContext } from '../middleware/tenant-context.js';
 
 export const salesRouter = new Hono<{ Variables: TenantContext }>();
 
 const SO_STATUSES = ['draft', 'confirmed', 'picking', 'shipped', 'delivered', 'cancelled'] as const;
+
+/** One set of field names, whatever wrote the record. */
+function presentOrder<T extends { data: unknown }>(order: T): T {
+  const d = order.data as Record<string, unknown>;
+  return {
+    ...order,
+    data: {
+      ...d,
+      number: d['number'] ?? d['orderNumber'],
+      customer_name: d['customer_name'] ?? d['customerName'],
+      order_date: d['order_date'] ?? d['orderDate'],
+      delivery_date: d['delivery_date'] ?? d['expectedDelivery'],
+      total: d['total'] ?? d['amount'],
+    },
+  };
+}
 
 // ── Sales Orders ───────────────────────────────────────────────
 
@@ -31,9 +47,10 @@ salesRouter.get('/orders', async (c) => {
 
   const records = await db.query.entityRecords.findMany({
     where: and(...conditions),
+    orderBy: [desc(schema.entityRecords.createdAt)],
   });
 
-  return c.json(records);
+  return c.json(records.map(presentOrder));
 });
 
 salesRouter.get('/orders/:id', async (c) => {
@@ -50,7 +67,7 @@ salesRouter.get('/orders/:id', async (c) => {
   });
 
   if (!record) return c.json({ error: 'Sales order not found' }, 404);
-  return c.json(record);
+  return c.json(presentOrder(record));
 });
 
 salesRouter.post(
@@ -62,6 +79,7 @@ salesRouter.post(
       customer_name: z.string().min(1),
       order_date: z.string().optional(),
       delivery_date: z.string().optional(),
+      shipping_address: z.string().optional(),
       items: z
         .array(
           z.object({
@@ -73,7 +91,7 @@ salesRouter.post(
         )
         .optional()
         .default([]),
-      total: z.number().nonnegative().optional().default(0),
+      total: z.number().nonnegative().optional(),
       notes: z.string().optional(),
     }),
   ),
@@ -82,7 +100,8 @@ salesRouter.post(
     const body = c.req.valid('json');
 
     const soNumber = `SO-${Date.now()}`;
-    const data = { ...body, number: soNumber, status: 'draft' };
+    const total = body.total ?? body.items.reduce((sum, i) => sum + i.quantity * i.unit_price, 0);
+    const data = { ...body, total, number: soNumber, status: 'draft' };
 
     const [record] = await db
       .insert(schema.entityRecords)

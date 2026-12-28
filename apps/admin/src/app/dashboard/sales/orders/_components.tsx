@@ -1,64 +1,26 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, X, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
-
-function formatCurrency(val: unknown) {
-  const n = typeof val === 'number' ? val : parseFloat(String(val ?? '0'));
-  if (isNaN(n)) return '$0.00';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
-}
-
-export interface OrderRecord {
-  id: string;
-  data: {
-    orderNumber?: string;
-    customerId?: string;
-    customerName?: string;
-    status?: string;
-    items?: Array<{
-      productId?: string;
-      productName?: string;
-      quantity?: number;
-      unitPrice?: number;
-      total?: number;
-    }>;
-    subtotal?: number;
-    tax?: number;
-    total?: number;
-    shippingAddress?: string;
-    orderDate?: string;
-    deliveryDate?: string;
-  };
-  createdAt: string;
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  pending: 'bg-yellow-50 text-yellow-700',
-  confirmed: 'bg-blue-50 text-blue-700',
-  shipped: 'bg-indigo-50 text-indigo-700',
-  delivered: 'bg-green-50 text-green-700',
-  cancelled: 'bg-red-50 text-red-600',
-};
+import {
+  SO_STATUSES,
+  SO_STATUS_COLORS,
+  fmtDate,
+  money,
+  send,
+  today,
+  type ProductOption,
+} from '../../inventory/_shared.js';
+import { orderedThisMonth, type OrderRecord } from './_orders.js';
 
 function OrderStatusBadge({ status }: { status?: string | undefined }) {
-  const s = status ?? 'pending';
+  const s = status ?? 'draft';
   return (
     <span
-      className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[s] ?? 'bg-gray-100 text-gray-600'}`}
+      className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${SO_STATUS_COLORS[s] ?? 'bg-gray-100 text-gray-600'}`}
     >
       {s}
     </span>
@@ -66,19 +28,36 @@ function OrderStatusBadge({ status }: { status?: string | undefined }) {
 }
 
 interface OrderItem {
-  productName?: string;
-  quantity?: number;
-  unitPrice?: number;
-  total?: number;
+  product_id: string;
+  description: string;
+  quantity: number;
+  unit_price: number;
 }
 
-function NewOrderSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+const emptyItem = (): OrderItem => ({
+  product_id: '',
+  description: '',
+  quantity: 1,
+  unit_price: 0,
+});
+
+function NewOrderSlideOver({
+  products,
+  currency,
+  onClose,
+  onSaved,
+}: {
+  products: ProductOption[];
+  currency: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [items, setItems] = useState<OrderItem[]>([{ productName: '', quantity: 1, unitPrice: 0 }]);
+  const [items, setItems] = useState<OrderItem[]>([emptyItem()]);
 
   function addItem() {
-    setItems((prev) => [...prev, { productName: '', quantity: 1, unitPrice: 0 }]);
+    setItems((prev) => [...prev, emptyItem()]);
   }
 
   function removeItem(idx: number) {
@@ -89,43 +68,43 @@ function NewOrderSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
     setItems((prev) => prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item)));
   }
 
-  function calcItemTotal(item: OrderItem) {
-    return (item.quantity ?? 0) * (item.unitPrice ?? 0);
+  function pickProduct(idx: number, productId: string) {
+    const product = products.find((p) => p.id === productId);
+    setItems((prev) =>
+      prev.map((item, i) =>
+        i !== idx
+          ? item
+          : product
+            ? {
+                ...item,
+                product_id: product.id,
+                description: product.data.name ?? '',
+                unit_price: Number(product.data.unit_price ?? 0),
+              }
+            : { ...item, product_id: '' },
+      ),
+    );
   }
 
-  const subtotal = items.reduce((sum, item) => sum + calcItemTotal(item), 0);
-  const tax = subtotal * 0.1;
-  const total = subtotal + tax;
+  const total = items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const orderItems = items.map((item) => ({
-      productName: item.productName ?? '',
-      quantity: item.quantity ?? 1,
-      unitPrice: item.unitPrice ?? 0,
-      total: calcItemTotal(item),
-    }));
-    const body = {
-      customerName: fd.get('customerName') as string,
-      shippingAddress: (fd.get('shippingAddress') as string) || undefined,
-      deliveryDate: (fd.get('deliveryDate') as string) || undefined,
-      items: orderItems,
-      subtotal,
-      tax,
-      total,
-      status: 'pending',
-      orderDate: new Date().toISOString().slice(0, 10),
-    };
     try {
-      const res = await fetch(`/api/veska/sales/orders`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
+      await send('POST', '/sales/orders', {
+        customer_name: fd.get('customer_name') as string,
+        shipping_address: (fd.get('shipping_address') as string) || undefined,
+        order_date: today(),
+        delivery_date: (fd.get('delivery_date') as string) || undefined,
+        items: items.map(({ product_id, ...item }) => ({
+          ...item,
+          ...(product_id ? { product_id } : {}),
+        })),
+        total,
       });
-      if (!res.ok) throw new Error(await res.text());
       onSaved();
       onClose();
     } catch (err) {
@@ -151,19 +130,19 @@ function NewOrderSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Customer Name *</label>
-            <input name="customerName" required className={inputClass} />
+            <input name="customer_name" required className={inputClass} />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Shipping Address</label>
             <textarea
-              name="shippingAddress"
+              name="shipping_address"
               rows={2}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 resize-none"
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Delivery Date</label>
-            <input name="deliveryDate" type="date" className={inputClass} />
+            <input name="delivery_date" type="date" className={inputClass} />
           </div>
 
           {/* Items */}
@@ -181,39 +160,56 @@ function NewOrderSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
             <div className="space-y-2">
               {items.map((item, idx) => (
                 <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <div className="col-span-5">
+                  <div className="col-span-5 space-y-1">
+                    <select
+                      aria-label="Product"
+                      value={item.product_id}
+                      onChange={(e) => pickProduct(idx, e.target.value)}
+                      className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+                    >
+                      <option value="">Not a listed product</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.data.name}
+                          {p.data.sku ? ` (${p.data.sku})` : ''}
+                        </option>
+                      ))}
+                    </select>
                     <input
-                      placeholder="Product name"
-                      value={item.productName ?? ''}
-                      onChange={(e) => updateItem(idx, 'productName', e.target.value)}
+                      required
+                      placeholder="Description"
+                      value={item.description}
+                      onChange={(e) => updateItem(idx, 'description', e.target.value)}
                       className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-gray-900"
                     />
                   </div>
                   <div className="col-span-2">
                     <input
                       type="number"
-                      min="1"
+                      min="0.01"
+                      step="any"
+                      required
                       placeholder="Qty"
-                      value={item.quantity ?? 1}
-                      onChange={(e) => updateItem(idx, 'quantity', parseInt(e.target.value) || 1)}
+                      value={item.quantity}
+                      onChange={(e) => updateItem(idx, 'quantity', parseFloat(e.target.value) || 0)}
                       className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-gray-900"
                     />
                   </div>
-                  <div className="col-span-3">
+                  <div className="col-span-2">
                     <input
                       type="number"
                       min="0"
                       step="0.01"
                       placeholder="Unit price"
-                      value={item.unitPrice ?? 0}
+                      value={item.unit_price}
                       onChange={(e) =>
-                        updateItem(idx, 'unitPrice', parseFloat(e.target.value) || 0)
+                        updateItem(idx, 'unit_price', parseFloat(e.target.value) || 0)
                       }
                       className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-gray-900"
                     />
                   </div>
-                  <div className="col-span-1 text-xs text-gray-500 text-right">
-                    {formatCurrency(calcItemTotal(item))}
+                  <div className="col-span-2 text-xs text-gray-500 text-right">
+                    {money(item.quantity * item.unit_price, currency)}
                   </div>
                   <div className="col-span-1">
                     <button
@@ -229,9 +225,7 @@ function NewOrderSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
               ))}
             </div>
             <div className="mt-3 text-right space-y-0.5">
-              <p className="text-xs text-gray-500">Subtotal: {formatCurrency(subtotal)}</p>
-              <p className="text-xs text-gray-500">Tax (10%): {formatCurrency(tax)}</p>
-              <p className="text-sm font-semibold text-gray-900">Total: {formatCurrency(total)}</p>
+              <p className="text-sm font-semibold text-gray-900">Total: {money(total, currency)}</p>
             </div>
           </div>
 
@@ -258,41 +252,37 @@ function NewOrderSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
   );
 }
 
-type FilterTab = 'all' | 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+type FilterTab = 'all' | (typeof SO_STATUSES)[number];
 
-export function OrdersClient({ orders: initial }: { orders: OrderRecord[] }) {
+export function OrdersClient({
+  orders: initial,
+  products,
+  currency,
+}: {
+  orders: OrderRecord[];
+  products: ProductOption[];
+  currency: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [filter, setFilter] = useState<FilterTab>('all');
-  const [showAdd, setShowAdd] = useState(false);
+  const searchParams = useSearchParams();
+  const [showAdd, setShowAdd] = useState(searchParams.get('new') === 'true');
 
   const totalOrders = initial.length;
-  const pending = initial.filter((o) => (o.data.status ?? 'pending') === 'pending').length;
+  const toFulfil = initial.filter((o) =>
+    ['confirmed', 'picking'].includes(o.data.status ?? 'draft'),
+  ).length;
   const shipped = initial.filter((o) => o.data.status === 'shipped').length;
-
-  const now = new Date();
-  const thisMonthRevenue = initial
-    .filter((o) => {
-      if (o.data.status === 'cancelled') return false;
-      const d = o.data.orderDate ?? o.createdAt ?? '';
-      if (!d) return false;
-      const dt = new Date(d);
-      return dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth();
-    })
-    .reduce((sum, o) => sum + (o.data.total ?? 0), 0);
 
   const filtered = initial.filter((o) => {
     if (filter === 'all') return true;
-    return (o.data.status ?? 'pending') === filter;
+    return (o.data.status ?? 'draft') === filter;
   });
 
   const TABS: { key: FilterTab; label: string }[] = [
     { key: 'all', label: 'All' },
-    { key: 'pending', label: 'Pending' },
-    { key: 'confirmed', label: 'Confirmed' },
-    { key: 'shipped', label: 'Shipped' },
-    { key: 'delivered', label: 'Delivered' },
-    { key: 'cancelled', label: 'Cancelled' },
+    ...SO_STATUSES.map((s) => ({ key: s, label: s.charAt(0).toUpperCase() + s.slice(1) })),
   ];
 
   return (
@@ -301,16 +291,9 @@ export function OrdersClient({ orders: initial }: { orders: OrderRecord[] }) {
       <div className="grid grid-cols-4 gap-4 mb-6">
         {[
           { label: 'Total Orders', value: totalOrders },
-          { label: 'Pending', value: pending },
+          { label: 'To Fulfil', value: toFulfil },
           { label: 'Shipped', value: shipped },
-          {
-            label: 'Revenue This Month',
-            value: new Intl.NumberFormat('en-US', {
-              style: 'currency',
-              currency: 'USD',
-              maximumFractionDigits: 0,
-            }).format(thisMonthRevenue),
-          },
+          { label: 'Ordered This Month', value: money(orderedThisMonth(initial), currency) },
         ].map((s) => (
           <div key={s.label} className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
             <p className="text-xs text-gray-500 mb-1">{s.label}</p>
@@ -374,7 +357,7 @@ export function OrdersClient({ orders: initial }: { orders: OrderRecord[] }) {
             <tbody>
               {filtered.map((order) => {
                 const d = order.data;
-                const orderNum = d.orderNumber ?? order.id.slice(0, 8).toUpperCase();
+                const orderNum = d.number ?? order.id.slice(0, 8).toUpperCase();
                 const itemCount = d.items?.length ?? 0;
                 return (
                   <tr
@@ -389,20 +372,16 @@ export function OrdersClient({ orders: initial }: { orders: OrderRecord[] }) {
                         {orderNum}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-gray-700">{d.customerName || '—'}</td>
+                    <td className="px-4 py-3 text-gray-700">{d.customer_name || '-'}</td>
                     <td className="px-4 py-3 text-right text-gray-500">{itemCount}</td>
                     <td className="px-4 py-3 text-right font-medium text-gray-900">
-                      {formatCurrency(d.total ?? 0)}
+                      {money(d.total, currency)}
                     </td>
                     <td className="px-4 py-3">
                       <OrderStatusBadge status={d.status} />
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.orderDate ? d.orderDate.slice(0, 10) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.deliveryDate ? d.deliveryDate.slice(0, 10) : '—'}
-                    </td>
+                    <td className="px-4 py-3 text-xs text-gray-400">{fmtDate(d.order_date)}</td>
+                    <td className="px-4 py-3 text-xs text-gray-400">{fmtDate(d.delivery_date)}</td>
                     <td className="px-4 py-3 text-right">
                       <Link
                         href={`/dashboard/sales/orders/${order.id}`}
@@ -421,6 +400,8 @@ export function OrdersClient({ orders: initial }: { orders: OrderRecord[] }) {
 
       {showAdd && (
         <NewOrderSlideOver
+          products={products}
+          currency={currency}
           onClose={() => setShowAdd(false)}
           onSaved={() => startTransition(() => router.refresh())}
         />

@@ -12,15 +12,10 @@ import {
   Trash2,
 } from 'lucide-react';
 
-const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
-function apiHeaders(extra?: Record<string, string>) {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': TENANT,
-    ...extra,
-  };
-}
+type ShowToast = (msg: string, type?: 'success' | 'error') => void;
 
 // ---------------------------------------------------------------------------
 // Toast
@@ -51,7 +46,7 @@ function Toast({ toast }: { toast: { msg: string; type: 'success' | 'error' } | 
 // Shared helpers
 // ---------------------------------------------------------------------------
 function fmt(iso: string | null | undefined) {
-  if (!iso) return '—';
+  if (!iso) return '-';
   try {
     return new Date(iso).toLocaleString();
   } catch {
@@ -74,87 +69,121 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Tab 1 — Data Export
-// ---------------------------------------------------------------------------
-interface ExportRequest {
+interface Person {
   id: string;
-  requestedBy: string;
-  status: string;
-  notes?: string;
-  createdAt: string;
-  exportData?: string;
+  email: string;
+  name: string | null;
 }
 
-function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | 'error') => void }) {
-  const [notes, setNotes] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState<ExportRequest[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
-  const [downloadBlob, setDownloadBlob] = useState<{ url: string; req: ExportRequest } | null>(
-    null,
-  );
+/** The people in this workspace, to pick from and to show names instead of ids. */
+function usePeople(showToast: ShowToast) {
+  const [people, setPeople] = useState<Person[]>([]);
+  useEffect(() => {
+    apiFetch<{ users: Person[] }>('/users')
+      .then((d) => setPeople(d.users))
+      .catch((err) => showToast(errorText(err, 'Could not load people'), 'error'));
+  }, [showToast]);
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.email ?? id;
+  return { people, nameOf };
+}
 
+function PersonSelect({
+  people,
+  value,
+  onChange,
+}: {
+  people: Person[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <select
+      required
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+    >
+      <option value="">Choose a person</option>
+      {people.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name ? `${p.name} (${p.email})` : p.email}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+interface DataRequest {
+  id: string;
+  type: 'export' | 'erasure';
+  requestedBy: string;
+  status: string;
+  notes: string | null;
+  hasExport: boolean;
+  createdAt: string;
+}
+
+/** Export and erasure requests share one list. */
+function useRequests(type: DataRequest['type'], showToast: ShowToast) {
+  const [history, setHistory] = useState<DataRequest[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const fetchHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
-      const res = await fetch(`/api/veska/privacy/export-request`, { headers: apiHeaders() });
-      const d = (await res.json()) as ExportRequest[] | { data?: ExportRequest[] };
-      setHistory(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
+      const d = await apiFetch<{ requests: DataRequest[] }>('/privacy/export-requests');
+      setHistory(d.requests.filter((r) => r.type === type));
+    } catch (err) {
+      showToast(errorText(err, 'Could not load requests'), 'error');
     } finally {
       setHistoryLoading(false);
     }
-  }, []);
-
+  }, [type, showToast]);
   useEffect(() => {
     void fetchHistory();
   }, [fetchHistory]);
+  return { history, historyLoading, fetchHistory };
+}
+
+// ---------------------------------------------------------------------------
+// Tab 1: Data Export
+// ---------------------------------------------------------------------------
+function DataExportTab({ showToast }: { showToast: ShowToast }) {
+  const [notes, setNotes] = useState('');
+  const [loading, setLoading] = useState(false);
+  const { history, historyLoading, fetchHistory } = useRequests('export', showToast);
 
   async function handleRequestExport(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/privacy/export-request`, {
+      const { requestId } = await apiFetch<{ requestId: string }>('/privacy/export-request', {
         method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify({ requestedBy: 'admin@demo.com', notes }),
+        body: JSON.stringify({ notes }),
       });
-      const d = (await res.json()) as ExportRequest & { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Request failed', 'error');
-        return;
-      }
-      showToast('Export request submitted');
       setNotes('');
-      if (d.exportData) {
-        const bytes = atob(d.exportData);
-        const arr = new Uint8Array(bytes.length);
-        for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-        const blob = new Blob([arr], { type: 'application/json' });
-        setDownloadBlob({ url: URL.createObjectURL(blob), req: d });
-      }
+      await download(requestId);
       void fetchHistory();
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
   }
 
-  function triggerDownload(req: ExportRequest) {
-    if (!req.exportData) return;
-    const bytes = atob(req.exportData);
-    const arr = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-    const blob = new Blob([arr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'veska-export.json';
-    a.click();
-    URL.revokeObjectURL(url);
+  async function download(id: string) {
+    try {
+      const data = await apiFetch<unknown>(`/privacy/export-requests/${id}/download`);
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+      );
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'veska-export.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showToast(errorText(err), 'error');
+    }
   }
 
   return (
@@ -163,8 +192,9 @@ function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | '
       <div className="flex gap-3 p-4 bg-blue-50 border border-blue-200 rounded-xl">
         <ShieldCheck size={18} className="text-blue-600 flex-shrink-0 mt-0.5" />
         <p className="text-sm text-blue-800">
-          <span className="font-medium">GDPR Article 15/20</span> — Users have the right to receive
-          a copy of their personal data.
+          <span className="font-medium">GDPR Article 15/20:</span> Users have the right to receive
+          a copy of their personal data. The export is one JSON file with the workspace&apos;s records.
+          Passwords and keys are left out.
         </p>
       </div>
 
@@ -195,18 +225,8 @@ function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | '
               ) : (
                 <Download size={14} />
               )}
-              Request data export
+              Export workspace data
             </button>
-            {downloadBlob && (
-              <a
-                href={downloadBlob.url}
-                download="veska-export.json"
-                className="inline-flex items-center gap-2 text-sm bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors"
-              >
-                <Download size={14} />
-                Download export
-              </a>
-            )}
           </div>
         </form>
       </section>
@@ -242,9 +262,9 @@ function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | '
                       <StatusBadge status={r.status} />
                     </td>
                     <td className="py-3 text-right">
-                      {r.exportData && (
+                      {r.hasExport && (
                         <button
-                          onClick={() => triggerDownload(r)}
+                          onClick={() => void download(r.id)}
                           className="inline-flex items-center gap-1.5 text-xs text-indigo-600 hover:text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors"
                         >
                           <Download size={11} />
@@ -264,40 +284,15 @@ function DataExportTab({ showToast }: { showToast: (m: string, t?: 'success' | '
 }
 
 // ---------------------------------------------------------------------------
-// Tab 2 — Right to Erasure
+// Tab 2: Right to Erasure
 // ---------------------------------------------------------------------------
-interface ErasureRequest {
-  id: string;
-  targetUserId: string;
-  notes?: string;
-  status: string;
-  createdAt: string;
-}
-
-function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'error') => void }) {
+function ErasureTab({ showToast }: { showToast: ShowToast }) {
   const [targetUserId, setTargetUserId] = useState('');
   const [notes, setNotes] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState<ErasureRequest[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
-
-  const fetchHistory = useCallback(async () => {
-    setHistoryLoading(true);
-    try {
-      const res = await fetch(`/api/veska/privacy/erasure-request`, { headers: apiHeaders() });
-      const d = (await res.json()) as ErasureRequest[] | { data?: ErasureRequest[] };
-      setHistory(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchHistory();
-  }, [fetchHistory]);
+  const { history, historyLoading, fetchHistory } = useRequests('erasure', showToast);
+  const { people } = usePeople(showToast);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -307,23 +302,17 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
     }
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/privacy/erasure-request`, {
+      await apiFetch('/privacy/erasure-request', {
         method: 'POST',
-        headers: apiHeaders(),
         body: JSON.stringify({ targetUserId, notes }),
       });
-      const d = (await res.json()) as { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Request failed', 'error');
-        return;
-      }
-      showToast('Erasure request submitted');
+      showToast('The account is erased');
       setTargetUserId('');
       setNotes('');
       setConfirmed(false);
       void fetchHistory();
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
@@ -335,7 +324,7 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
       <div className="flex gap-3 p-4 bg-blue-50 border border-blue-200 rounded-xl">
         <ShieldCheck size={18} className="text-blue-600 flex-shrink-0 mt-0.5" />
         <p className="text-sm text-blue-800">
-          <span className="font-medium">GDPR Article 17</span> — Users may request deletion of their
+          <span className="font-medium">GDPR Article 17:</span> Users may request deletion of their
           personal data.
         </p>
       </div>
@@ -344,8 +333,9 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
       <div className="flex gap-3 p-4 bg-red-50 border border-red-200 rounded-xl">
         <AlertTriangle size={18} className="text-red-600 flex-shrink-0 mt-0.5" />
         <p className="text-sm text-red-800">
-          <span className="font-medium">Warning:</span> This action permanently anonymizes the
-          user&apos;s data and cannot be undone.
+          <span className="font-medium">Warning:</span> This removes the person&apos;s
+          name, email and sign-in for good. It cannot be undone. Employee, contact and other records
+          about them are not changed: edit or delete those yourself.
         </p>
       </div>
 
@@ -355,16 +345,9 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 max-w-lg">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Target User ID or Email
+              Person
             </label>
-            <input
-              type="text"
-              required
-              value={targetUserId}
-              onChange={(e) => setTargetUserId(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              placeholder="user-id or user@example.com"
-            />
+            <PersonSelect people={people} value={targetUserId} onChange={setTargetUserId} />
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
@@ -386,8 +369,7 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
               className="mt-0.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
             />
             <span className="text-sm text-gray-700">
-              I understand this action is irreversible and will permanently anonymize the
-              user&apos;s data.
+              I understand this is irreversible and the person will no longer be able to sign in.
             </span>
           </label>
           <button
@@ -419,7 +401,7 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
                 <tr className="border-b border-gray-100">
                   <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-4">Date</th>
                   <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-4">
-                    Target User
+                    Requested By
                   </th>
                   <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-4">Notes</th>
                   <th className="text-left text-xs font-medium text-gray-400 pb-3">Status</th>
@@ -431,9 +413,9 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
                     <td className="py-3 pr-4 text-xs text-gray-600 whitespace-nowrap">
                       {fmt(r.createdAt)}
                     </td>
-                    <td className="py-3 pr-4 text-xs text-gray-700 font-mono">{r.targetUserId}</td>
+                    <td className="py-3 pr-4 text-xs text-gray-700">{r.requestedBy}</td>
                     <td className="py-3 pr-4 text-xs text-gray-500 max-w-xs truncate">
-                      {r.notes ?? '—'}
+                      {r.notes || '-'}
                     </td>
                     <td className="py-3">
                       <StatusBadge status={r.status} />
@@ -450,14 +432,13 @@ function ErasureTab({ showToast }: { showToast: (m: string, t?: 'success' | 'err
 }
 
 // ---------------------------------------------------------------------------
-// Tab 3 — Consent Log
+// Tab 3: Consent Log
 // ---------------------------------------------------------------------------
 interface ConsentSummaryRow {
   userId: string;
-  marketing?: { granted: boolean; date: string } | null;
-  analytics?: { granted: boolean; date: string } | null;
-  functional?: { granted: boolean; date: string } | null;
-  aiTraining?: { granted: boolean; date: string } | null;
+  purpose: string;
+  granted: boolean;
+  createdAt: string;
 }
 
 interface ConsentRecord {
@@ -465,22 +446,22 @@ interface ConsentRecord {
   userId: string;
   purpose: string;
   granted: boolean;
-  ipAddress?: string;
+  ipAddress: string | null;
   createdAt: string;
 }
 
-const PURPOSES = ['marketing', 'analytics', 'functional', 'ai_training'] as const;
+const PURPOSES = ['marketing', 'analytics', 'functional', 'ai-training'] as const;
 type Purpose = (typeof PURPOSES)[number];
 
 const PURPOSE_LABELS: Record<Purpose, string> = {
   marketing: 'Marketing',
   analytics: 'Analytics',
   functional: 'Functional',
-  ai_training: 'AI Training',
+  'ai-training': 'AI Training',
 };
 
-function ConsentCell({ val }: { val?: { granted: boolean; date: string } | null | undefined }) {
-  if (!val) return <span className="text-gray-300 text-xs">—</span>;
+function ConsentCell({ val }: { val: ConsentSummaryRow | undefined }) {
+  if (!val) return <span className="text-gray-300 text-xs">-</span>;
   return (
     <div className="flex items-center gap-1.5">
       {val.granted ? (
@@ -488,16 +469,18 @@ function ConsentCell({ val }: { val?: { granted: boolean; date: string } | null 
       ) : (
         <XCircle size={14} className="text-red-400" />
       )}
-      <span className="text-xs text-gray-500">{fmt(val.date).split(',')[0]}</span>
+      <span className="text-xs text-gray-500">{fmt(val.createdAt).split(',')[0]}</span>
     </div>
   );
 }
 
-function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | 'error') => void }) {
+function ConsentLogTab({ showToast }: { showToast: ShowToast }) {
   const [summary, setSummary] = useState<ConsentSummaryRow[]>([]);
   const [log, setLog] = useState<ConsentRecord[]>([]);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [logLoading, setLogLoading] = useState(true);
+  const { people, nameOf } = usePeople(showToast);
+  const summaryUsers = [...new Set(summary.map((r) => r.userId))];
 
   // Record consent form
   const [userId, setUserId] = useState('');
@@ -508,28 +491,26 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
   const fetchSummary = useCallback(async () => {
     setSummaryLoading(true);
     try {
-      const res = await fetch(`/api/veska/privacy/consent/summary`, { headers: apiHeaders() });
-      const d = (await res.json()) as ConsentSummaryRow[] | { data?: ConsentSummaryRow[] };
-      setSummary(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
+      const d = await apiFetch<{ summary: ConsentSummaryRow[] }>('/privacy/consent/summary');
+      setSummary(d.summary);
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setSummaryLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   const fetchLog = useCallback(async () => {
     setLogLoading(true);
     try {
-      const res = await fetch(`/api/veska/privacy/consent`, { headers: apiHeaders() });
-      const d = (await res.json()) as ConsentRecord[] | { data?: ConsentRecord[] };
-      setLog(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
+      const d = await apiFetch<{ consent: ConsentRecord[] }>('/privacy/consent');
+      setLog(d.consent);
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLogLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     void fetchSummary();
@@ -540,22 +521,16 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/veska/privacy/consent`, {
+      await apiFetch('/privacy/consent', {
         method: 'POST',
-        headers: apiHeaders(),
         body: JSON.stringify({ userId, purpose, granted }),
       });
-      const d = (await res.json()) as { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Failed to record consent', 'error');
-        return;
-      }
       showToast('Consent recorded');
       setUserId('');
       void fetchSummary();
       void fetchLog();
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -575,7 +550,7 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-100">
-                  <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-4">User ID</th>
+                  <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-4">Person</th>
                   <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-4">
                     Marketing
                   </th>
@@ -589,21 +564,16 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {summary.map((row) => (
-                  <tr key={row.userId}>
-                    <td className="py-3 pr-4 text-xs text-gray-700 font-mono">{row.userId}</td>
-                    <td className="py-3 pr-4">
-                      <ConsentCell val={row.marketing} />
-                    </td>
-                    <td className="py-3 pr-4">
-                      <ConsentCell val={row.analytics} />
-                    </td>
-                    <td className="py-3 pr-4">
-                      <ConsentCell val={row.functional} />
-                    </td>
-                    <td className="py-3">
-                      <ConsentCell val={row.aiTraining} />
-                    </td>
+                {summaryUsers.map((user) => (
+                  <tr key={user}>
+                    <td className="py-3 pr-4 text-xs text-gray-700">{nameOf(user)}</td>
+                    {PURPOSES.map((p) => (
+                      <td key={p} className="py-3 pr-4">
+                        <ConsentCell
+                          val={summary.find((r) => r.userId === user && r.purpose === p)}
+                        />
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -620,15 +590,8 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
           className="flex flex-wrap items-end gap-3 max-w-2xl"
         >
           <div className="flex-1 min-w-[160px]">
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">User ID</label>
-            <input
-              type="text"
-              required
-              value={userId}
-              onChange={(e) => setUserId(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              placeholder="user-id"
-            />
+            <label className="block text-xs font-medium text-gray-700 mb-1.5">Person</label>
+            <PersonSelect people={people} value={userId} onChange={setUserId} />
           </div>
           <div className="min-w-[140px]">
             <label className="block text-xs font-medium text-gray-700 mb-1.5">Purpose</label>
@@ -700,9 +663,9 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
               <tbody className="divide-y divide-gray-50">
                 {log.map((r) => (
                   <tr key={r.id}>
-                    <td className="py-3 pr-4 text-xs text-gray-700 font-mono">{r.userId}</td>
+                    <td className="py-3 pr-4 text-xs text-gray-700">{nameOf(r.userId)}</td>
                     <td className="py-3 pr-4 text-xs text-gray-600 capitalize">
-                      {r.purpose.replace('_', ' ')}
+                      {r.purpose.replace('-', ' ')}
                     </td>
                     <td className="py-3 pr-4">
                       {r.granted ? (
@@ -712,7 +675,7 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
                       )}
                     </td>
                     <td className="py-3 pr-4 text-xs text-gray-500 font-mono">
-                      {r.ipAddress ?? '—'}
+                      {r.ipAddress ?? '-'}
                     </td>
                     <td className="py-3 text-xs text-gray-500 whitespace-nowrap">
                       {fmt(r.createdAt)}
@@ -729,7 +692,7 @@ function ConsentLogTab({ showToast }: { showToast: (m: string, t?: 'success' | '
 }
 
 // ---------------------------------------------------------------------------
-// Tab 4 — Data Retention
+// Tab 4: Data Retention
 // ---------------------------------------------------------------------------
 interface RetentionPolicy {
   id: string;
@@ -738,37 +701,33 @@ interface RetentionPolicy {
   autoDelete: boolean;
 }
 
-interface RetentionEnforceResult {
-  deleted: number;
-  entityTypes: number;
-  details?: Record<string, number>;
-}
-
-const ENTITY_TYPES = [
-  'invoice',
-  'expense',
-  'employee',
-  'customer',
-  'lead',
-  'contact',
-  'deal',
-  'order',
-  'project',
-  'time_entry',
-] as const;
+/**
+ * Names as stored on the records. Invoices, expenses, payroll and employees are left out:
+ * the accounts refer to them, and tax law sets how long they are kept.
+ */
+const ENTITY_TYPES = {
+  Ticket: 'Tickets',
+  Project: 'Projects',
+  Task: 'Tasks',
+  TimeEntry: 'Time entries',
+  LeaveRequest: 'Leave requests',
+  Notification: 'Notifications',
+} as const;
+const entityLabel = (type: string) =>
+  (ENTITY_TYPES as Record<string, string | undefined>)[type] ?? type;
 
 function DataRetentionTab({
   showToast,
 }: {
-  showToast: (m: string, t?: 'success' | 'error') => void;
+  showToast: ShowToast;
 }) {
   const [policies, setPolicies] = useState<RetentionPolicy[]>([]);
   const [loading, setLoading] = useState(true);
   const [enforcing, setEnforcing] = useState(false);
-  const [enforceResult, setEnforceResult] = useState<RetentionEnforceResult | null>(null);
+  const [enforceResult, setEnforceResult] = useState<Record<string, number> | null>(null);
 
   // Add policy form
-  const [entityType, setEntityType] = useState('invoice');
+  const [entityType, setEntityType] = useState('Ticket');
   const [retainDays, setRetainDays] = useState('365');
   const [autoDelete, setAutoDelete] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -776,46 +735,39 @@ function DataRetentionTab({
   const fetchPolicies = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/privacy/retention`, { headers: apiHeaders() });
-      const d = (await res.json()) as RetentionPolicy[] | { data?: RetentionPolicy[] };
-      setPolicies(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
+      const d = await apiFetch<{ policies: RetentionPolicy[] }>('/privacy/retention');
+      setPolicies(d.policies);
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     void fetchPolicies();
   }, [fetchPolicies]);
 
-  async function toggleAutoDelete(policy: RetentionPolicy) {
-    const next = { ...policy, autoDelete: !policy.autoDelete };
-    setPolicies((p) => p.map((x) => (x.id === policy.id ? next : x)));
+  async function toggleAutoDelete({ entityType, retainDays, autoDelete }: RetentionPolicy) {
     try {
-      await fetch(`/api/veska/privacy/retention/${policy.id}`, {
-        method: 'PUT',
-        headers: apiHeaders(),
-        body: JSON.stringify({ autoDelete: next.autoDelete }),
+      // Saving a policy for a type that has one replaces it.
+      await apiFetch('/privacy/retention', {
+        method: 'POST',
+        body: JSON.stringify({ entityType, retainDays, autoDelete: !autoDelete }),
       });
-    } catch {
-      setPolicies((p) => p.map((x) => (x.id === policy.id ? policy : x)));
-      showToast('Failed to update policy', 'error');
+      void fetchPolicies();
+    } catch (err) {
+      showToast(errorText(err), 'error');
     }
   }
 
-  async function deletePolicy(id: string) {
-    setPolicies((p) => p.filter((x) => x.id !== id));
+  async function deletePolicy(type: string) {
     try {
-      await fetch(`/api/veska/privacy/retention/${id}`, {
-        method: 'DELETE',
-        headers: apiHeaders(),
-      });
+      await apiFetch(`/privacy/retention/${encodeURIComponent(type)}`, { method: 'DELETE' });
       showToast('Policy deleted');
-    } catch {
-      showToast('Failed to delete policy', 'error');
       void fetchPolicies();
+    } catch (err) {
+      showToast(errorText(err), 'error');
     }
   }
 
@@ -823,42 +775,38 @@ function DataRetentionTab({
     e.preventDefault();
     setAdding(true);
     try {
-      const res = await fetch(`/api/veska/privacy/retention`, {
+      await apiFetch('/privacy/retention', {
         method: 'POST',
-        headers: apiHeaders(),
         body: JSON.stringify({ entityType, retainDays: parseInt(retainDays, 10), autoDelete }),
       });
-      const d = (await res.json()) as { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Failed to add policy', 'error');
-        return;
-      }
-      showToast('Policy added');
+      showToast('Policy saved');
       setRetainDays('365');
       setAutoDelete(false);
       void fetchPolicies();
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setAdding(false);
     }
   }
 
   async function handleEnforceNow() {
+    const list = policies
+      .filter((p) => p.autoDelete)
+      .map((p) => `${entityLabel(p.entityType)} older than ${p.retainDays} days`);
+    if (
+      !confirm(`Permanently delete these records?\n\n${list.join('\n')}\n\nThis cannot be undone.`)
+    ) {
+      return;
+    }
     setEnforcing(true);
     try {
-      const res = await fetch(`/api/veska/privacy/retention/enforce`, {
+      const d = await apiFetch<{ deleted: Record<string, number> }>('/privacy/retention/enforce', {
         method: 'POST',
-        headers: apiHeaders(),
       });
-      const d = (await res.json()) as RetentionEnforceResult & { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Enforcement failed', 'error');
-        return;
-      }
-      setEnforceResult(d);
-    } catch {
-      showToast('Network error', 'error');
+      setEnforceResult(d.deleted);
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setEnforcing(false);
     }
@@ -872,7 +820,7 @@ function DataRetentionTab({
           <h2 className="text-sm font-semibold text-gray-900">Retention Policies</h2>
           <button
             onClick={() => void handleEnforceNow()}
-            disabled={enforcing}
+            disabled={enforcing || !policies.some((p) => p.autoDelete)}
             className="inline-flex items-center gap-2 text-sm bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-60"
           >
             {enforcing ? (
@@ -880,7 +828,7 @@ function DataRetentionTab({
             ) : (
               <RefreshCw size={14} />
             )}
-            Run retention now
+            Delete old records now
           </button>
         </div>
 
@@ -911,7 +859,7 @@ function DataRetentionTab({
                 {policies.map((p) => (
                   <tr key={p.id}>
                     <td className="py-3 pr-4 text-xs text-gray-700 capitalize">
-                      {p.entityType.replace('_', ' ')}
+                      {entityLabel(p.entityType)}
                     </td>
                     <td className="py-3 pr-4 text-xs text-gray-600">{p.retainDays}</td>
                     <td className="py-3 pr-4">
@@ -928,7 +876,7 @@ function DataRetentionTab({
                     </td>
                     <td className="py-3 text-right">
                       <button
-                        onClick={() => void deletePolicy(p.id)}
+                        onClick={() => void deletePolicy(p.entityType)}
                         className="text-gray-400 hover:text-red-500 transition-colors p-1"
                       >
                         <Trash2 size={14} />
@@ -956,9 +904,9 @@ function DataRetentionTab({
               onChange={(e) => setEntityType(e.target.value)}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
             >
-              {ENTITY_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t.replace('_', ' ')}
+              {Object.entries(ENTITY_TYPES).map(([type, label]) => (
+                <option key={type} value={type}>
+                  {label}
                 </option>
               ))}
             </select>
@@ -1016,22 +964,14 @@ function DataRetentionTab({
               <CheckCircle size={20} className="text-green-500" />
               <h3 className="text-base font-semibold text-gray-900">Retention Enforced</h3>
             </div>
-            <p className="text-sm text-gray-600 mb-3">
-              Deleted <span className="font-semibold text-gray-900">{enforceResult.deleted}</span>{' '}
-              records across{' '}
-              <span className="font-semibold text-gray-900">{enforceResult.entityTypes}</span>{' '}
-              entity types.
-            </p>
-            {enforceResult.details && (
-              <div className="mb-4 bg-gray-50 rounded-lg p-3 space-y-1">
-                {Object.entries(enforceResult.details).map(([type, count]) => (
-                  <div key={type} className="flex justify-between text-xs text-gray-600">
-                    <span className="capitalize">{type.replace('_', ' ')}</span>
-                    <span className="font-medium">{count} deleted</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="mb-4 bg-gray-50 rounded-lg p-3 space-y-1">
+              {Object.entries(enforceResult).map(([type, count]) => (
+                <div key={type} className="flex justify-between text-xs text-gray-600">
+                  <span>{entityLabel(type)}</span>
+                  <span className="font-medium">{count} deleted</span>
+                </div>
+              ))}
+            </div>
             <button
               onClick={() => setEnforceResult(null)}
               className="w-full text-sm bg-indigo-600 text-white py-2 rounded-lg hover:bg-indigo-700 transition-colors"

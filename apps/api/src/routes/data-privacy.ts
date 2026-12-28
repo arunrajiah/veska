@@ -3,8 +3,32 @@ import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
 import { requirePermission } from '../middleware/rbac.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import type { SessionContext } from '../middleware/session.js';
+import { closeUserSessions } from '../lib/accounts.js';
+import { isLastAdmin } from '../lib/access-grants.js';
 
-export const dataPrivacyRouter = new Hono<{ Variables: TenantContext }>();
+export const dataPrivacyRouter = new Hono<{ Variables: TenantContext & SessionContext }>();
+
+/** Credentials never belong in an export, at any depth (channel settings are nested). */
+const SECRET_KEY = /secret|password|passwd|token|keyhash|apikey|webhookurl|credential/i;
+
+function withoutSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutSecrets);
+  if (value === null || typeof value !== 'object' || value instanceof Date) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !SECRET_KEY.test(key))
+      .map(([key, v]) => [key, withoutSecrets(v)]),
+  );
+}
+
+/** The signed-in person's email, recorded on every request. Never taken from the body. */
+async function requesterEmail(tenantId: string, userId: string): Promise<string> {
+  const result = await sharedDb.execute(sql`
+    SELECT email FROM "users" WHERE id::text = ${userId} AND "tenantId" = ${tenantId}
+  `);
+  return String((result.rows[0] as Record<string, unknown> | undefined)?.['email'] ?? userId);
+}
 
 // ── Helper: safe table query ───────────────────────────────────
 // Table name is from our own controlled constant list — interpolated via sql.raw for the identifier only.
@@ -28,16 +52,13 @@ async function safeQuery(
 // POST /privacy/export-request
 dataPrivacyRouter.post('/export-request', requirePermission('settings.manage'), async (c) => {
   const { tenantId } = c.get('tenantCtx');
-  const body = await c.req.json<{ requestedBy: string; notes?: string }>();
-
-  if (!body.requestedBy) {
-    return c.json({ error: 'requestedBy is required' }, 400);
-  }
+  const body = await c.req.json<{ notes?: string }>();
+  const requestedBy = await requesterEmail(tenantId, c.get('userId'));
 
   // Create the request record
   const insertResult = await sharedDb.execute(sql`
     INSERT INTO "dataRequests" ("tenantId", type, "requestedBy", status, notes)
-    VALUES (${tenantId}, 'export', ${body.requestedBy}, 'pending', ${body.notes ?? null})
+    VALUES (${tenantId}, 'export', ${requestedBy}, 'pending', ${body.notes ?? null})
     RETURNING id
   `);
   const requestId = (insertResult.rows[0] as Record<string, unknown>)['id'] as string;
@@ -80,10 +101,10 @@ dataPrivacyRouter.post('/export-request', requirePermission('settings.manage'), 
   const exportBundle = {
     exportedAt: new Date().toISOString(),
     tenantId,
-    data: {
+    data: withoutSecrets({
       entityRecords,
       ...tableData,
-    },
+    }),
   };
 
   const exportBase64 = Buffer.from(JSON.stringify(exportBundle)).toString('base64');
@@ -110,7 +131,9 @@ dataPrivacyRouter.get('/export-requests', async (c) => {
   const { tenantId } = c.get('tenantCtx');
 
   const result = await sharedDb.execute(sql`
-    SELECT * FROM "dataRequests"
+    SELECT id, type, "requestedBy", status, notes, "completedAt", "createdAt",
+           ("exportUrl" IS NOT NULL) AS "hasExport"
+    FROM "dataRequests"
     WHERE "tenantId" = ${tenantId}
     ORDER BY "createdAt" DESC
   `);
@@ -118,25 +141,45 @@ dataPrivacyRouter.get('/export-requests', async (c) => {
   return c.json({ requests: result.rows });
 });
 
+// GET /privacy/export-requests/:id/download — the export itself, for whoever may create one
+dataPrivacyRouter.get('/export-requests/:id/download', requirePermission('settings.manage'), async (c) => {
+  const { tenantId } = c.get('tenantCtx');
+  const result = await sharedDb.execute(sql`
+    SELECT "exportUrl" FROM "dataRequests"
+    WHERE id = ${c.req.param('id')} AND "tenantId" = ${tenantId} AND type = 'export'
+  `);
+  const stored = (result.rows[0] as { exportUrl: string | null } | undefined)?.exportUrl;
+  if (!stored) return c.json({ error: 'Export not found' }, 404);
+  // Exports made before secrets were left out are cleaned here.
+  return c.json(withoutSecrets(JSON.parse(Buffer.from(stored, 'base64').toString('utf8'))));
+});
+
 // ── Right to Erasure ───────────────────────────────────────────
 
 // POST /privacy/erasure-request
 dataPrivacyRouter.post('/erasure-request', async (c) => {
   const { tenantId } = c.get('tenantCtx');
-  const body = await c.req.json<{
-    requestedBy: string;
-    targetUserId: string;
-    notes?: string;
-  }>();
+  const body = await c.req.json<{ targetUserId: string; notes?: string }>();
 
-  if (!body.requestedBy || !body.targetUserId) {
-    return c.json({ error: 'requestedBy and targetUserId are required' }, 400);
+  if (!body.targetUserId) {
+    return c.json({ error: 'targetUserId is required' }, 400);
   }
+  if (body.targetUserId === c.get('userId')) {
+    return c.json({ error: 'You cannot erase your own account' }, 409);
+  }
+  const target = await sharedDb.execute(sql`
+    SELECT id FROM "users" WHERE id::text = ${body.targetUserId} AND "tenantId" = ${tenantId}
+  `);
+  if (!target.rows.length) return c.json({ error: 'User not found' }, 404);
+  if (await isLastAdmin(tenantId, body.targetUserId)) {
+    return c.json({ error: 'This is the only admin. Make someone else an admin first.' }, 409);
+  }
+  const requestedBy = await requesterEmail(tenantId, c.get('userId'));
 
   // Create the erasure request
   const insertResult = await sharedDb.execute(sql`
     INSERT INTO "dataRequests" ("tenantId", type, "requestedBy", status, notes)
-    VALUES (${tenantId}, 'erasure', ${body.requestedBy}, 'processing', ${body.notes ?? null})
+    VALUES (${tenantId}, 'erasure', ${requestedBy}, 'processing', ${body.notes ?? null})
     RETURNING id
   `);
   const requestId = (insertResult.rows[0] as Record<string, unknown>)['id'] as string;
@@ -148,30 +191,23 @@ dataPrivacyRouter.post('/erasure-request', async (c) => {
     UPDATE "users"
     SET email = ${'deleted-' + targetUserId + '@deleted.veska'},
         name  = 'Deleted User',
+        "avatarUrl" = NULL,
+        "passwordHash" = NULL,
+        "isActive" = false,
+        status = 'deactivated',
         "updatedAt" = now()
     WHERE id = ${targetUserId}
       AND "tenantId" = ${tenantId}
   `);
 
-  // 2. Delete sessions for that userId
-  try {
-    await sharedDb.execute(sql`
-      DELETE FROM "sessions"
-      WHERE "userId" = ${targetUserId}
-    `);
-  } catch {
-    // table may not exist or column may differ — best effort
-  }
+  // 2. Sign them out everywhere
+  await closeUserSessions(tenantId, targetUserId);
 
-  // 3. Delete mfaSecrets for that userId
-  try {
-    await sharedDb.execute(sql`
-      DELETE FROM "mfaSecrets"
-      WHERE "userId" = ${targetUserId}
-    `);
-  } catch {
-    // best effort
-  }
+  // 3. Delete their two-factor secret
+  await sharedDb.execute(sql`
+    DELETE FROM "mfaSecrets"
+    WHERE "userId" = ${targetUserId} AND "tenantId" = ${tenantId}
+  `);
 
   // 4. Add consent-revocation entries for all purposes
   const purposes = ['marketing', 'analytics', 'functional', 'ai-training'];

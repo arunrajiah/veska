@@ -1,50 +1,36 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, X, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { ImportModal } from '@/components/import-modal.js';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
+import { money, send, type WarehouseOption } from '../_shared.js';
 
 export interface ProductRecord {
   id: string;
+  /** On hand across all warehouses, counted from stock movements. */
+  stock: number;
   data: {
     name?: string;
     sku?: string;
-    category?: string;
-    description?: string;
-    price?: number;
-    unit_price?: number;
-    cost?: number;
-    cost_price?: number;
-    stockQuantity?: number;
-    unit_of_measure?: string;
-    reorderLevel?: number;
-    warehouseId?: string;
+    category?: string | null;
+    description?: string | null;
+    unit_price?: number | null;
+    cost_price?: number | null;
+    unit_of_measure?: string | null;
+    reorder_level?: number | null;
     status?: string;
   };
   createdAt: string;
 }
 
-function formatCurrency(val: unknown) {
-  const n = typeof val === 'number' ? val : parseFloat(String(val ?? ''));
-  if (isNaN(n)) return '—';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
-}
+const isLowStock = (p: ProductRecord) =>
+  p.data.reorder_level != null && p.stock <= p.data.reorder_level;
 
 function ProductStatusBadge({ status }: { status?: string | undefined }) {
-  if (status === 'active')
+  if ((status ?? 'active') === 'active')
     return (
       <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-green-50 text-green-700">
         Active
@@ -57,7 +43,18 @@ function ProductStatusBadge({ status }: { status?: string | undefined }) {
   );
 }
 
-function AddProductSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function AddProductSlideOver({
+  warehouses,
+  currency,
+  onClose,
+  onSaved,
+}: {
+  warehouses: WarehouseOption[];
+  currency: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [openingStock, setOpeningStock] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -66,23 +63,19 @@ function AddProductSlideOver({ onClose, onSaved }: { onClose: () => void; onSave
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const body = {
-      name: fd.get('name') as string,
-      sku: (fd.get('sku') as string) || undefined,
-      category: (fd.get('category') as string) || undefined,
-      price: fd.get('price') ? Number(fd.get('price')) : undefined,
-      cost: fd.get('cost') ? Number(fd.get('cost')) : undefined,
-      stockQuantity: fd.get('stockQuantity') ? Number(fd.get('stockQuantity')) : 0,
-      reorderLevel: fd.get('reorderLevel') ? Number(fd.get('reorderLevel')) : undefined,
-      status: 'active',
-    };
+    const num = (name: string) => (fd.get(name) ? Number(fd.get(name)) : undefined);
     try {
-      const res = await fetch(`/api/veska/inventory/products`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
+      await send('POST', '/inventory/products', {
+        name: fd.get('name') as string,
+        sku: fd.get('sku') as string,
+        category: (fd.get('category') as string) || undefined,
+        unit_price: num('unit_price'),
+        cost_price: num('cost_price'),
+        reorder_level: num('reorder_level'),
+        ...(Number(openingStock) > 0
+          ? { opening_stock: Number(openingStock), warehouse_id: fd.get('warehouse_id') as string }
+          : {}),
       });
-      if (!res.ok) throw new Error(await res.text());
       onSaved();
       onClose();
     } catch (err) {
@@ -111,8 +104,8 @@ function AddProductSlideOver({ onClose, onSaved }: { onClose: () => void; onSave
             <input name="name" required className={inputClass} />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">SKU</label>
-            <input name="sku" className={inputClass} />
+            <label className="block text-xs font-medium text-gray-700 mb-1">SKU *</label>
+            <input name="sku" required className={inputClass} />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
@@ -120,30 +113,63 @@ function AddProductSlideOver({ onClose, onSaved }: { onClose: () => void; onSave
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Price (USD)</label>
-              <input name="price" type="number" min="0" step="0.01" className={inputClass} />
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Price ({currency})
+              </label>
+              <input name="unit_price" type="number" min="0" step="0.01" className={inputClass} />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Cost (USD)</label>
-              <input name="cost" type="number" min="0" step="0.01" className={inputClass} />
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Cost ({currency})
+              </label>
+              <input name="cost_price" type="number" min="0" step="0.01" className={inputClass} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Stock Quantity</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Opening Stock</label>
               <input
-                name="stockQuantity"
                 type="number"
                 min="0"
-                defaultValue="0"
+                step="any"
+                value={openingStock}
+                onChange={(e) => setOpeningStock(e.target.value)}
+                placeholder="0"
+                disabled={warehouses.length === 0}
                 className={inputClass}
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Reorder Level</label>
-              <input name="reorderLevel" type="number" min="0" className={inputClass} />
+              <input name="reorder_level" type="number" min="0" className={inputClass} />
             </div>
           </div>
+          {warehouses.length === 0 && (
+            <p className="text-xs text-gray-500">
+              <Link href="/dashboard/inventory/warehouses?new=true" className="underline">
+                Add a warehouse
+              </Link>{' '}
+              to enter opening stock.
+            </p>
+          )}
+          {Number(openingStock) > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Held in *</label>
+              <select
+                name="warehouse_id"
+                required
+                defaultValue={warehouses.length === 1 ? warehouses[0]?.id : ''}
+                className={`${inputClass} bg-white`}
+              >
+                <option value="">Select a warehouse</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.data.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {error && <p className="text-xs text-red-500">{error}</p>}
           <div className="flex gap-3 pt-2">
             <button
@@ -167,24 +193,25 @@ function AddProductSlideOver({ onClose, onSaved }: { onClose: () => void; onSave
   );
 }
 
-export function ProductsClient({ products: initial }: { products: ProductRecord[] }) {
+export function ProductsClient({
+  products: initial,
+  warehouses,
+  currency,
+}: {
+  products: ProductRecord[];
+  warehouses: WarehouseOption[];
+  currency: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [showAdd, setShowAdd] = useState(false);
+  const searchParams = useSearchParams();
+  const [showAdd, setShowAdd] = useState(searchParams.get('new') === 'true');
   const [showImport, setShowImport] = useState(false);
 
   const total = initial.length;
-  const active = initial.filter((p) => p.data.status === 'active').length;
-  const lowStock = initial.filter((p) => {
-    const qty = p.data.stockQuantity ?? 0;
-    const reorder = p.data.reorderLevel ?? 0;
-    return qty <= reorder;
-  }).length;
-  const totalValue = initial.reduce((sum, p) => {
-    const price = p.data.price ?? p.data.unit_price ?? 0;
-    const qty = p.data.stockQuantity ?? 0;
-    return sum + price * qty;
-  }, 0);
+  const active = initial.filter((p) => (p.data.status ?? 'active') === 'active').length;
+  const lowStock = initial.filter(isLowStock).length;
+  const totalValue = initial.reduce((sum, p) => sum + Number(p.data.cost_price ?? 0) * p.stock, 0);
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -194,7 +221,7 @@ export function ProductsClient({ products: initial }: { products: ProductRecord[
           { label: 'Total Products', value: total },
           { label: 'Active', value: active },
           { label: 'Low Stock', value: lowStock },
-          { label: 'Total Value', value: formatCurrency(totalValue) },
+          { label: 'Stock Value at Cost', value: money(totalValue, currency) },
         ].map((s) => (
           <div key={s.label} className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
             <p className="text-xs text-gray-500 mb-1">{s.label}</p>
@@ -262,41 +289,39 @@ export function ProductsClient({ products: initial }: { products: ProductRecord[
             <tbody>
               {initial.map((prod) => {
                 const d = prod.data;
-                const qty = d.stockQuantity ?? 0;
-                const reorder = d.reorderLevel ?? 0;
-                const isLow = qty <= reorder;
-                const price = d.price ?? d.unit_price;
-                const cost = d.cost ?? d.cost_price;
+                const isLow = isLowStock(prod);
+                const price = d.unit_price;
+                const cost = d.cost_price;
                 return (
                   <tr
                     key={prod.id}
                     className={`border-b border-gray-50 last:border-0 hover:bg-gray-50/50 ${isLow ? 'bg-red-50' : ''}`}
                   >
-                    <td className="px-4 py-3 font-mono text-xs text-gray-600">{d.sku || '—'}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-gray-600">{d.sku || '-'}</td>
                     <td className="px-4 py-3 font-medium text-gray-900">
                       <Link
                         href={`/dashboard/inventory/products/${prod.id}`}
                         className="hover:underline"
                       >
-                        {d.name || '—'}
+                        {d.name || '-'}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-gray-500">{d.category || '—'}</td>
+                    <td className="px-4 py-3 text-gray-500">{d.category || '-'}</td>
                     <td className="px-4 py-3 text-right text-gray-900">
-                      {price != null ? formatCurrency(price) : '—'}
+                      {price != null ? money(price, currency) : '-'}
                     </td>
                     <td className="px-4 py-3 text-right text-gray-500">
-                      {cost != null ? formatCurrency(cost) : '—'}
+                      {cost != null ? money(cost, currency) : '-'}
                     </td>
                     <td
                       className={`px-4 py-3 text-right font-semibold ${isLow ? 'text-red-600' : 'text-gray-900'}`}
                     >
-                      {qty}
+                      {prod.stock}
                     </td>
                     <td className="px-4 py-3">
                       <ProductStatusBadge status={d.status} />
                     </td>
-                    <td className="px-4 py-3 text-right text-gray-400">{d.reorderLevel ?? '—'}</td>
+                    <td className="px-4 py-3 text-right text-gray-400">{d.reorder_level ?? '-'}</td>
                     <td className="px-4 py-3 text-right">
                       <Link
                         href={`/dashboard/inventory/products/${prod.id}`}
@@ -315,6 +340,8 @@ export function ProductsClient({ products: initial }: { products: ProductRecord[
 
       {showAdd && (
         <AddProductSlideOver
+          warehouses={warehouses}
+          currency={currency}
           onClose={() => setShowAdd(false)}
           onSaved={() => startTransition(() => router.refresh())}
         />

@@ -1,21 +1,17 @@
-import { apiFetch } from '@/lib/api.js';
+import { redirect } from 'next/navigation';
+import { companyCurrency, load } from '../../hr/_data';
+import type { PayrollRun } from '../_run';
 import { PayrollRunsClient } from './_components.js';
-import type { PayrollRun } from './_components.js';
 
 export default async function PayrollRunsPage({
   searchParams,
 }: {
   searchParams: Promise<{ new?: string }>;
 }) {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-  let runs: PayrollRun[] = [];
-  try {
-    const res = await apiFetch<{ data: PayrollRun[] }>('/api/v1/payroll/runs?limit=20', tenantId);
-    runs = Array.isArray(res?.data) ? res.data : [];
-  } catch {
-    runs = [];
-  }
-
-  return <PayrollRunsClient initialRuns={runs} />;
+  if ((await searchParams).new) redirect('/dashboard/payroll/runs/new');
+  const [{ data, error }, currency] = await Promise.all([
+    load<PayrollRun[]>('/payroll-runs'),
+    companyCurrency(),
+  ]);
+  return <PayrollRunsClient runs={data ?? []} error={error} currency={currency} />;
 }

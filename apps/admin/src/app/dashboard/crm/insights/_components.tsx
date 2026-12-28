@@ -14,7 +14,7 @@ interface DupGroup { ids: string[]; reasons: string[]; confidence: string; conta
 interface Task { id: string; subject?: string; dueAt?: string; contactName?: string; dealTitle?: string }
 interface LostReason { reason: string; deals: number; value: number }
 interface Preset { key: string; label: string; pipeline: string; stages: { name: string; probability: number }[] }
-interface WebForm { id: string; name: string; publicKey: string; submissions: number; active: boolean }
+interface WebForm { id: string; name: string; publicKey: string; url: string; submissions: number; active: boolean }
 interface ScoreSummary { scored: number; distribution: Record<string, number>; top: { id: string; name: string; score: number; grade: string }[] }
 
 const money = (n: number | null | undefined) =>
@@ -239,7 +239,7 @@ export function CrmInsights() {
         {!forms.length ? <p className="text-sm text-gray-500">Embed a form on your website to capture leads straight into the CRM, with round-robin owner assignment.</p> : (
           <ul className="divide-y divide-gray-100">
             {forms.map((f) => {
-              const snippet = `<iframe src="/api/veska/forms/${f.publicKey}" style="border:0;width:100%;height:480px"></iframe>`;
+              const snippet = `<iframe src="${f.url}" style="border:0;width:100%;height:480px"></iframe>`;
               return (
                 <li key={f.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                   <span>{f.name} <span className="text-gray-400">· {f.submissions} submissions{f.active ? '' : ' · paused'}</span></span>

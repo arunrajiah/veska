@@ -2,16 +2,13 @@ import Link from 'next/link';
 import { apiFetch } from '@/lib/api.js';
 import { Users, UserCheck, TrendingUp, DollarSign } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
+import { errorText } from '../settings/_errors.js';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function formatCurrency(value: unknown): string {
-  if (value == null || value === '') return '$0';
-  const num = Number(value);
-  if (isNaN(num)) return '$0';
+function formatCurrency(value: unknown, currency: unknown): string {
+  const num = Number(value) || 0;
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'USD',
+    currency: String(currency || 'USD'),
     maximumFractionDigits: 0,
   }).format(num);
 }
@@ -33,41 +30,44 @@ const STAGE_BADGE: Record<string, string> = {
   closed_lost: 'bg-red-100 text-red-600',
 };
 
-const STAGE_LABEL: Record<string, string> = {
-  prospecting: 'Prospecting',
-  qualification: 'Qualification',
-  proposal: 'Proposal',
-  negotiation: 'Negotiation',
-  closed_won: 'Won',
-  closed_lost: 'Lost',
-};
-
 interface EntityRecord {
   id: string;
   data: Record<string, unknown>;
   createdAt: string;
 }
 
+/** The most records the list API returns in one call. */
+const LIST_LIMIT = 200;
+
 export default async function CRMDashboardPage() {
   const t = await getTranslations('crm');
+  let error = '';
+  const failed = (err: unknown): EntityRecord[] => {
+    error = errorText(err, 'Could not load your CRM records.');
+    return [];
+  };
   const [leads, contacts, deals] = await Promise.all([
-    apiFetch<{ data: EntityRecord[] } | EntityRecord[]>('/api/v1/crm/leads?limit=50', TENANT_ID)
-      .then((r) => (Array.isArray(r) ? r : ((r as { data: EntityRecord[] }).data ?? [])))
-      .catch(() => [] as EntityRecord[]),
-    apiFetch<{ data: EntityRecord[] } | EntityRecord[]>('/api/v1/crm/contacts?limit=50', TENANT_ID)
-      .then((r) => (Array.isArray(r) ? r : ((r as { data: EntityRecord[] }).data ?? [])))
-      .catch(() => [] as EntityRecord[]),
-    apiFetch<{ data: EntityRecord[] } | EntityRecord[]>('/api/v1/crm/deals?limit=50', TENANT_ID)
-      .then((r) => (Array.isArray(r) ? r : ((r as { data: EntityRecord[] }).data ?? [])))
-      .catch(() => [] as EntityRecord[]),
+    apiFetch<EntityRecord[]>(`/api/v1/crm/leads?limit=${LIST_LIMIT}`, '').catch(failed),
+    apiFetch<EntityRecord[]>(`/api/v1/crm/contacts?limit=${LIST_LIMIT}`, '').catch(failed),
+    apiFetch<Record<string, { deals: EntityRecord[] }>>('/api/v1/crm/pipeline', '')
+      .then((p) =>
+        Object.values(p)
+          .flatMap((stage) => stage.deals)
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+      )
+      .catch(failed),
   ]);
+  const count = (n: number) => (n >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(n));
 
-  const openDeals = deals.filter((d) => {
-    const stage = String(d.data['stage'] ?? '');
-    return stage !== 'closed_won' && stage !== 'closed_lost';
-  });
+  const openDeals = deals.filter((d) => d.data['status'] === 'open');
 
-  const pipelineValue = openDeals.reduce((sum, d) => sum + (Number(d.data['value']) || 0), 0);
+  // Deals can be in different currencies, so each gets its own total.
+  const totals = new Map<string, number>();
+  for (const d of openDeals) {
+    const currency = String(d.data['currency'] ?? 'USD');
+    totals.set(currency, (totals.get(currency) ?? 0) + (Number(d.data['value']) || 0));
+  }
+  const pipelineValue = totals.size ? [...totals].map(([cur, sum]) => formatCurrency(sum, cur)).join(' + ') : '0';
 
   const recentLeads = leads.slice(0, 5);
   const recentDeals = deals.slice(0, 5);
@@ -80,6 +80,10 @@ export default async function CRMDashboardPage() {
           Overview of your pipeline and customer relationships
         </p>
       </div>
+
+      {error && (
+        <p className="mb-6 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">{error}</p>
+      )}
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
@@ -95,7 +99,7 @@ export default async function CRMDashboardPage() {
               <TrendingUp size={15} className="text-blue-600" />
             </div>
           </div>
-          <p className="text-2xl font-semibold text-gray-900">{leads.length.toLocaleString()}</p>
+          <p className="text-2xl font-semibold text-gray-900">{count(leads.length)}</p>
         </Link>
         <Link
           href="/dashboard/crm/contacts"
@@ -109,7 +113,7 @@ export default async function CRMDashboardPage() {
               <Users size={15} className="text-indigo-600" />
             </div>
           </div>
-          <p className="text-2xl font-semibold text-gray-900">{contacts.length.toLocaleString()}</p>
+          <p className="text-2xl font-semibold text-gray-900">{count(contacts.length)}</p>
         </Link>
         <Link
           href="/dashboard/crm/deals"
@@ -139,7 +143,7 @@ export default async function CRMDashboardPage() {
               <DollarSign size={15} className="text-purple-600" />
             </div>
           </div>
-          <p className="text-2xl font-semibold text-gray-900">{formatCurrency(pipelineValue)}</p>
+          <p className="text-2xl font-semibold text-gray-900">{pipelineValue}</p>
         </Link>
       </div>
 
@@ -180,7 +184,7 @@ export default async function CRMDashboardPage() {
                   >
                     <div>
                       <p className="text-sm font-medium text-gray-900">
-                        {String(d['name'] ?? '—')}
+                        {String(d['name'] ?? '-')}
                       </p>
                       <p className="text-xs text-gray-400">
                         {String(d['company'] ?? d['email'] ?? '')}
@@ -239,11 +243,11 @@ export default async function CRMDashboardPage() {
                       <span
                         className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${STAGE_BADGE[stage] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {(STAGE_LABEL[stage] ?? stage) || 'Unknown'}
+                        {String(d['stage_name'] ?? '') || stage || 'Unknown'}
                       </span>
                     </div>
                     <span className="text-sm font-semibold text-gray-900">
-                      {formatCurrency(d['value'])}
+                      {formatCurrency(d['value'], d['currency'])}
                     </span>
                   </Link>
                 );

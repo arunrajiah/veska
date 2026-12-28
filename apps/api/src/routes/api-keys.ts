@@ -41,10 +41,11 @@ apiKeysRouter.post('/', async (c) => {
     const keyPrefix = raw.slice(0, 16);
     const scopes: string[] = body.scopes ?? [];
     const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+    if (expiresAt && Number.isNaN(expiresAt.getTime())) return c.json({ error: 'expiresAt is not a valid date' }, 400);
 
     const result = await sharedDb.execute(sql`
       INSERT INTO "apiKeys" ("tenantId", "name", "keyHash", "keyPrefix", "scopes", "expiresAt")
-      VALUES (${tenantId}, ${body.name.trim()}, ${keyHash}, ${keyPrefix}, ${scopes}, ${expiresAt})
+      VALUES (${tenantId}, ${body.name.trim()}, ${keyHash}, ${keyPrefix}, ${sql.param(scopes)}::text[], ${expiresAt?.toISOString() ?? null})
       RETURNING "id", "name", "keyPrefix", "scopes",
                 "expiresAt", "createdAt"
     `);

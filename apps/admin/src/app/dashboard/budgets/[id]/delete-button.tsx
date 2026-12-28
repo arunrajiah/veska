@@ -2,36 +2,24 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf } from '../_shared';
 
-interface DeleteButtonProps {
-  budgetId: string;
-  tenantId: string;
-}
-
-export function DeleteButton({ budgetId, tenantId }: DeleteButtonProps) {
+export function DeleteButton({ budgetId }: { budgetId: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [confirming, setConfirming] = useState(false);
 
   const handleDelete = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/budgets/${budgetId}`, {
-        method: 'DELETE',
-        headers: {
-          'X-Veska-Tenant-Id': tenantId,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Failed to delete budget: ${text}`);
-      }
-
+      const res = await apiRequest(`/budgets/${budgetId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await errorOf(res));
       router.push('/dashboard/budgets');
+      router.refresh();
     } catch (err) {
-      console.error(err);
+      setError(err instanceof Error ? err.message : 'The budget could not be deleted.');
       setLoading(false);
       setConfirming(false);
     }
@@ -60,11 +48,17 @@ export function DeleteButton({ budgetId, tenantId }: DeleteButtonProps) {
   }
 
   return (
-    <button
-      onClick={() => setConfirming(true)}
-      className="text-sm px-4 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
-    >
-      Delete
-    </button>
+    <div className="text-right">
+      <button
+        onClick={() => {
+          setError('');
+          setConfirming(true);
+        }}
+        className="text-sm px-4 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
+      >
+        Delete
+      </button>
+      {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+    </div>
   );
 }

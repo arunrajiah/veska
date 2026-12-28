@@ -1,18 +1,15 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
+import { load, loadPeople } from '../../service-desk/_load';
 import { ArticleDetailClient } from './_components.js';
-import type { Article } from '../page.js';
+import type { Article, KBCategory } from '../page.js';
 
 export default async function KBArticlePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-  let article: Article | null = null;
-  try {
-    article = await apiFetch<Article>(`/api/v1/kb/${id}`, tenantId);
-  } catch {
-    article = null;
-  }
+  const [{ data: article, error, status }, categories, people] = await Promise.all([
+    load<Article>(`/kb/articles/${encodeURIComponent(id)}`),
+    load<KBCategory[]>('/kb/categories'),
+    loadPeople(),
+  ]);
 
   if (!article) {
     return (
@@ -20,10 +17,10 @@ export default async function KBArticlePage({ params }: { params: Promise<{ id: 
         <Link href="/dashboard/kb" className="text-xs text-gray-400 hover:text-gray-700">
           ← Knowledge Base
         </Link>
-        <p className="text-gray-500 text-sm mt-4">Article not found.</p>
+        <p className="text-gray-500 text-sm mt-4">{status === 404 ? 'Article not found.' : error}</p>
       </div>
     );
   }
 
-  return <ArticleDetailClient article={article} />;
+  return <ArticleDetailClient article={article} categories={categories.data ?? []} people={people} />;
 }

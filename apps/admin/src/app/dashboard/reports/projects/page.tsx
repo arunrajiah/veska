@@ -1,4 +1,5 @@
-import { apiFetch } from '@/lib/api.js';
+import { serverFetch } from '@/lib/api';
+import { errorOf } from '../_shared';
 
 interface ProjectProgress {
   projectId: string;
@@ -38,22 +39,9 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default async function ProjectsReportPage() {
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
-
-  let report: ProjectsReport = {
-    totalProjects: 0,
-    byStatus: { planning: 0, active: 0, on_hold: 0, completed: 0 },
-    taskStats: { total: 0, todo: 0, in_progress: 0, review: 0, done: 0 },
-    completionRate: 0,
-    overdueTaskCount: 0,
-    projectsWithProgress: [],
-  };
-
-  try {
-    report = await apiFetch<ProjectsReport>('/api/v1/reports/projects', tenantId);
-  } catch {
-    // fall through to empty state
-  }
+  const res = await serverFetch('/reports/projects');
+  if (!res.ok) throw new Error(await errorOf(res));
+  const report = (await res.json()) as ProjectsReport;
 
   const topStats = [
     { label: 'Total projects', value: report.totalProjects.toString(), color: 'text-gray-900' },
@@ -142,7 +130,7 @@ export default async function ProjectsReportPage() {
                     <span
                       className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[p.status] ?? 'bg-gray-100 text-gray-600'}`}
                     >
-                      {p.status.replace('_', ' ')}
+                      {p.status.replace(/_/g, ' ')}
                     </span>
                   </td>
                   <td className="px-5 py-3 text-right text-gray-600">

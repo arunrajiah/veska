@@ -5,50 +5,41 @@ import { useRouter } from 'next/navigation';
 import {
   Plus,
   X,
-  Star,
   GraduationCap,
   Users,
   BookOpen,
   BarChart2,
   ClipboardList,
 } from 'lucide-react';
-import type { Course, Enrollment, LMSSummary } from './page';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
+import { LocalTime } from '@/components/local-time';
+import { currentIdentityId } from '@/lib/api-client';
+import { callApi, messageOf, nameFor, type Person } from '../service-desk/_api';
+import type { Course, Enrollment } from './page';
 
 const STATUS_COLORS: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-600',
   published: 'bg-green-100 text-green-700',
 };
 
-const ENROLLMENT_STATUS_COLORS: Record<string, string> = {
-  not_started: 'bg-gray-100 text-gray-500',
-  in_progress: 'bg-yellow-100 text-yellow-700',
+export const ENROLLMENT_STATUS_COLORS: Record<string, string> = {
+  enrolled: 'bg-gray-100 text-gray-500',
+  'in-progress': 'bg-yellow-100 text-yellow-700',
   completed: 'bg-green-100 text-green-700',
+  failed: 'bg-red-100 text-red-700',
 };
 
-function StarRating({ rating }: { rating?: number }) {
-  const r = rating ?? 0;
-  return (
-    <div className="flex items-center gap-0.5">
-      {[1, 2, 3, 4, 5].map((i) => (
-        <Star
-          key={i}
-          size={11}
-          className={i <= Math.round(r) ? 'text-amber-400 fill-amber-400' : 'text-gray-200'}
-        />
-      ))}
-      {r > 0 && <span className="text-xs text-gray-400 ml-1">{r.toFixed(1)}</span>}
-    </div>
-  );
+export const CATEGORY_LABELS: Record<string, string> = {
+  onboarding: 'Onboarding',
+  compliance: 'Compliance',
+  technical: 'Technical',
+  'soft-skills': 'Soft skills',
+  general: 'General',
+};
+
+export function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h ? `${h}h` : '', m ? `${m}m` : ''].filter(Boolean).join(' ');
 }
 
 // ─── New Course Modal ────────────────────────────────────────────────────────
@@ -66,22 +57,19 @@ function NewCourseModal({ open, onClose }: { open: boolean; onClose: () => void 
     const body = {
       title: fd.get('title') as string,
       description: (fd.get('description') as string) || undefined,
-      category: (fd.get('category') as string) || undefined,
-      instructor: (fd.get('instructor') as string) || undefined,
-      duration: (fd.get('duration') as string) || undefined,
-      status: (fd.get('status') as string) || 'draft',
+      category: fd.get('category') as string,
+      level: fd.get('level') as string,
+      durationMinutes: Number(fd.get('durationMinutes')) || undefined,
+      authorId: currentIdentityId() ?? undefined,
     };
     try {
-      const res = await fetch(`/api/veska/lms/courses`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      const course = await callApi<Course>('/lms/courses', 'POST', body);
+      // Courses always start as drafts.
+      if (fd.get('status') === 'published') await callApi(`/lms/courses/${course.id}/publish`, 'PUT');
       onClose();
       startTransition(() => router.refresh());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create course');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -119,28 +107,42 @@ function NewCourseModal({ open, onClose }: { open: boolean; onClose: () => void 
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
-              <input
+              <select
                 name="category"
-                placeholder="e.g. Technical, HR"
+                defaultValue="general"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
+              >
+                {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Instructor</label>
-              <input
-                name="instructor"
+              <label className="block text-xs font-medium text-gray-700 mb-1">Level</label>
+              <select
+                name="level"
+                defaultValue="beginner"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
+              >
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+                <option value="advanced">Advanced</option>
+              </select>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">
-                Duration (e.g. 4 hours)
+                Duration (minutes)
               </label>
               <input
-                name="duration"
-                placeholder="e.g. 4 hours"
+                name="durationMinutes"
+                type="number"
+                min="1"
+                step="1"
+                defaultValue="60"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
@@ -180,12 +182,12 @@ function NewCourseModal({ open, onClose }: { open: boolean; onClose: () => void 
 }
 
 // ─── Enrollments Table ────────────────────────────────────────────────────────
-function EnrollmentsTable({ enrollments }: { enrollments: Enrollment[] }) {
+function EnrollmentsTable({ enrollments, people }: { enrollments: Enrollment[]; people: Person[] }) {
   if (enrollments.length === 0) {
     return (
       <div className="bg-white border border-gray-200 rounded-xl px-8 py-12 text-center">
         <ClipboardList size={28} className="mx-auto mb-3 text-gray-300" />
-        <p className="text-gray-400 text-sm">No enrollments yet.</p>
+        <p className="text-gray-400 text-sm">No enrollments yet. Open a course to enroll someone.</p>
       </div>
     );
   }
@@ -211,22 +213,22 @@ function EnrollmentsTable({ enrollments }: { enrollments: Enrollment[] }) {
         </thead>
         <tbody className="divide-y divide-gray-50">
           {enrollments.map((en) => {
-            const d = en.data;
+            const d = en;
             const statusColor =
-              ENROLLMENT_STATUS_COLORS[d.status ?? 'not_started'] ?? 'bg-gray-100 text-gray-500';
+              ENROLLMENT_STATUS_COLORS[d.status] ?? 'bg-gray-100 text-gray-500';
             return (
               <tr key={en.id} className="hover:bg-gray-50 transition-colors">
-                <td className="px-5 py-3 text-gray-700">{d.employeeName ?? d.employeeId ?? '—'}</td>
-                <td className="px-5 py-3 text-gray-700">{d.courseName ?? d.courseId ?? '—'}</td>
+                <td className="px-5 py-3 text-gray-700">{nameFor(people, d.userId)}</td>
+                <td className="px-5 py-3 text-gray-700">{d.courseTitle}</td>
                 <td className="px-5 py-3">
                   <span
                     className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${statusColor}`}
                   >
-                    {(d.status ?? 'not_started').replace(/_/g, ' ')}
+                    {d.status.replace('-', ' ')}
                   </span>
                 </td>
                 <td className="px-5 py-3 text-gray-400 text-xs">
-                  {d.enrolledAt ? new Date(d.enrolledAt).toLocaleDateString() : '—'}
+                  <LocalTime value={d.enrolledAt} dateOnly />
                 </td>
               </tr>
             );
@@ -243,32 +245,22 @@ type Tab = 'courses' | 'enrollments';
 export function LMSPageClient({
   courses,
   enrollments,
-  summary,
+  people,
+  loadError,
 }: {
   courses: Course[];
   enrollments: Enrollment[];
-  summary: LMSSummary;
+  people: Person[];
+  loadError: string | null;
 }) {
   const router = useRouter();
   const [showNew, setShowNew] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>('courses');
 
-  // Derive stats — prefer server summary, fall back to computing from courses
-  const totalCourses = summary.totalCourses ?? courses.length;
-  const totalEnrollments =
-    summary.totalEnrollments ?? courses.reduce((sum, c) => sum + (c.data.enrollments ?? 0), 0);
-  const rawCompletionRate = summary.completionRate;
-  const computedCompletionRate =
-    courses.length > 0
-      ? Math.round(
-          courses.reduce((sum, c) => {
-            const e = c.data.enrollments ?? 0;
-            const comp = c.data.completions ?? 0;
-            return sum + (e > 0 ? (comp / e) * 100 : 0);
-          }, 0) / (courses.filter((c) => (c.data.enrollments ?? 0) > 0).length || 1),
-        )
-      : 0;
-  const completionRate = rawCompletionRate ?? computedCompletionRate;
+  const totalCourses = courses.length;
+  const totalEnrollments = enrollments.length;
+  const completed = enrollments.filter((e) => e.status === 'completed').length;
+  const completionRate = totalEnrollments > 0 ? Math.round((completed / totalEnrollments) * 100) : 0;
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -292,6 +284,12 @@ export function LMSPageClient({
         </button>
       </div>
 
+      {loadError && (
+        <p role="alert" className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Could not load courses: {loadError}
+        </p>
+      )}
+
       {/* Stats row */}
       <div className="grid grid-cols-3 gap-4 mb-6">
         {[
@@ -309,7 +307,7 @@ export function LMSPageClient({
           },
           {
             label: 'Completion Rate',
-            value: `${isNaN(Number(completionRate)) ? 0 : Math.round(Number(completionRate))}%`,
+            value: `${completionRate}%`,
             color: 'text-purple-600',
             icon: <BarChart2 size={16} className="text-purple-400" />,
           },
@@ -359,11 +357,11 @@ export function LMSPageClient({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {courses.map((course) => {
-                const d = course.data;
+                const d = course;
+                const enrolled = Number(d.enrollmentCount ?? 0);
+                const done = Number(d.completedCount ?? 0);
                 const completionPct =
-                  (d.enrollments ?? 0) > 0
-                    ? Math.round(((d.completions ?? 0) / (d.enrollments ?? 1)) * 100)
-                    : 0;
+                  enrolled > 0 ? Math.round((done / enrolled) * 100) : 0;
                 return (
                   <div
                     key={course.id}
@@ -372,33 +370,33 @@ export function LMSPageClient({
                   >
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <h3 className="font-semibold text-gray-900 line-clamp-2 flex-1">
-                        {d.title ?? '—'}
+                        {d.title}
                       </h3>
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${STATUS_COLORS[d.status ?? 'draft'] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${STATUS_COLORS[d.status] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {d.status ?? 'draft'}
+                        {d.status}
                       </span>
                     </div>
                     {d.category && (
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 mb-2">
-                        {d.category}
+                        {CATEGORY_LABELS[d.category] ?? d.category}
                       </span>
                     )}
                     {d.description && (
                       <p className="text-xs text-gray-500 line-clamp-2 mb-3">{d.description}</p>
                     )}
                     <div className="flex items-center gap-3 text-xs text-gray-400 mb-3 flex-wrap">
-                      {d.instructor && <span>by {d.instructor}</span>}
-                      {d.duration && <span>{d.duration}</span>}
-                      {d.modules != null && <span>{d.modules} modules</span>}
+                      <span className="capitalize">{d.level}</span>
+                      <span>{formatMinutes(d.durationMinutes)}</span>
+                      {d.isMandatory && <span>Mandatory</span>}
                     </div>
                     <div className="flex items-center gap-3 text-xs text-gray-400 mb-2">
                       <span className="flex items-center gap-1">
                         <Users size={11} />
-                        {d.enrollments ?? 0} enrolled
+                        {enrolled} enrolled
                       </span>
-                      <span>{d.completions ?? 0} completed</span>
+                      <span>{done} completed</span>
                     </div>
                     <div className="mb-2">
                       <div className="flex items-center justify-between text-xs text-gray-400 mb-1">
@@ -412,7 +410,6 @@ export function LMSPageClient({
                         />
                       </div>
                     </div>
-                    {d.rating != null && <StarRating rating={d.rating} />}
                     <button
                       onClick={(ev) => {
                         ev.stopPropagation();
@@ -430,7 +427,7 @@ export function LMSPageClient({
         </>
       )}
 
-      {activeTab === 'enrollments' && <EnrollmentsTable enrollments={enrollments} />}
+      {activeTab === 'enrollments' && <EnrollmentsTable enrollments={enrollments} people={people} />}
 
       <NewCourseModal open={showNew} onClose={() => setShowNew(false)} />
     </div>

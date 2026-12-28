@@ -8,11 +8,12 @@ export const notificationChannelsRouter = new Hono<{ Variables: TenantContext }>
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+const SECRET_KEYS = ['resendApiKey', 'webhookSecret', 'botToken', 'signingSecret', 'accessToken', 'verifyToken', 'password'];
+
 /** Remove secrets from a stored config object before returning to the client. */
 function maskConfig(config: Record<string, unknown>): Record<string, unknown> {
   const masked = { ...config };
-  if ('resendApiKey' in masked) masked['resendApiKey'] = '***';
-  if ('webhookSecret' in masked) masked['webhookSecret'] = '***';
+  for (const key of SECRET_KEYS) if (masked[key]) masked[key] = '***';
   return masked;
 }
 
@@ -45,15 +46,13 @@ notificationChannelsRouter.get('/channels', async (c) => {
 notificationChannelsRouter.post('/channels', async (c) => {
   try {
     const body = await c.req.json<{
-      tenantId?: string;
       type: string;
       name: string;
       config?: Record<string, unknown>;
       enabled?: boolean;
     }>();
 
-    const { tenantId: ctxTenantId } = c.get('tenantCtx');
-    const tenantId = body.tenantId ?? ctxTenantId;
+    const { tenantId } = c.get('tenantCtx');
 
     if (!body.type || !body.name) {
       return c.json({ error: 'type and name are required' }, 400);
@@ -98,6 +97,8 @@ notificationChannelsRouter.patch('/channels/:id', async (c) => {
     if (!existing.rows[0]) return c.json({ error: 'Channel not found' }, 404);
 
     const existingRow = existing.rows[0] as { config: Record<string, unknown> };
+    // A masked secret that comes back unchanged keeps the stored value.
+    for (const key of SECRET_KEYS) if (body.config?.[key] === '***') delete body.config[key];
     const mergedConfig = body.config !== undefined
       ? { ...existingRow['config'], ...body.config }
       : existingRow['config'];
@@ -167,13 +168,11 @@ notificationChannelsRouter.get('/routes', async (c) => {
 notificationChannelsRouter.post('/routes', async (c) => {
   try {
     const body = await c.req.json<{
-      tenantId?: string;
       event: string;
       channelId: string;
     }>();
 
-    const { tenantId: ctxTenantId } = c.get('tenantCtx');
-    const tenantId = body.tenantId ?? ctxTenantId;
+    const { tenantId } = c.get('tenantCtx');
 
     if (!body.event || !body.channelId) {
       return c.json({ error: 'event and channelId are required' }, 400);

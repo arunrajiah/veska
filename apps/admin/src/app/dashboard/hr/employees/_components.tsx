@@ -2,31 +2,10 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, X, Upload } from 'lucide-react';
+import { Plus, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { ImportModal } from '@/components/import-modal.js';
 import { useTranslations } from 'next-intl';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
-
-function fmtCurrency(val: unknown) {
-  const n = typeof val === 'number' ? val : parseFloat(String(val ?? '0'));
-  if (isNaN(n)) return '—';
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(n);
-}
 
 export function StatusBadge({ status }: { status?: string | undefined }) {
   if (status === 'active')
@@ -50,22 +29,7 @@ export function StatusBadge({ status }: { status?: string | undefined }) {
 
 export interface EmployeeRecord {
   id: string;
-  data: {
-    firstName?: string;
-    first_name?: string;
-    lastName?: string;
-    last_name?: string;
-    email?: string;
-    phone?: string;
-    department?: string;
-    position?: string;
-    title?: string;
-    status?: string;
-    startDate?: string;
-    hire_date?: string;
-    salary?: number;
-    managerId?: string;
-  };
+  data: Record<string, unknown> & { status?: string };
   createdAt: string;
 }
 
@@ -77,183 +41,16 @@ function getField(d: EmployeeRecord['data'], ...keys: string[]): string {
   return '';
 }
 
-// ---------- Add Employee Slide-Over ----------
-function AddEmployeeSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setSaving(true);
-    setError('');
-    const fd = new FormData(e.currentTarget);
-    const body = {
-      firstName: fd.get('firstName') as string,
-      lastName: fd.get('lastName') as string,
-      email: fd.get('email') as string,
-      phone: (fd.get('phone') as string) || undefined,
-      department: (fd.get('department') as string) || undefined,
-      position: (fd.get('position') as string) || undefined,
-      startDate: (fd.get('startDate') as string) || undefined,
-      salary: fd.get('salary') ? Number(fd.get('salary')) : undefined,
-      status: 'active',
-    };
-    try {
-      const res = await fetch(`/api/veska/hr/employees`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      onSaved();
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-black/30" onClick={onClose} />
-      <div className="relative bg-white w-full max-w-lg h-full overflow-y-auto shadow-xl flex flex-col">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-          <h2 className="text-base font-semibold text-gray-900">Add Employee</h2>
-          <button
-            onClick={onClose}
-            aria-label="Close Add Employee panel"
-            className="text-gray-400 hover:text-gray-600"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">First Name *</label>
-              <input
-                name="firstName"
-                required
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Last Name *</label>
-              <input
-                name="lastName"
-                required
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Email *</label>
-            <input
-              name="email"
-              type="email"
-              required
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Phone</label>
-            <input
-              name="phone"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Department</label>
-            <input
-              name="department"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Position</label>
-            <input
-              name="position"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Start Date</label>
-            <input
-              name="startDate"
-              type="date"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Salary (USD)</label>
-            <input
-              name="salary"
-              type="number"
-              min="0"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          {error && (
-            <p role="alert" className="text-xs text-red-500">
-              {error}
-            </p>
-          )}
-          <div className="flex gap-3 pt-2">
-            <button
-              type="submit"
-              disabled={saving}
-              aria-disabled={saving}
-              className="bg-gray-900 text-white text-sm px-5 py-2 rounded-lg hover:bg-gray-700 disabled:opacity-50 transition-colors"
-            >
-              {saving ? 'Saving…' : 'Add Employee'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="border border-gray-200 text-gray-600 text-sm px-5 py-2 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// ---------- AI Enrich Row Button ----------
-export function EnrichRowButton({ employeeId }: { employeeId: string }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'done'>('idle');
-  async function handleEnrich() {
-    setState('loading');
-    try {
-      await fetch(`/api/veska/entities/Employee/${employeeId}/enrich`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify({}),
-      });
-      setState('done');
-    } catch {
-      setState('idle');
-    }
-  }
-  return (
-    <button
-      onClick={() => void handleEnrich()}
-      disabled={state !== 'idle'}
-      className="text-xs px-2 py-1 rounded border border-indigo-200 text-indigo-600 hover:bg-indigo-50 disabled:opacity-50 transition-colors"
-    >
-      {state === 'loading' ? '…' : state === 'done' ? 'Enriched' : 'AI Enrich'}
-    </button>
-  );
-}
-
 // ---------- Main Employees Table Client Component ----------
-export function EmployeesClient({ employees: initial }: { employees: EmployeeRecord[] }) {
+export function EmployeesClient({
+  employees: initial,
+  error,
+}: {
+  employees: EmployeeRecord[];
+  error: string | null;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const employees = initial;
   const t = useTranslations('hr');
@@ -264,7 +61,7 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
     (e) => e.data.status === 'onLeave' || e.data.status === 'on_leave',
   ).length;
   const thisMonth = employees.filter((e) => {
-    const d = e.data.startDate ?? e.data.hire_date ?? e.createdAt ?? '';
+    const d = getField(e.data, 'hire_date', 'startDate', 'start_date');
     if (!d) return false;
     const dt = new Date(d);
     const now = new Date();
@@ -274,7 +71,7 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
   return (
     <div className="px-8 py-8 max-w-6xl">
       {/* Stats */}
-      <div className="grid grid-cols-4 gap-4 mb-6">
+      <div className={error ? 'hidden' : 'grid grid-cols-4 gap-4 mb-6'}>
         {[
           { label: t('employees'), value: total },
           { label: 'Active', value: active },
@@ -299,12 +96,12 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
           >
             <Upload size={15} /> Import CSV
           </button>
-          <button
-            onClick={() => setShowAdd(true)}
+          <Link
+            href="/dashboard/hr/employees/new"
             className="flex items-center gap-1.5 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors"
           >
             <Plus size={15} /> {t('newEmployee')}
-          </button>
+          </Link>
         </div>
       </div>
       {showImport && (
@@ -320,13 +117,19 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
         />
       )}
 
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
       {/* Table */}
-      {employees.length === 0 ? (
+      {error ? null : employees.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm px-8 py-16 text-center">
           <p className="text-gray-400 text-sm">No employees yet.</p>
         </div>
       ) : (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+        <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50">
@@ -356,14 +159,14 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
             <tbody>
               {employees.map((emp) => {
                 const d = emp.data;
-                const firstName = getField(d, 'firstName', 'first_name');
-                const lastName = getField(d, 'lastName', 'last_name');
+                const firstName = getField(d, 'first_name', 'firstName');
+                const lastName = getField(d, 'last_name', 'lastName');
                 const name =
-                  [firstName, lastName].filter(Boolean).join(' ') || getField(d, 'name') || '—';
-                const position = getField(d, 'position', 'title', 'role') || '—';
-                const dept = getField(d, 'department') || '—';
-                const email = getField(d, 'email') || '—';
-                const startDate = getField(d, 'startDate', 'start_date', 'hire_date');
+                  [firstName, lastName].filter(Boolean).join(' ') || getField(d, 'name') || '-';
+                const position = getField(d, 'title', 'position', 'role') || '-';
+                const dept = getField(d, 'department') || '-';
+                const email = getField(d, 'email') || '-';
+                const startDate = getField(d, 'hire_date', 'startDate', 'start_date');
                 return (
                   <tr
                     key={emp.id}
@@ -388,11 +191,10 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
                       <StatusBadge status={d.status} />
                     </td>
                     <td className="px-4 py-3 text-gray-600 text-xs">
-                      {startDate ? startDate.slice(0, 10) : '—'}
+                      {startDate ? startDate.slice(0, 10) : '-'}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
-                        <EnrichRowButton employeeId={emp.id} />
                         <Link
                           href={`/dashboard/hr/employees/${emp.id}`}
                           aria-label={`View employee ${name}`}
@@ -408,13 +210,6 @@ export function EmployeesClient({ employees: initial }: { employees: EmployeeRec
             </tbody>
           </table>
         </div>
-      )}
-
-      {showAdd && (
-        <AddEmployeeSlideOver
-          onClose={() => setShowAdd(false)}
-          onSaved={() => startTransition(() => router.refresh())}
-        />
       )}
     </div>
   );

@@ -9,25 +9,16 @@ import {
   RefreshCw,
   GitCompare,
 } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const PAGE_SIZE = 50;
 
-const ACTION_OPTIONS = ['all', 'create', 'update', 'delete', 'login', 'export'] as const;
-const ENTITY_OPTIONS = [
-  'all',
-  'invoice',
-  'expense',
-  'user',
-  'settings',
-  'product',
-  'order',
-  'employee',
-  'contract',
-  'budget',
-  'vendor',
-] as const;
+// What the API records today. Anything else found in the log is added to the lists below.
+const ACTION_OPTIONS = ['update', 'approve', 'ticket.status_changed', 'ticket.reply_sent', 'tenant.created'];
+const ENTITY_OPTIONS = ['Expense', 'Invoice', 'LeaveRequest', 'PurchaseOrder', 'Ticket'];
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -40,10 +31,16 @@ interface FieldDiff {
 interface AuditEntry {
   id: string;
   actorId: string | null;
+  actorIdentityId: string | null;
+  actorName: string | null;
   actorType: string | null;
   action: string;
   entityType: string | null;
   entityId: string | null;
+  resourceType: string | null;
+  resourceId: string | null;
+  metadata: Record<string, unknown> | null;
+  aiReasoningTrace: string | null;
   before: unknown;
   after: unknown;
   diff: FieldDiff[] | unknown;
@@ -58,17 +55,6 @@ interface ApiResponse {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function getAuthHeaders(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const match = document.cookie.split('; ').find((row) => row.startsWith('veska_session='));
-  const token = match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-  return {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    'X-Veska-Tenant-Id': tenantId,
-  };
-}
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -186,14 +172,31 @@ function DiffViewer({ entry }: { entry: AuditEntry }) {
     );
   }
 
-  // Fallback: show raw JSON for before/after or diff
-  const fallbackData = entry.before ?? entry.after ?? entry.diff;
-  if (!fallbackData) return null;
+  const parts: [string, unknown][] = [
+    ['Before', entry.before],
+    ['After', entry.after],
+    ['Change', entry.diff],
+    ['Details', entry.metadata],
+    ['AI reasoning', entry.aiReasoningTrace],
+  ];
   return (
-    <pre className="text-xs font-mono text-gray-700 bg-white border border-gray-200 rounded-lg px-4 py-3 overflow-x-auto whitespace-pre-wrap break-all">
-      {diffFull(fallbackData)}
-    </pre>
+    <div className="space-y-2">
+      {parts
+        .filter(([, value]) => hasContent(value))
+        .map(([label, value]) => (
+          <div key={label}>
+            <p className="text-xs font-medium text-gray-500 mb-1">{label}</p>
+            <pre className="text-xs font-mono text-gray-700 bg-white border border-gray-200 rounded-lg px-4 py-3 overflow-x-auto whitespace-pre-wrap break-all">
+              {diffFull(value)}
+            </pre>
+          </div>
+        ))}
+    </div>
   );
+}
+
+function hasContent(value: unknown): boolean {
+  return !!value && (typeof value !== 'object' || Object.keys(value).length > 0);
 }
 
 // ─── Action badge ─────────────────────────────────────────────────────────────
@@ -244,6 +247,7 @@ export function AuditLogClient() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [offset, setOffset] = useState(0);
+  const [error, setError] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // Filters
@@ -265,14 +269,12 @@ export function AuditLogClient() {
         if (from) params.set('from', from);
         if (to) params.set('to', to);
 
-        const res = await fetch(`/api/veska/audit?${params.toString()}`, {
-          headers: getAuthHeaders(),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as ApiResponse;
+        const data = await apiFetch<ApiResponse>(`/audit?${params.toString()}`);
+        setError('');
         setEntries(data.entries ?? []);
         setTotal(data.total ?? 0);
-      } catch {
+      } catch (err) {
+        setError(errorText(err, 'Could not load the audit log.'));
         setEntries([]);
         setTotal(0);
       } finally {
@@ -306,14 +308,15 @@ export function AuditLogClient() {
 
   function exportCsv() {
     if (entries.length === 0) return;
-    const headers = ['Timestamp', 'ActorId', 'ActorType', 'Action', 'EntityType', 'EntityId', 'IP'];
+    const headers = ['Timestamp', 'Actor', 'ActorId', 'ActorType', 'Action', 'EntityType', 'EntityId', 'IP'];
     const rows = entries.map((e) => [
       absoluteTime(e.createdAt),
-      e.actorId ?? '',
+      e.actorName ?? '',
+      e.actorId ?? e.actorIdentityId ?? '',
       e.actorType ?? '',
       e.action,
-      e.entityType ?? '',
-      e.entityId ?? '',
+      e.entityType ?? e.resourceType ?? '',
+      e.entityId ?? e.resourceId ?? '',
       e.ip ?? '',
     ]);
     const csv = [headers, ...rows]
@@ -361,7 +364,7 @@ export function AuditLogClient() {
             className="flex items-center gap-1.5 text-xs text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg px-3 py-2 transition-colors disabled:opacity-50"
           >
             <Download size={13} />
-            Export CSV
+            Export this page
           </button>
         </div>
       </div>
@@ -383,7 +386,7 @@ export function AuditLogClient() {
             aria-label="Filter by action"
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
-            {ACTION_OPTIONS.map((a) => (
+            {['all', ...new Set([...ACTION_OPTIONS, ...entries.map((e) => e.action)])].map((a) => (
               <option key={a} value={a}>
                 {a === 'all' ? 'All actions' : a}
               </option>
@@ -406,7 +409,13 @@ export function AuditLogClient() {
             aria-label="Filter by entity type"
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
-            {ENTITY_OPTIONS.map((et) => (
+            {[
+              'all',
+              ...new Set([
+                ...ENTITY_OPTIONS,
+                ...entries.flatMap((e) => e.entityType ?? e.resourceType ?? []),
+              ]),
+            ].map((et) => (
               <option key={et} value={et}>
                 {et === 'all' ? 'All entities' : et}
               </option>
@@ -450,6 +459,12 @@ export function AuditLogClient() {
           />
         </div>
       </div>
+
+      {error && (
+        <p className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {error}
+        </p>
+      )}
 
       {/* Table */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
@@ -513,7 +528,9 @@ export function AuditLogClient() {
                   <td colSpan={7}>
                     <div className="flex flex-col items-center justify-center py-16 text-gray-400">
                       <ScrollText size={36} className="mb-3 opacity-40" />
-                      <p className="text-sm font-medium">No audit events yet</p>
+                      <p className="text-sm font-medium">
+                        {error ? 'Nothing to show' : 'No audit events found'}
+                      </p>
                       <p className="text-xs mt-1">
                         Events will appear here when workspace actions are taken
                       </p>
@@ -525,7 +542,14 @@ export function AuditLogClient() {
                   const expanded = expandedId === entry.id;
                   const hasDiff = isFieldDiffArray(entry.diff);
                   const diffCount = hasDiff ? (entry.diff as FieldDiff[]).length : 0;
-                  const hasDetails = hasDiff || !!entry.before || !!entry.after || !!entry.diff;
+                  const entityId = entry.entityId ?? entry.resourceId;
+                  const hasDetails = [
+                    entry.diff,
+                    entry.before,
+                    entry.after,
+                    entry.metadata,
+                    entry.aiReasoningTrace,
+                  ].some(hasContent);
                   const preview = diffPreview(entry.diff);
                   return (
                     <React.Fragment key={entry.id}>
@@ -538,9 +562,11 @@ export function AuditLogClient() {
                         </td>
 
                         {/* User */}
-                        <td className="px-4 py-3 text-xs font-mono text-gray-700">
-                          {entry.actorId ? (
-                            truncate(entry.actorId, 20)
+                        <td className="px-4 py-3 text-xs text-gray-700">
+                          {entry.actorName ? (
+                            entry.actorName
+                          ) : entry.actorId ? (
+                            <span className="font-mono">{truncate(entry.actorId, 20)}</span>
                           ) : (
                             <span className="text-gray-400 italic">
                               {entry.actorType ?? 'system'}
@@ -555,15 +581,15 @@ export function AuditLogClient() {
 
                         {/* Entity Type */}
                         <td className="px-4 py-3 text-xs text-gray-600 capitalize">
-                          {entry.entityType ?? '—'}
+                          {entry.entityType ?? entry.resourceType ?? '-'}
                         </td>
 
                         {/* Entity ID */}
                         <td className="px-4 py-3 text-xs font-mono text-gray-500">
-                          {entry.entityId ? (
-                            <span title={entry.entityId}>{truncate(entry.entityId, 12)}</span>
+                          {entityId ? (
+                            <span title={entityId}>{truncate(entityId, 12)}</span>
                           ) : (
-                            '—'
+                            '-'
                           )}
                         </td>
 
@@ -575,7 +601,7 @@ export function AuditLogClient() {
                               {diffCount} field{diffCount === 1 ? '' : 's'} changed
                             </span>
                           ) : (
-                            <span className="text-gray-300">—</span>
+                            <span className="text-gray-300">-</span>
                           )}
                         </td>
 
@@ -591,7 +617,7 @@ export function AuditLogClient() {
                               {hasDiff ? (
                                 <span className="text-gray-500">View diff</span>
                               ) : (
-                                <span className="truncate max-w-[180px]">{preview}</span>
+                                <span className="truncate max-w-[180px]">{preview || 'View details'}</span>
                               )}
                               {expanded ? (
                                 <ChevronDown size={12} className="flex-shrink-0 text-gray-400" />
@@ -600,7 +626,7 @@ export function AuditLogClient() {
                               )}
                             </button>
                           ) : (
-                            <span className="text-gray-300">—</span>
+                            <span className="text-gray-300">-</span>
                           )}
                         </td>
                       </tr>
@@ -625,7 +651,7 @@ export function AuditLogClient() {
         {!loading && total > 0 && (
           <div className="px-4 py-3 border-t border-gray-100 flex items-center justify-between bg-gray-50">
             <span className="text-xs text-gray-500">
-              Showing {from1}–{to1} of {total} entries
+              Showing {from1} to {to1} of {total} entries
             </span>
             <div className="flex items-center gap-2">
               <button

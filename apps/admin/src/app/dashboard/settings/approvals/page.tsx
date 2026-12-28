@@ -1,6 +1,8 @@
 import { apiFetch } from '@/lib/api.js';
 import Link from 'next/link';
-import { GitBranch, Plus, Pencil, Trash2 } from 'lucide-react';
+import { GitBranch, Plus } from 'lucide-react';
+import { errorText } from '../_errors.js';
+import RowActions from '../_row-actions.js';
 
 interface ApprovalStep {
   order: number;
@@ -14,19 +16,10 @@ interface ApprovalChain {
   entityType: string;
   conditionField?: string | null;
   conditionOp?: string;
-  conditionValue?: number | null;
+  conditionValue?: string | number | null;
   steps: ApprovalStep[];
   enabled: boolean;
   createdAt: string;
-}
-
-async function fetchChains(): Promise<ApprovalChain[]> {
-  try {
-    const data = await apiFetch<ApprovalChain[] | { data?: ApprovalChain[] }>('/api/v1/approval-chains', '');
-    return Array.isArray(data) ? data : (data.data ?? []);
-  } catch {
-    return [];
-  }
 }
 
 function entityTypeLabel(type: string): string {
@@ -34,6 +27,7 @@ function entityTypeLabel(type: string): string {
     expense: 'Expense',
     invoice: 'Invoice',
     purchase_order: 'Purchase Order',
+    leave_request: 'Leave Request',
   };
   return labels[type.toLowerCase()] ?? type;
 }
@@ -43,6 +37,7 @@ function entityTypeColor(type: string): string {
     expense: 'bg-orange-100 text-orange-700',
     invoice: 'bg-blue-100 text-blue-700',
     purchase_order: 'bg-purple-100 text-purple-700',
+    leave_request: 'bg-green-100 text-green-700',
   };
   return colors[type.toLowerCase()] ?? 'bg-gray-100 text-gray-700';
 }
@@ -52,7 +47,7 @@ function conditionDescription(chain: ApprovalChain): string {
     return 'Always triggers';
   }
   if (chain.conditionOp === 'gt' && chain.conditionField === 'amount') {
-    return `When amount > ${chain.conditionValue?.toLocaleString() ?? '—'}`;
+    return `When amount > ${Number(chain.conditionValue ?? 0).toLocaleString()}`;
   }
   return `${chain.conditionField} ${chain.conditionOp} ${chain.conditionValue}`;
 }
@@ -64,7 +59,13 @@ function stepsDescription(steps: ApprovalStep[]): string {
 }
 
 export default async function ApprovalsSettingsPage() {
-  const chains = await fetchChains();
+  let chains: ApprovalChain[] = [];
+  let error = '';
+  try {
+    chains = (await apiFetch<{ chains: ApprovalChain[] }>('/api/v1/approval-chains', '')).chains;
+  } catch (err) {
+    error = errorText(err, 'Could not load approval chains.');
+  }
 
   return (
     <div className="p-8">
@@ -88,8 +89,14 @@ export default async function ApprovalsSettingsPage() {
         </Link>
       </div>
 
+      {error && (
+        <p className="mb-6 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
       {/* Chains list */}
-      {chains.length === 0 ? (
+      {error ? null : chains.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 text-gray-400 bg-white rounded-xl border border-gray-200">
           <GitBranch size={40} className="mb-3 text-gray-300" />
           <p className="text-base font-medium text-gray-600 mb-1">No approval chains yet</p>
@@ -145,18 +152,8 @@ export default async function ApprovalsSettingsPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <Link
-                    href={`/dashboard/settings/approvals/${chain.id}/edit` as any}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
-                  >
-                    <Pencil size={13} />
-                    Edit
-                  </Link>
-                  <button className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border border-red-100 text-red-500 hover:bg-red-50 transition-colors">
-                    <Trash2 size={13} />
-                    Delete
-                  </button>
+                <div className="flex-shrink-0">
+                  <RowActions path={`/approval-chains/${chain.id}`} enabled={chain.enabled} />
                 </div>
               </div>
             </div>

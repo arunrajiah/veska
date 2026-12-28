@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
-import { DAY, ISSUED, TOTAL } from '../lib/invoice-sql.js';
+import { DAY, ISSUED, TOTAL, usdConverter } from '../lib/invoice-sql.js';
+import { getExchangeRates } from '../services/exchange-rates.service.js';
 import { handleRouteError } from '../lib/api-error.js';
 
 export const budgetsRouter = new Hono<{ Variables: TenantContext }>();
@@ -19,14 +20,14 @@ function budgetDateRange(
   month: number | null,
 ): { startDate: string; endDate: string } {
   if (period === 'monthly' && month != null) {
-    const start = new Date(fiscalYear, month - 1, 1);
-    const end = new Date(fiscalYear, month, 0); // last day of month
+    const start = new Date(Date.UTC(fiscalYear, month - 1, 1));
+    const end = new Date(Date.UTC(fiscalYear, month, 0)); // last day of month
     return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
   }
   if (period === 'quarterly' && quarter != null) {
     const startMonth = (quarter - 1) * 3; // 0-indexed
-    const start = new Date(fiscalYear, startMonth, 1);
-    const end = new Date(fiscalYear, startMonth + 3, 0);
+    const start = new Date(Date.UTC(fiscalYear, startMonth, 1));
+    const end = new Date(Date.UTC(fiscalYear, startMonth + 3, 0));
     return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
   }
   // annual (default)
@@ -36,11 +37,14 @@ function budgetDateRange(
   };
 }
 
-function formatUptime(s: number): string {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return `${h}h ${m}m`;
+/** Amounts are recorded in many currencies; a budget is compared in its own. */
+async function totalIn(currency: string) {
+  const usd = await usdConverter();
+  const rate = (await getExchangeRates())[currency] ?? 1;
+  return sql`(${usd(TOTAL)} * ${rate}::numeric)`;
 }
+
+const EXPENSE_CATEGORIES = new Set(['travel', 'meals', 'equipment', 'software', 'office', 'other']);
 
 // ── Budget summary (must be before /:id) ─────────────────────
 
@@ -271,9 +275,9 @@ const updateStatusSchema = z.object({
 
 budgetsRouter.put('/:id/status', zValidator('json', updateStatusSchema), async (c) => {
   try {
-    const { tenantId } = c.get('tenantCtx');
+    const { tenantId, identityId } = c.get('tenantCtx');
     const id = c.req.param('id');
-    const { status, approvedBy } = c.req.valid('json');
+    const { status, approvedBy = identityId } = c.req.valid('json');
 
     const check = await sharedDb.execute(sql`
       SELECT id FROM "budgets" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
@@ -449,7 +453,9 @@ budgetsRouter.get('/:id/actuals', async (c) => {
       period: string;
       quarter: number | null;
       month: number | null;
+      currency?: string;
     };
+    const amount = await totalIn(budget.currency ?? 'USD');
 
     const { startDate, endDate } = budgetDateRange(
       budget.fiscalYear,
@@ -477,11 +483,19 @@ budgetsRouter.get('/:id/actuals', async (c) => {
         let actualAmount = 0;
 
         if (item.entityType) {
+          // A line named after an expense category counts that category, so two lines do not count the same expense.
+          const category = item.category.trim().toLowerCase();
+          const ofCategory =
+            item.entityType === 'Expense' && EXPENSE_CATEGORIES.has(category)
+              ? sql`AND data->>'category' = ${category}`
+              : sql``;
           const actualsResult = await sharedDb.execute(sql`
-            SELECT COALESCE(SUM(${TOTAL}), 0) AS total
+            SELECT ROUND(COALESCE(SUM(${amount}), 0), 2) AS total
             FROM "entityRecords"
             WHERE "tenantId" = ${tenantId}
               AND "entityType" = ${item.entityType}
+              ${ofCategory}
+              AND COALESCE(data->>'status', '') NOT IN ('rejected', 'cancelled')
               AND ("entityType" <> 'Invoice' OR ${ISSUED})
               AND ${DAY} >= ${startDate}::date
               AND ${DAY} <= ${endDate}::date
@@ -542,7 +556,8 @@ budgetsRouter.get('/:id/cashflow', async (c) => {
     `);
     if (!budgetResult.rows[0]) return c.json({ error: 'Not found' }, 404);
 
-    const budget = budgetResult.rows[0] as { fiscalYear: number };
+    const budget = budgetResult.rows[0] as { fiscalYear: number; currency?: string };
+    const amount = await totalIn(budget.currency ?? 'USD');
     const fy = budget.fiscalYear;
     const now = new Date();
     const currentMonth = now.getFullYear() === fy ? now.getMonth() + 1 : (now.getFullYear() > fy ? 12 : 0);
@@ -551,7 +566,7 @@ budgetsRouter.get('/:id/cashflow', async (c) => {
     const inflowResult = await sharedDb.execute(sql`
       SELECT
         EXTRACT(MONTH FROM ${DAY})::int AS month,
-        COALESCE(SUM(${TOTAL}), 0) AS total
+        ROUND(COALESCE(SUM(${amount}), 0), 2) AS total
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Invoice'
@@ -565,10 +580,11 @@ budgetsRouter.get('/:id/cashflow', async (c) => {
     const outflowResult = await sharedDb.execute(sql`
       SELECT
         EXTRACT(MONTH FROM ${DAY})::int AS month,
-        COALESCE(SUM(${TOTAL}), 0) AS total
+        ROUND(COALESCE(SUM(${amount}), 0), 2) AS total
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "entityType" = 'Expense'
+        AND COALESCE(data->>'status', '') NOT IN ('rejected', 'cancelled')
         AND EXTRACT(YEAR FROM ${DAY}) = ${fy}
         AND "deletedAt" IS NULL
       GROUP BY 1

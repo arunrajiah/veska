@@ -8,6 +8,9 @@ import type { TenantContext } from '../middleware/tenant-context.js';
 
 export const notificationsRouter = new Hono<{ Variables: TenantContext }>();
 
+// Notifications without a userId are addressed to the whole workspace, so everyone sees them.
+// "read" is the older flag that some screens still look at; keep it in step with "isRead".
+
 // ── GET /notifications/unread-count (static — before /:id) ───
 
 notificationsRouter.get('/unread-count', async (c) => {
@@ -20,7 +23,7 @@ notificationsRouter.get('/unread-count', async (c) => {
       SELECT COUNT(*) AS cnt
       FROM "notifications"
       WHERE "tenantId" = ${tenantId}
-        AND "userId" = ${userId}
+        AND ("userId" = ${userId} OR "userId" IS NULL)
         AND "isRead" = false
     `);
 
@@ -41,9 +44,9 @@ notificationsRouter.post('/read-all', async (c) => {
 
     await sharedDb.execute(sql`
       UPDATE "notifications"
-      SET "isRead" = true, "readAt" = now()
+      SET "isRead" = true, "read" = true, "readAt" = now()
       WHERE "tenantId" = ${tenantId}
-        AND "userId" = ${userId}
+        AND ("userId" = ${userId} OR "userId" IS NULL)
         AND "isRead" = false
     `);
 
@@ -68,7 +71,7 @@ notificationsRouter.get('/', async (c) => {
       SELECT *
       FROM "notifications"
       WHERE "tenantId" = ${tenantId}
-        AND "userId" = ${userId}
+        AND ("userId" = ${userId} OR "userId" IS NULL)
         ${unreadOnly ? sql`AND "isRead" = false` : sql``}
       ORDER BY "createdAt" DESC
       LIMIT ${limit}
@@ -134,7 +137,7 @@ notificationsRouter.post('/:id/read', async (c) => {
 
     const result = await sharedDb.execute(sql`
       UPDATE "notifications"
-      SET "isRead" = true, "readAt" = now()
+      SET "isRead" = true, "read" = true, "readAt" = now()
       WHERE id = ${id}
         AND "tenantId" = ${tenantId}
       RETURNING *

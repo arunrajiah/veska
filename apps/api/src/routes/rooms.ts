@@ -52,7 +52,7 @@ roomsRouter.get('/summary', async (c) => {
       `),
       sharedDb.execute(sql`
         SELECT
-          COUNT(*) AS "bookingsLast7Days"
+          COALESCE(SUM(EXTRACT(EPOCH FROM ("endAt" - "startAt")) / 3600), 0) AS "bookedHours"
         FROM "roomBookings"
         WHERE "tenantId" = ${tenantId}
           AND status = 'confirmed'
@@ -75,11 +75,11 @@ roomsRouter.get('/summary', async (c) => {
 
     const totals = (totalRows as unknown as Record<string, unknown>[])[0] ?? {};
     const totalRooms = Number(totals['total'] ?? 0);
-    const bookingsLast7 = Number((utilizationRows as unknown as Record<string, unknown>[])[0]?.['bookingsLast7Days'] ?? 0);
+    const bookedHours = Number((utilizationRows as unknown as Record<string, unknown>[])[0]?.['bookedHours'] ?? 0);
 
-    // Theoretical max: rooms * (12 hours/day * 2 slots/hour * 7 days)
-    const theoreticalMax = totalRooms * 12 * 2 * 7;
-    const utilizationRate = theoreticalMax > 0 ? Math.round((bookingsLast7 / theoreticalMax) * 1000) / 10 : 0;
+    // Booked hours against 12 bookable hours a day for 7 days
+    const bookableHours = totalRooms * 12 * 7;
+    const utilizationRate = bookableHours > 0 ? Math.min(100, Math.round((bookedHours / bookableHours) * 1000) / 10) : 0;
 
     return c.json({
       total: totalRooms,
@@ -91,6 +91,26 @@ roomsRouter.get('/summary', async (c) => {
     });
   } catch (err) {
     return handleRouteError(c, err, 'GET /rooms/summary');
+  }
+});
+
+// GET /rooms/bookings?from=<ISO>&to=<ISO> — confirmed bookings of every room that overlap the range
+roomsRouter.get('/bookings', async (c) => {
+  const { tenantId } = c.get('tenantCtx');
+  const { from, to } = c.req.query();
+  if ([from, to].some((v) => v && Number.isNaN(Date.parse(v)))) return c.json({ error: 'from and to must be dates' }, 400);
+  try {
+    const rows = await sharedDb.execute(sql`
+      SELECT * FROM "roomBookings"
+      WHERE "tenantId" = ${tenantId}
+        AND status = 'confirmed'
+        AND (${from ? sql`"endAt" > ${from}::timestamptz` : sql`TRUE`})
+        AND (${to ? sql`"startAt" < ${to}::timestamptz` : sql`TRUE`})
+      ORDER BY "startAt" ASC
+    `);
+    return c.json(rows);
+  } catch (err) {
+    return handleRouteError(c, err, 'GET /rooms/bookings');
   }
 });
 
@@ -299,6 +319,10 @@ roomsRouter.post('/:id/bookings', zValidator('json', BookingCreateSchema), async
     const { tenantId } = c.get('tenantCtx');
     const { id } = c.req.param();
     const body = c.req.valid('json');
+
+    if (!(Date.parse(body.endAt) > Date.parse(body.startAt))) {
+      return c.json({ error: 'The end time must be after the start time' }, 400);
+    }
 
     const roomCheck = await sharedDb.execute(sql`
       SELECT id FROM "rooms" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1

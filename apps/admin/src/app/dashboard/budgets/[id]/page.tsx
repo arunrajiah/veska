@@ -1,41 +1,9 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
-import { DeleteButton } from './delete-button.js';
-import { BudgetDetailClient } from './_components.js';
-
-interface Budget {
-  id: string;
-  name?: string;
-  description?: string;
-  fiscalYear?: number;
-  period?: string;
-  quarter?: number;
-  month?: number;
-  currency?: string;
-  status?: string;
-  createdAt: string;
-  updatedAt?: string;
-  // legacy flat data shape
-  entityType?: string;
-  data?: Record<string, unknown>;
-}
-
-function fmt(amount: number, currency = 'USD') {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
-}
-
-function periodLabel(b: Budget): string {
-  const period = b.period ?? (b.data?.['period'] as string) ?? '';
-  const year = b.fiscalYear ?? (b.data?.['year'] as number) ?? '';
-  const quarter = b.quarter ?? (b.data?.['quarter'] as number);
-  const month = b.month ?? (b.data?.['month'] as number);
-  if (period === 'monthly' && month) {
-    const d = new Date(Number(year), month - 1);
-    return `${d.toLocaleString('en-US', { month: 'long' })} ${year}`;
-  }
-  if (period === 'quarterly' && quarter) return `Q${quarter} ${year}`;
-  return `${period} ${year}`.trim();
-}
+import { notFound } from 'next/navigation';
+import { serverFetch } from '@/lib/api';
+import { errorOf, periodLabel, type Budget } from '../_shared';
+import { DeleteButton } from './delete-button';
+import { BudgetDetailClient, StatusButtons } from './_components';
 
 function StatusBadge({ status }: { status?: string }) {
   const map: Record<string, string> = {
@@ -56,34 +24,12 @@ function StatusBadge({ status }: { status?: string }) {
 
 export default async function BudgetDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
 
-  let budget: Budget | null = null;
-
-  try {
-    budget = await apiFetch<Budget>(`/api/v1/budgets/${id}`, tenantId);
-  } catch {
-    budget = null;
-  }
-
-  if (!budget) {
-    return (
-      <div className="px-8 py-8 max-w-3xl">
-        <p className="text-gray-500 text-sm">Budget not found.</p>
-        <Link
-          href="/dashboard/budgets"
-          className="mt-4 inline-block text-sm text-gray-600 hover:text-gray-900"
-        >
-          ← Back to budgets
-        </Link>
-      </div>
-    );
-  }
-
-  const name = budget.name ?? (budget.data?.['name'] as string) ?? 'Budget';
-  const currency = budget.currency ?? (budget.data?.['currency'] as string) ?? 'USD';
-  const status = budget.status ?? (budget.data?.['status'] as string) ?? 'draft';
-  const description = budget.description ?? (budget.data?.['notes'] as string);
+  const res = await serverFetch(`/budgets/${encodeURIComponent(id)}`);
+  if (res.status === 404) notFound();
+  if (!res.ok) throw new Error(await errorOf(res));
+  const budget = (await res.json()) as Budget;
+  const { name, currency, status, description } = budget;
 
   return (
     <div className="px-8 py-8 max-w-5xl">
@@ -106,7 +52,10 @@ export default async function BudgetDetailPage({ params }: { params: Promise<{ i
           </div>
           {description && <p className="text-sm text-gray-400 mt-1">{description}</p>}
         </div>
-        <DeleteButton budgetId={id} tenantId={tenantId} />
+        <div className="flex items-start gap-2">
+          <StatusButtons budgetId={id} status={status} />
+          <DeleteButton budgetId={id} />
+        </div>
       </div>
 
       {/* Detail card */}
@@ -131,9 +80,7 @@ export default async function BudgetDetailPage({ params }: { params: Promise<{ i
           ].map(({ label, value }) => (
             <div key={label} className="px-5 py-3 flex items-center gap-4">
               <dt className="text-xs text-gray-500 w-28 shrink-0">{label}</dt>
-              <dd className="text-sm text-gray-900">
-                {value || <span className="text-gray-300">—</span>}
-              </dd>
+              <dd className="text-sm text-gray-900">{value || '-'}</dd>
             </div>
           ))}
         </dl>

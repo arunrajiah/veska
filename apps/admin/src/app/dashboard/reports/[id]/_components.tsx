@@ -1,43 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Play, Plus, Trash2, Calendar, Mail, Clock } from 'lucide-react';
-
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
-
-interface ReportConfig {
-  metrics?: Array<{ field: string; aggregation: string; label: string }>;
-  filters?: Array<{ field: string; operator: string; value: string }>;
-  groupBy?: string;
-  dateRange?: { field: string; from: string; to: string };
-}
-
-interface Report {
-  id: string;
-  name: string;
-  entityType: string;
-  description?: string;
-  createdAt?: string;
-  config?: ReportConfig;
-}
-
-interface RunResult {
-  rows: Record<string, unknown>[];
-  summary?: Record<string, unknown>;
-}
-
-interface Schedule {
-  id: string;
-  cron: string;
-  recipients: string[];
-  createdAt?: string;
-}
+import { Play } from 'lucide-react';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, type RunResult, type SavedReport } from '../_shared';
 
 // ──────────────────────────────────────────────
 // Run Results
@@ -96,7 +62,7 @@ function RunResultsPanel({ results }: { results: RunResult }) {
                       className="px-4 py-2.5 text-gray-700 whitespace-nowrap font-mono text-xs"
                     >
                       {row[col] === null || row[col] === undefined ? (
-                        <span className="text-gray-300">—</span>
+                        <span className="text-gray-300">-</span>
                       ) : (
                         String(row[col])
                       )}
@@ -115,38 +81,19 @@ function RunResultsPanel({ results }: { results: RunResult }) {
 // ──────────────────────────────────────────────
 // Report Detail Client
 // ──────────────────────────────────────────────
-interface ReportDetailClientProps {
-  report: Report;
-  initialSchedules?: Schedule[];
-}
-
-export function ReportDetailClient({ report, initialSchedules = [] }: ReportDetailClientProps) {
+export function ReportDetailClient({ report }: { report: SavedReport }) {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState('');
   const [runResults, setRunResults] = useState<RunResult | null>(null);
-
-  // Schedules
-  const [schedules, setSchedules] = useState<Schedule[]>(initialSchedules);
-  const [showScheduleForm, setShowScheduleForm] = useState(false);
-  const [cron, setCron] = useState('0 9 * * 1');
-  const [recipients, setRecipients] = useState('');
-  const [scheduleError, setScheduleError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function handleRun() {
     setRunning(true);
     setRunError('');
     setRunResults(null);
     try {
-      const res = await fetch(`/api/veska/reports/${report.id}/run`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({}),
-      });
+      const res = await apiRequest(`/reports/saved/${report.id}/run`, { method: 'POST' });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setRunError(d.error ?? 'Run failed');
+        setRunError(await errorOf(res));
         return;
       }
       const data = (await res.json()) as RunResult;
@@ -155,57 +102,6 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
       setRunError('Failed to run report');
     } finally {
       setRunning(false);
-    }
-  }
-
-  async function handleAddSchedule(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setScheduleError('');
-    try {
-      const recipientList = recipients
-        .split(',')
-        .map((r) => r.trim())
-        .filter(Boolean);
-      if (recipientList.length === 0) {
-        setScheduleError('At least one recipient email is required');
-        return;
-      }
-      const res = await fetch(`/api/veska/reports/${report.id}/schedules`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({ cron, recipients: recipientList }),
-      });
-      if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setScheduleError(d.error ?? 'Failed to add schedule');
-        return;
-      }
-      const created = (await res.json()) as Schedule;
-      setSchedules((prev) => [...prev, created]);
-      setShowScheduleForm(false);
-      setCron('0 9 * * 1');
-      setRecipients('');
-    } catch {
-      setScheduleError('Failed to add schedule');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleDeleteSchedule(scheduleId: string) {
-    if (!confirm('Delete this schedule?')) return;
-    setDeletingId(scheduleId);
-    try {
-      await fetch(`/api/veska/reports/${report.id}/schedules/${scheduleId}`, {
-        method: 'DELETE',
-        headers: tenantHeaders(),
-      });
-      setSchedules((prev) => prev.filter((s) => s.id !== scheduleId));
-    } catch {
-      // ignore
-    } finally {
-      setDeletingId(null);
     }
   }
 
@@ -236,7 +132,7 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
           <div>
             <p className="text-xs text-gray-500 mb-1">Entity type</p>
             <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
-              {report.entityType}
+              {report.config.entityType}
             </span>
           </div>
           {report.createdAt && (
@@ -261,12 +157,19 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
             <div>
               <p className="text-xs text-gray-500 mb-1">Date range</p>
               <p className="text-gray-700 text-xs font-mono">
-                {config.dateRange.field}: {config.dateRange.from || '—'} →{' '}
-                {config.dateRange.to || '—'}
+                {config.dateRange.field}: {config.dateRange.from || 'any'} to{' '}
+                {config.dateRange.to || 'any'}
               </p>
             </div>
           )}
         </div>
+
+        {config.fields && config.fields.length > 0 && !config.groupBy && (
+          <div className="mt-4">
+            <p className="text-xs text-gray-500 mb-2">Fields</p>
+            <p className="text-gray-700 font-mono text-xs">{config.fields.join(', ')}</p>
+          </div>
+        )}
 
         {config?.metrics && config.metrics.length > 0 && (
           <div className="mt-4">
@@ -315,116 +218,6 @@ export function ReportDetailClient({ report, initialSchedules = [] }: ReportDeta
           <RunResultsPanel results={runResults} />
         </div>
       )}
-
-      {/* Schedules */}
-      <div className="bg-white border border-gray-200 rounded-xl p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Calendar size={16} className="text-gray-400" />
-            <h2 className="text-sm font-semibold text-gray-900">Schedules</h2>
-          </div>
-          <button
-            onClick={() => setShowScheduleForm(!showScheduleForm)}
-            className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 font-medium transition-colors"
-          >
-            <Plus size={13} /> Add schedule
-          </button>
-        </div>
-
-        {showScheduleForm && (
-          <form
-            onSubmit={(e) => void handleAddSchedule(e)}
-            className="mb-4 bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3"
-          >
-            <h3 className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
-              New schedule
-            </h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">
-                  <Clock size={11} className="inline mr-1" />
-                  Cron expression
-                </label>
-                <input
-                  type="text"
-                  value={cron}
-                  onChange={(e) => setCron(e.target.value)}
-                  placeholder="0 9 * * 1"
-                  required
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-gray-900"
-                />
-                <p className="text-xs text-gray-400 mt-1">e.g. 0 9 * * 1 = every Monday at 9am</p>
-              </div>
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">
-                  <Mail size={11} className="inline mr-1" />
-                  Recipient emails
-                </label>
-                <input
-                  type="text"
-                  value={recipients}
-                  onChange={(e) => setRecipients(e.target.value)}
-                  placeholder="alice@co.com, bob@co.com"
-                  required
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
-                />
-                <p className="text-xs text-gray-400 mt-1">Comma-separated email addresses</p>
-              </div>
-            </div>
-            {scheduleError && <p className="text-xs text-red-500">{scheduleError}</p>}
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-4 py-2 rounded-lg bg-gray-900 text-white text-xs font-medium hover:bg-gray-700 transition-colors disabled:opacity-50"
-              >
-                {saving ? 'Adding…' : 'Add schedule'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowScheduleForm(false)}
-                className="px-4 py-2 rounded-lg border border-gray-200 text-xs text-gray-600 hover:bg-gray-50 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
-        {schedules.length === 0 ? (
-          <p className="text-sm text-gray-400 text-center py-4">No schedules configured.</p>
-        ) : (
-          <div className="space-y-2">
-            {schedules.map((s) => (
-              <div
-                key={s.id}
-                className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg"
-              >
-                <div className="flex items-center gap-4">
-                  <span className="font-mono text-xs text-gray-700 bg-white border border-gray-200 px-2 py-1 rounded">
-                    {s.cron}
-                  </span>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {s.recipients.map((r) => (
-                      <span key={r} className="flex items-center gap-1 text-xs text-gray-600">
-                        <Mail size={11} className="text-gray-400" />
-                        {r}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <button
-                  onClick={() => void handleDeleteSchedule(s.id)}
-                  disabled={deletingId === s.id}
-                  className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

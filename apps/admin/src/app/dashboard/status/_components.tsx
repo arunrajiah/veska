@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { LocalTime } from '@/components/local-time';
 import { CheckCircle2, AlertCircle, XCircle, Activity } from 'lucide-react';
 import type { HealthData, MetricsData } from './page.js';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -13,15 +13,15 @@ function overallStatus(health: HealthData): 'operational' | 'degraded' | 'disrup
   const s = (health.status ?? '').toLowerCase();
   if (s === 'ok' || s === 'healthy' || s === 'up') return 'operational';
   if (s === 'degraded' || s === 'partial') return 'degraded';
-  if (s === 'error' || s === 'down' || s === 'unknown') return 'disruption';
+  if (s === 'error' || s === 'down' || s === 'unknown' || s === 'unhealthy') return 'disruption';
 
   // infer from services
   const svcs = health.services ?? {};
   const statuses = Object.values(svcs).map((v) => (v?.status ?? '').toLowerCase());
-  if (statuses.every((s) => s === 'ok' || s === 'up' || s === 'healthy')) return 'operational';
+  if (statuses.length > 0 && statuses.every((s) => s === 'ok' || s === 'up' || s === 'healthy')) return 'operational';
   if (statuses.some((s) => s === 'error' || s === 'down')) return 'disruption';
   if (statuses.some((s) => s === 'degraded')) return 'degraded';
-  return 'operational';
+  return 'disruption';
 }
 
 function serviceStatus(svc?: { status: string; latencyMs?: number }) {
@@ -73,7 +73,7 @@ function OverallBanner({ health }: { health: HealthData }) {
       </div>
       {health.timestamp && (
         <p className="ml-auto text-xs text-gray-400">
-          Last checked: {new Date(health.timestamp).toLocaleTimeString()}
+          Last checked: <LocalTime value={health.timestamp} />
         </p>
       )}
     </div>
@@ -83,8 +83,10 @@ function OverallBanner({ health }: { health: HealthData }) {
 function ServiceCard({
   name,
   svc,
+  detail,
 }: {
   name: string;
+  detail?: string | undefined;
   svc?: { status: string; latencyMs?: number } | undefined;
 }) {
   const { ok, label, latency } = serviceStatus(svc);
@@ -97,8 +99,9 @@ function ServiceCard({
         />
       </div>
       <p className={`text-lg font-semibold ${ok ? 'text-green-700' : 'text-red-600'}`}>{label}</p>
-      {latency != null && <p className="text-xs text-gray-400 mt-0.5">{latency} ms latency</p>}
-      {latency == null && <p className="text-xs text-gray-400 mt-0.5">Latency unavailable</p>}
+      <p className="text-xs text-gray-400 mt-0.5">
+        {detail ?? (latency != null ? `${latency} ms latency` : 'Latency unavailable')}
+      </p>
     </div>
   );
 }
@@ -109,13 +112,13 @@ function EntityMetricsTable({ entities }: { entities: Record<string, number> }) 
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-6">
       <div className="px-5 py-3 border-b border-gray-100 bg-gray-50">
         <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
-          Entity Metrics
+          Records by type
         </h2>
       </div>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-100">
-            <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Entity Type</th>
+            <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Record type</th>
             <th className="text-right px-4 py-3 text-xs font-medium text-gray-500">Count</th>
             <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 w-40">
               Distribution
@@ -155,41 +158,20 @@ function EntityMetricsTable({ entities }: { entities: Record<string, number> }) 
 // ---------------------------------------------------------------------------
 // Main Client Component
 // ---------------------------------------------------------------------------
-export function StatusClient({
-  initialHealth,
-  initialMetrics,
-}: {
-  initialHealth: HealthData;
-  initialMetrics: MetricsData;
-}) {
-  const [health, setHealth] = useState(initialHealth);
-  const [metrics, setMetrics] = useState(initialMetrics);
-  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+export function StatusClient({ health, metrics }: { health: HealthData; metrics: MetricsData | null }) {
+  const router = useRouter();
+  const [refreshing, startTransition] = useTransition();
 
-  const refresh = async () => {
-    try {
-      const [h, m] = await Promise.all([
-        fetch(`${API_BASE}/health`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})),
-        fetch(`${API_BASE}/metrics`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})),
-      ]);
-      setHealth(h as HealthData);
-      setMetrics(m as MetricsData);
-      setLastRefresh(new Date());
-    } catch {
-      // silently keep current data
-    }
-  };
-
+  // The health endpoints are read on the server; refreshing the page data re-runs both checks.
   useEffect(() => {
-    const id = setInterval(() => {
-      void refresh();
-    }, 30_000);
+    const id = setInterval(() => startTransition(() => router.refresh()), 30_000);
     return () => clearInterval(id);
-  }, []);
+  }, [router]);
 
   const svcs = health.services ?? {};
-  const entities = metrics.entities ?? {};
-  const activity = metrics.activity ?? {};
+  const entities = metrics?.entities ?? {};
+  const activity = metrics?.activity ?? {};
+  const uptime = metrics?.uptime?.human;
   const hasEntities = Object.keys(entities).length > 0;
 
   return (
@@ -201,13 +183,14 @@ export function StatusClient({
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2 text-xs text-gray-400">
           <Activity size={13} className="text-green-500 animate-pulse" />
-          Auto-refreshes every 30 seconds · Last: {lastRefresh.toLocaleTimeString()}
+          Refreshes every 30 seconds
         </div>
         <button
-          onClick={() => void refresh()}
+          onClick={() => startTransition(() => router.refresh())}
+          disabled={refreshing}
           className="text-xs text-gray-500 hover:text-gray-900 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors"
         >
-          Refresh now
+          {refreshing ? 'Refreshing…' : 'Refresh now'}
         </button>
       </div>
 
@@ -215,21 +198,22 @@ export function StatusClient({
       <div className="grid grid-cols-3 gap-4 mb-6">
         <ServiceCard name="Database" svc={svcs.database} />
         <ServiceCard name="Redis" svc={svcs.redis} />
-        <ServiceCard name="API" svc={svcs.api ?? { status: health.status ?? 'ok' }} />
+        <ServiceCard name="API" svc={svcs.api}
+          detail={uptime ? `Running for ${uptime}` : undefined} />
       </div>
 
       {/* Tenant & Uptime */}
       <div className="grid grid-cols-2 gap-4 mb-6">
-        {health.tenantCount != null && (
+        {metrics?.tenants != null && (
           <div className="bg-white border border-gray-200 rounded-xl px-5 py-4">
-            <p className="text-xs text-gray-500 mb-1">Tenants</p>
-            <p className="text-2xl font-semibold text-gray-900">{health.tenantCount}</p>
+            <p className="text-xs text-gray-500 mb-1">Workspaces with records</p>
+            <p className="text-2xl font-semibold text-gray-900">{metrics.tenants}</p>
           </div>
         )}
-        {health.uptime && (
+        {uptime && (
           <div className="bg-white border border-gray-200 rounded-xl px-5 py-4">
             <p className="text-xs text-gray-500 mb-1">Uptime</p>
-            <p className="text-2xl font-semibold text-gray-900">{health.uptime}</p>
+            <p className="text-2xl font-semibold text-gray-900">{uptime}</p>
           </div>
         )}
       </div>
@@ -238,7 +222,7 @@ export function StatusClient({
       {(activity.last24h != null || activity.last7d != null || activity.last30d != null) && (
         <div className="mb-6">
           <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-            Activity — Entity Creation
+            Records created
           </h2>
           <div className="grid grid-cols-3 gap-4">
             {[
@@ -250,7 +234,7 @@ export function StatusClient({
                 <div key={label} className="bg-white border border-gray-200 rounded-xl px-5 py-4">
                   <p className="text-xs text-gray-500 mb-1">{label}</p>
                   <p className="text-2xl font-semibold text-gray-900">{value.toLocaleString()}</p>
-                  <p className="text-xs text-gray-400 mt-0.5">entities created</p>
+                  <p className="text-xs text-gray-400 mt-0.5">records created</p>
                 </div>
               ) : null,
             )}
@@ -263,7 +247,7 @@ export function StatusClient({
 
       {!hasEntities && (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-12 text-center">
-          <p className="text-sm text-gray-400">No metrics data available.</p>
+          <p className="text-sm text-gray-400">{metrics ? 'No records yet.' : 'Could not load the metrics.'}</p>
         </div>
       )}
     </div>

@@ -2,26 +2,24 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { callApi, messageOf } from '../../service-desk/_api';
+import { EmployeeField, type EmployeeOption, type EmployeeValue } from '../../hr/_fields';
 
-interface TimeFormProps {
-  tenantId: string;
-}
-
-export function TimeForm({ tenantId }: TimeFormProps) {
+export function TimeForm({ employees }: { employees: EmployeeOption[] }) {
   const router = useRouter();
   const [saving, setSaving] = useState<'draft' | 'submitted' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('en-CA');
 
   const [form, setForm] = useState({
-    employee_name: '',
     date: today,
     hours: '',
     project_name: '',
     description: '',
     billable: true,
   });
+  const [employee, setEmployee] = useState<EmployeeValue>({ employee_name: '' });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
@@ -34,7 +32,7 @@ export function TimeForm({ tenantId }: TimeFormProps) {
   };
 
   const handleSubmit = async (status: 'draft' | 'submitted') => {
-    if (!form.employee_name.trim()) {
+    if (!employee.employee_name.trim()) {
       setError('Employee name is required.');
       return;
     }
@@ -52,32 +50,20 @@ export function TimeForm({ tenantId }: TimeFormProps) {
     setError(null);
 
     try {
-      const res = await fetch(`/api/veska/time/entries`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': tenantId,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({
-          employee_name: form.employee_name,
-          date: form.date,
-          hours,
-          project_name: form.project_name || undefined,
-          description: form.description || undefined,
-          billable: form.billable,
-          status,
-        }),
+      await callApi('/time/entries', 'POST', {
+        ...employee,
+        date: form.date,
+        hours,
+        project_name: form.project_name || undefined,
+        description: form.description || undefined,
+        billable: form.billable,
+        status,
       });
 
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Failed to log time: ${text}`);
-      }
-
       router.push('/dashboard/time/entries');
+      router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      setError(messageOf(err));
     } finally {
       setSaving(null);
     }
@@ -101,15 +87,7 @@ export function TimeForm({ tenantId }: TimeFormProps) {
             Employee name <span className="text-red-400">*</span>
           </label>
           <div className="col-span-2">
-            <input
-              id="employee_name"
-              name="employee_name"
-              type="text"
-              value={form.employee_name}
-              onChange={handleChange}
-              placeholder="Jane Smith"
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400"
-            />
+            <EmployeeField employees={employees} value={employee} onChange={setEmployee} required />
           </div>
         </div>
 

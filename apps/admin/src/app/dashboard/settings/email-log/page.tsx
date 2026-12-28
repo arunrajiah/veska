@@ -3,19 +3,18 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, RefreshCw, Mail, AlertCircle } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
 interface EmailLogEntry {
   id: string;
   toEmail: string;
   subject: string;
-  jobName?: string;
+  jobName?: string | null;
   status: 'sent' | 'failed' | 'skipped' | 'pending';
-  sentAt?: string;
-  errorMessage?: string;
-}
-
-interface ApiResponse {
-  data?: EmailLogEntry[];
+  sentAt?: string | null;
+  createdAt: string;
+  errorMessage?: string | null;
 }
 
 function StatusBadge({ status }: { status: EmailLogEntry['status'] }) {
@@ -35,7 +34,7 @@ function StatusBadge({ status }: { status: EmailLogEntry['status'] }) {
 }
 
 function fmtDate(d?: string) {
-  if (!d) return '—';
+  if (!d) return '-';
   try {
     return new Date(d).toLocaleString();
   } catch {
@@ -53,25 +52,9 @@ export default function EmailLogPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/veska/tenant-settings/email-log?limit=50`, {
-        headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-      });
-      if (!res.ok) {
-        if (res.status === 404) {
-          setEntries([]);
-          setError(null);
-          return;
-        }
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data: EmailLogEntry[] | ApiResponse = await res.json();
-      if (Array.isArray(data)) {
-        setEntries(data);
-      } else {
-        setEntries(data.data ?? []);
-      }
+      setEntries(await apiFetch<EmailLogEntry[]>('/email-log?limit=50'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load email log');
+      setError(errorText(err, 'Could not load the email log.'));
     } finally {
       setLoading(false);
     }
@@ -124,13 +107,13 @@ export default function EmailLogPage() {
           </div>
         ) : entries.length === 0 ? (
           <div className="py-16 text-center text-sm text-gray-400">
-            No email records found. The email log endpoint may not be available yet.
+            No emails have been sent yet.
           </div>
         ) : (
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
-                {['To', 'Subject', 'Job', 'Status', 'Sent At'].map((h) => (
+                {['To', 'Subject', 'Job', 'Status', 'Date'].map((h) => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-medium text-gray-500">
                     {h}
                   </th>
@@ -152,14 +135,14 @@ export default function EmailLogPage() {
                     <td className="px-4 py-3 text-gray-800 max-w-xs truncate" title={entry.subject}>
                       {entry.subject}
                     </td>
-                    <td className="px-4 py-3 text-gray-500">{entry.jobName ?? '—'}</td>
+                    <td className="px-4 py-3 text-gray-500">{entry.jobName ?? '-'}</td>
                     <td className="px-4 py-3">
                       <StatusBadge status={entry.status} />
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs whitespace-nowrap">
-                      {fmtDate(entry.sentAt)}
+                      {fmtDate(entry.sentAt ?? entry.createdAt)}
                       {entry.errorMessage && (
-                        <span className="ml-1 text-red-400" title="Has error — click to expand">
+                        <span className="ml-1 text-red-400" title="Has error, click to expand">
                           ▾
                         </span>
                       )}

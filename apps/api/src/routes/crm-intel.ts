@@ -21,7 +21,7 @@ import {
   type DealLike,
   type ActivityLike,
 } from '../lib/crm-intelligence.js';
-import { verifyUnsubscribe } from '../lib/sequences.js';
+import { publicBase, verifyUnsubscribe } from '../lib/sequences.js';
 import { autoAssign } from '../lib/assign-runner.js';
 import { notifyEvent } from '../lib/notify.js';
 
@@ -585,13 +585,16 @@ crmIntelRouter.post('/industry-presets/:key/apply', async (c) => {
 
 // ── Web-to-lead forms (management) ────────────────────────────
 
+/** The form's public address, for embedding on another site. */
+const withFormUrl = (r: Record<string, unknown>) => ({ ...r, url: `${publicBase()}/forms/${String(r['publicKey'])}` });
+
 crmIntelRouter.get('/forms', async (c) => {
   try {
     const { tenantId } = c.get('tenantCtx');
     const result = await sharedDb.execute(sql`
       SELECT * FROM "crmWebForms" WHERE "tenantId" = ${tenantId} ORDER BY "createdAt" DESC
     `);
-    return c.json(rowsOf(result));
+    return c.json(rowsOf(result).map(withFormUrl));
   } catch (err) {
     return handleRouteError(c, err, 'GET /crm-intel/forms');
   }
@@ -622,7 +625,7 @@ crmIntelRouter.post('/forms', async (c) => {
         ${JSON.stringify(b.ownerIds ?? [])}::jsonb, ${b.redirectUrl ?? null}, ${b.createDeal ?? false})
       RETURNING *
     `);
-    return c.json(rowsOf(result)[0], 201);
+    return c.json(withFormUrl(rowsOf(result)[0]!), 201);
   } catch (err) {
     return handleRouteError(c, err, 'POST /crm-intel/forms');
   }

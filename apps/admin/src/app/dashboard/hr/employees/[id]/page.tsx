@@ -1,41 +1,11 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
-import { EnrichButton, EditToggle } from './_components.js';
+import { formatCurrency } from '@/lib/currency';
+import { companyCurrency, employeeName, field, load, loadDepartmentNames } from '../../_data';
+import { EditToggle } from './_components.js';
 
-interface EmployeeRecord {
+interface HrRecord {
   id: string;
-  data: {
-    firstName?: string;
-    first_name?: string;
-    lastName?: string;
-    last_name?: string;
-    email?: string;
-    phone?: string;
-    department?: string;
-    position?: string;
-    title?: string;
-    status?: string;
-    startDate?: string;
-    hire_date?: string;
-    salary?: number;
-    managerId?: string;
-  };
-  createdAt: string;
-  updatedAt?: string;
-}
-
-interface LeaveRecord {
-  id: string;
-  data: {
-    type?: string;
-    startDate?: string;
-    start_date?: string;
-    endDate?: string;
-    end_date?: string;
-    days?: number;
-    status?: string;
-    reason?: string;
-  };
+  data: Record<string, unknown>;
 }
 
 function StatusBadge({ status }: { status?: string }) {
@@ -76,54 +46,23 @@ function LeaveTypeBadge({ type }: { type?: string }) {
   );
 }
 
-function formatCurrency(val: unknown) {
-  const n = typeof val === 'number' ? val : parseFloat(String(val ?? ''));
-  if (isNaN(n)) return '—';
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(n);
-}
-
-function getField(d: Record<string, unknown>, ...keys: string[]): string {
-  for (const k of keys) {
-    const v = d[k];
-    if (v != null && v !== '') return String(v);
-  }
-  return '';
-}
-
 export default async function EmployeeDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  let record: EmployeeRecord | null = null;
-  let leaveRecords: LeaveRecord[] = [];
-
-  try {
-    record = await apiFetch<EmployeeRecord>(
-      `/api/v1/hr/employees/${id}`,
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-  } catch {
-    record = null;
-  }
-
-  if (record) {
-    try {
-      const res = await apiFetch<{ data: LeaveRecord[] } | LeaveRecord[]>(
-        `/api/v1/hr/leave?employeeId=${id}&limit=50`,
-        process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-      );
-      leaveRecords = Array.isArray(res) ? res : ((res as { data: LeaveRecord[] }).data ?? []);
-    } catch {
-      leaveRecords = [];
-    }
-  }
+  const [{ data: record, error, status: httpStatus }, leave, currency, departments] =
+    await Promise.all([
+      load<HrRecord>(`/hr/employees/${id}`),
+      load<HrRecord[]>(`/hr/leave?employeeId=${id}`),
+      companyCurrency(),
+      loadDepartmentNames(),
+    ]);
+  const leaveRecords = leave.data ?? [];
 
   if (!record) {
     return (
       <div className="px-8 py-8">
-        <p className="text-gray-500 text-sm">Employee not found.</p>
+        <p className="text-gray-500 text-sm">
+          {httpStatus === 404 ? 'Employee not found.' : error}
+        </p>
         <Link
           href="/dashboard/hr/employees"
           className="mt-4 inline-block text-sm text-gray-600 hover:text-gray-900"
@@ -134,13 +73,14 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
     );
   }
 
-  const d = record.data as Record<string, unknown>;
-  const firstName = getField(d, 'firstName', 'first_name');
-  const lastName = getField(d, 'lastName', 'last_name');
-  const fullName = [firstName, lastName].filter(Boolean).join(' ') || 'Employee';
-  const position = getField(d, 'position', 'title') || '';
-  const status = getField(d, 'status') || 'inactive';
-  const startDate = getField(d, 'startDate', 'hire_date');
+  const d = record.data;
+  const fullName = employeeName(d) || 'Employee';
+  const position = field(d, 'title', 'position');
+  const status = field(d, 'status') || 'inactive';
+  const startDate = field(d, 'hire_date', 'startDate', 'start_date');
+
+  const salary = Number(d['salary'] ?? 0);
+  const hourly = d['pay_type'] ? d['pay_type'] === 'hourly' : salary < 200;
 
   return (
     <div className="px-8 py-8 max-w-5xl">
@@ -159,13 +99,11 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
           </div>
           {position && <p className="text-sm text-gray-500 mt-0.5">{position}</p>}
         </div>
-        <div className="flex items-center gap-2">
-          <EnrichButton employeeId={id} />
-          <EditToggle employeeId={id} data={record.data} />
-        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-6">
+      <EditToggle employee={{ id, data: d }} currency={currency} departments={departments} />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left: Details */}
         <div className="space-y-4">
           <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
@@ -176,18 +114,21 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
             </div>
             <dl className="divide-y divide-gray-50">
               {[
-                { label: 'Email', value: getField(d, 'email') },
-                { label: 'Phone', value: getField(d, 'phone') },
-                { label: 'Department', value: getField(d, 'department') },
+                { label: 'Email', value: field(d, 'email') },
+                { label: 'Phone', value: field(d, 'phone') },
+                { label: 'Department', value: field(d, 'department') },
                 { label: 'Position', value: position },
                 { label: 'Start Date', value: startDate ? startDate.slice(0, 10) : '' },
-                { label: 'Salary', value: d.salary != null ? formatCurrency(d.salary) : '' },
-                { label: 'Manager ID', value: getField(d, 'managerId') },
+                {
+                  label: hourly && salary ? 'Hourly rate' : 'Yearly salary',
+                  value: salary ? formatCurrency(salary, field(d, 'currency') || currency) : '',
+                },
+                { label: 'Notes', value: field(d, 'notes') },
               ].map(({ label, value }) => (
                 <div key={label} className="px-5 py-3 flex items-center gap-4">
                   <dt className="text-xs text-gray-500 w-28 shrink-0">{label}</dt>
                   <dd className="text-sm text-gray-900">
-                    {value || <span className="text-gray-300">—</span>}
+                    {value || <span className="text-gray-300">-</span>}
                   </dd>
                 </div>
               ))}
@@ -195,7 +136,7 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
           </div>
         </div>
 
-        {/* Right: Leave history + AI Insights */}
+        {/* Right: Leave history */}
         <div className="space-y-4">
           <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
             <div className="px-5 py-3 border-b border-gray-100 bg-gray-50">
@@ -204,7 +145,9 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
               </h2>
             </div>
             {leaveRecords.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-gray-400">No leave requests.</p>
+              <p className="px-5 py-4 text-sm text-gray-400">
+                {leave.error ?? 'No leave requests.'}
+              </p>
             ) : (
               <table className="w-full text-sm">
                 <thead>
@@ -219,18 +162,18 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
                 <tbody>
                   {leaveRecords.map((lr) => {
                     const ld = lr.data as Record<string, unknown>;
-                    const start = getField(ld, 'startDate', 'start_date');
-                    const end = getField(ld, 'endDate', 'end_date');
+                    const start = field(ld, 'start_date', 'startDate');
+                    const end = field(ld, 'end_date', 'endDate');
                     return (
                       <tr key={lr.id} className="border-b border-gray-50 last:border-0">
                         <td className="px-4 py-2.5">
-                          <LeaveTypeBadge type={getField(ld, 'type')} />
+                          <LeaveTypeBadge type={field(ld, 'leave_type', 'type')} />
                         </td>
                         <td className="px-4 py-2.5 text-xs text-gray-500">
-                          {start ? start.slice(0, 10) : '—'} → {end ? end.slice(0, 10) : '—'}
+                          {start ? start.slice(0, 10) : '-'} → {end ? end.slice(0, 10) : '-'}
                         </td>
                         <td className="px-4 py-2.5 text-xs capitalize text-gray-600">
-                          {getField(ld, 'status') || 'pending'}
+                          {field(ld, 'status') || 'pending'}
                         </td>
                       </tr>
                     );
@@ -238,16 +181,6 @@ export default async function EmployeeDetailPage({ params }: { params: Promise<{
                 </tbody>
               </table>
             )}
-          </div>
-
-          {/* AI Insights card */}
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-5">
-            <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-              AI Insights
-            </h2>
-            <p className="text-sm text-gray-400">
-              Click "Enrich with AI" to generate insights for this employee.
-            </p>
           </div>
         </div>
       </div>

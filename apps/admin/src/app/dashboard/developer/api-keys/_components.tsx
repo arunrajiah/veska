@@ -3,19 +3,24 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Key, Plus, X, AlertTriangle, Copy, Check } from 'lucide-react';
-import type { ApiKey } from './page.js';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../../settings/_errors';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
+export interface ApiKey {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
 }
 
-const ALL_SCOPES = ['read:all', 'write:all', 'finance:read', 'crm:read', 'hr:read'];
+// Same names as the capabilities a role can hold.
+const ALL_SCOPES = ['invoices', 'crm', 'hr', 'inventory', 'orders', 'reports'].flatMap((m) => [
+  `${m}:read`,
+  `${m}:write`,
+]);
 
 // ─── Copy Button ──────────────────────────────────────────────────────────────
 function CopyButton({ text }: { text: string }) {
@@ -53,7 +58,7 @@ function CreatedKeyModal({ apiKey, onClose }: { apiKey: string; onClose: () => v
         </div>
         <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4">
           <p className="text-xs text-amber-800 font-medium flex items-center gap-1">
-            <AlertTriangle size={12} /> Copy and save this key — it won&apos;t be shown again
+            <AlertTriangle size={12} /> Copy and save this key now. It won&apos;t be shown again
           </p>
         </div>
         <div className="bg-gray-100 rounded-lg px-4 py-3 font-mono text-sm text-gray-900 break-all mb-4 select-all">
@@ -85,7 +90,7 @@ function NewApiKeySlideOver({
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [selectedScopes, setSelectedScopes] = useState<string[]>(['read:all']);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
   const router = useRouter();
   const [, startTransition] = useTransition();
 
@@ -106,19 +111,15 @@ function NewApiKeySlideOver({
       expiresAt: (fd.get('expiresAt') as string) || undefined,
     };
     try {
-      const res = await fetch(`/api/veska/api-keys`, {
+      const data = await apiFetch<{ key: string }>('/api-keys', {
         method: 'POST',
-        headers: apiHeaders(),
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
-      const data = (await res.json()) as { key?: string; apiKey?: string; data?: { key?: string } };
-      const createdKey = data.key ?? data.apiKey ?? data.data?.key ?? 'vsk_generated_key';
-      onCreated(createdKey);
+      onCreated(data.key);
       onClose();
       startTransition(() => router.refresh());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create API key');
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -148,7 +149,7 @@ function NewApiKeySlideOver({
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-2">Scopes</label>
-            <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
               {ALL_SCOPES.map((scope) => (
                 <label key={scope} className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -196,10 +197,16 @@ function NewApiKeySlideOver({
 }
 
 // ─── Main Client ──────────────────────────────────────────────────────────────
-export function ApiKeysClient({ apiKeys: initial }: { apiKeys: ApiKey[] }) {
+export function ApiKeysClient({
+  apiKeys: keys,
+  loadError = '',
+}: {
+  apiKeys: ApiKey[];
+  loadError?: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [keys, setKeys] = useState(initial);
+  const [error, setError] = useState('');
   const [showNew, setShowNew] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -208,14 +215,11 @@ export function ApiKeysClient({ apiKeys: initial }: { apiKeys: ApiKey[] }) {
     if (!confirm(`Revoke key "${name}"? This cannot be undone.`)) return;
     setRevoking(id);
     try {
-      await fetch(`/api/veska/api-keys/${id}`, {
-        method: 'DELETE',
-        headers: apiHeaders(),
-      });
-      setKeys((prev) => prev.filter((k) => k.id !== id));
+      await apiFetch(`/api-keys/${id}`, { method: 'DELETE' });
+      setError('');
       startTransition(() => router.refresh());
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setRevoking(null);
     }
@@ -241,15 +245,23 @@ export function ApiKeysClient({ apiKeys: initial }: { apiKeys: ApiKey[] }) {
       <div className="bg-amber-50 border border-amber-200 rounded-xl px-5 py-3 mb-6 flex items-start gap-2">
         <AlertTriangle size={16} className="text-amber-600 flex-shrink-0 mt-0.5" />
         <p className="text-sm text-amber-800">
-          <strong>Security notice:</strong> API keys grant full API access. Never share or commit
-          them to source control. Rotate keys regularly.
+          <strong>Security notice:</strong> Never share API keys or commit them to source
+          control. Rotate keys regularly.
         </p>
       </div>
+
+      {(error || loadError) && (
+        <p className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {error || loadError}
+        </p>
+      )}
 
       {keys.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-16 text-center shadow-sm">
           <Key size={32} className="mx-auto mb-3 text-gray-300" />
-          <p className="text-gray-400 text-sm">No API keys yet.</p>
+          <p className="text-gray-400 text-sm">
+            {loadError ? 'API keys could not be loaded.' : 'No API keys yet.'}
+          </p>
         </div>
       ) : (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
@@ -270,21 +282,21 @@ export function ApiKeysClient({ apiKeys: initial }: { apiKeys: ApiKey[] }) {
             </thead>
             <tbody>
               {keys.map((k) => {
-                const d = k.data;
+                const expired = !!k.expiresAt && new Date(k.expiresAt) < new Date();
                 return (
                   <tr
                     key={k.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-4 py-3 font-medium text-gray-900">{d.name ?? '—'}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">{k.name}</td>
                     <td className="px-4 py-3">
                       <code className="font-mono text-xs bg-gray-100 text-gray-700 px-2 py-0.5 rounded">
-                        {d.keyPrefix ? `${d.keyPrefix}••••••••` : '—'}
+                        {`${k.keyPrefix}••••••••`}
                       </code>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
-                        {(d.scopes ?? []).map((scope) => (
+                        {k.scopes.map((scope) => (
                           <span
                             key={scope}
                             className="inline-block text-xs font-medium bg-blue-50 text-blue-700 border border-blue-100 rounded px-1.5 py-0.5"
@@ -296,30 +308,28 @@ export function ApiKeysClient({ apiKeys: initial }: { apiKeys: ApiKey[] }) {
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${d.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${!expired ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}
                       >
-                        {d.status ?? 'active'}
+                        {expired ? 'expired' : 'active'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.lastUsedAt ? new Date(d.lastUsedAt).toLocaleString() : '—'}
+                    <td suppressHydrationWarning className="px-4 py-3 text-xs text-gray-400">
+                      {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : 'Never'}
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.expiresAt ? new Date(d.expiresAt).toLocaleDateString() : '—'}
+                    <td suppressHydrationWarning className="px-4 py-3 text-xs text-gray-400">
+                      {k.expiresAt ? new Date(k.expiresAt).toLocaleDateString() : 'Never'}
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.createdAt ? new Date(d.createdAt).toLocaleDateString() : '—'}
+                    <td suppressHydrationWarning className="px-4 py-3 text-xs text-gray-400">
+                      {new Date(k.createdAt).toLocaleDateString()}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {d.status !== 'revoked' && (
                         <button
-                          onClick={() => void revokeKey(k.id, d.name ?? k.id)}
+                          onClick={() => void revokeKey(k.id, k.name)}
                           disabled={revoking === k.id}
                           className="text-xs text-red-600 hover:text-red-800 font-medium px-2 py-1 rounded hover:bg-red-50 transition-colors disabled:opacity-50"
                         >
                           {revoking === k.id ? '…' : 'Revoke'}
                         </button>
-                      )}
                     </td>
                   </tr>
                 );
@@ -329,11 +339,9 @@ export function ApiKeysClient({ apiKeys: initial }: { apiKeys: ApiKey[] }) {
         </div>
       )}
 
-      <NewApiKeySlideOver
-        open={showNew}
-        onClose={() => setShowNew(false)}
-        onCreated={(key) => setCreatedKey(key)}
-      />
+      {showNew && (
+        <NewApiKeySlideOver open onClose={() => setShowNew(false)} onCreated={setCreatedKey} />
+      )}
 
       {createdKey && <CreatedKeyModal apiKey={createdKey} onClose={() => setCreatedKey(null)} />}
     </div>

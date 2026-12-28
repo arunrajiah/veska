@@ -1,86 +1,43 @@
 import { Key, Webhook, Cpu, ScrollText, ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api.js';
-import type { ApiKey } from './api-keys/page.js';
-import type { Webhook as WebhookType } from './webhooks/page.js';
-
-const TENANT_ID = process.env.VESKA_TENANT_ID ?? process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import type { ApiKey } from './api-keys/_components.js';
+import type { WebhookEndpoint } from '../settings/webhooks/_components.js';
 
 interface JobQueue {
-  name?: string;
-  waiting?: number;
-  active?: number;
-  completed?: number;
-  failed?: number;
+  waiting: number;
+  active: number;
 }
 
-interface AuditEntry {
-  id: string;
-}
-
-async function safeApiFetch<T>(path: string, fallback: T): Promise<T> {
+/** null means the call failed, which the page shows as a dash rather than as zero. */
+async function load<T>(path: string): Promise<T | null> {
   try {
-    return await apiFetch<T>(path, TENANT_ID);
+    return await apiFetch<T>(path, '');
   } catch {
-    return fallback;
+    return null;
   }
 }
 
 export default async function DeveloperOverviewPage() {
-  const [keysRes, webhooksRes, jobsRes, auditRes] = await Promise.all([
-    safeApiFetch<ApiKey[] | { data: ApiKey[] } | null>('/api/v1/api-keys?limit=100', null),
-    safeApiFetch<WebhookType[] | { data: WebhookType[] } | null>(
-      '/api/v1/webhooks?limit=100',
-      null,
-    ),
-    safeApiFetch<JobQueue[] | { data: JobQueue[] } | null>('/api/v1/developer/job-queues', null),
-    safeApiFetch<AuditEntry[] | { data: AuditEntry[] } | null>('/api/v1/audit?limit=100', null),
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const [keysRes, webhooksRes, queues, auditRes] = await Promise.all([
+    load<{ keys: ApiKey[] }>('/api/v1/api-keys'),
+    load<{ endpoints: WebhookEndpoint[] }>('/api/v1/webhooks/endpoints'),
+    load<JobQueue[]>('/api/v1/job-queues'),
+    load<{ total: number }>(`/api/v1/audit?limit=1&from=${encodeURIComponent(since)}`),
   ]);
 
-  // Count active API keys
-  const allKeys: ApiKey[] = keysRes
-    ? Array.isArray(keysRes)
-      ? keysRes
-      : ((keysRes as { data: ApiKey[] }).data ?? [])
-    : [];
-  const activeKeyCount =
-    keysRes === null
-      ? null
-      : allKeys.filter((k) => (k.data?.status ?? 'active') === 'active').length;
-
-  // Count enabled webhooks
-  const allWebhooks: WebhookType[] = webhooksRes
-    ? Array.isArray(webhooksRes)
-      ? webhooksRes
-      : ((webhooksRes as { data: WebhookType[] }).data ?? [])
-    : [];
-  const enabledWebhookCount =
-    webhooksRes === null
-      ? null
-      : allWebhooks.filter((w) => (w.data?.status ?? 'active') === 'active').length;
-
-  // Sum job queue waiting + active
-  const allQueues: JobQueue[] = jobsRes
-    ? Array.isArray(jobsRes)
-      ? jobsRes
-      : ((jobsRes as { data: JobQueue[] }).data ?? [])
-    : [];
-  const jobCount =
-    jobsRes === null
-      ? null
-      : allQueues.reduce((sum, q) => sum + (q.waiting ?? 0) + (q.active ?? 0), 0);
-
-  // Count audit entries
-  const allAudit: AuditEntry[] = auditRes
-    ? Array.isArray(auditRes)
-      ? auditRes
-      : ((auditRes as { data: AuditEntry[] }).data ?? [])
-    : [];
-  const auditCount = auditRes === null ? null : allAudit.length;
+  const allKeys = keysRes?.keys ?? [];
+  const activeKeyCount = keysRes ? allKeys.length : null;
+  const enabledWebhookCount = webhooksRes
+    ? webhooksRes.endpoints.filter((w) => w.enabled).length
+    : null;
+  const jobCount = queues ? queues.reduce((sum, q) => sum + q.waiting + q.active, 0) : null;
+  const auditCount = auditRes ? auditRes.total : null;
 
   const stats = [
     {
-      label: 'Total API Keys',
+      label: 'API Keys',
       value: activeKeyCount,
       icon: Key,
       href: '/dashboard/developer/api-keys',
@@ -96,7 +53,7 @@ export default async function DeveloperOverviewPage() {
       bg: 'bg-purple-50',
     },
     {
-      label: 'Jobs (last 24h)',
+      label: 'Jobs waiting or active',
       value: jobCount,
       icon: Cpu,
       href: '/dashboard/developer/jobs',
@@ -153,7 +110,7 @@ export default async function DeveloperOverviewPage() {
               <Icon size={16} className={color} />
             </div>
             <p className="text-2xl font-bold text-gray-900">
-              {value === null ? '—' : value.toLocaleString()}
+              {value === null ? '-' : value.toLocaleString()}
             </p>
             <p className="text-xs text-gray-500 mt-0.5 group-hover:text-gray-700 transition-colors">
               {label}
@@ -176,7 +133,7 @@ export default async function DeveloperOverviewPage() {
 
         {recentKeys.length === 0 ? (
           <div className="px-5 py-8 text-center">
-            <p className="text-sm text-gray-400">No API keys found.</p>
+            <p className="text-sm text-gray-400">{keysRes ? 'No API keys yet.' : 'API keys could not be loaded.'}</p>
             <Link
               href={'/dashboard/developer/api-keys' as any}
               className="inline-block mt-2 text-sm text-gray-900 underline"
@@ -196,14 +153,14 @@ export default async function DeveloperOverviewPage() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               {recentKeys.map((key) => {
-                const status = key.data?.status ?? 'active';
-                const lastUsed = key.data?.lastUsedAt;
+                const active = !key.expiresAt || new Date(key.expiresAt) > new Date();
+                const lastUsed = key.lastUsedAt;
                 return (
                   <tr key={key.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-5 py-3 text-gray-800 font-medium">{key.data?.name ?? '—'}</td>
+                    <td className="px-5 py-3 text-gray-800 font-medium">{key.name}</td>
                     <td className="px-5 py-3">
                       <code className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-                        {key.data?.keyPrefix ?? '—'}
+                        {key.keyPrefix}
                       </code>
                     </td>
                     <td className="px-5 py-3 text-gray-500">
@@ -216,12 +173,12 @@ export default async function DeveloperOverviewPage() {
                     <td className="px-5 py-3">
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                          status === 'active'
+                          active
                             ? 'bg-green-100 text-green-700'
                             : 'bg-red-100 text-red-600'
                         }`}
                       >
-                        {status}
+                        {active ? 'active' : 'expired'}
                       </span>
                     </td>
                   </tr>

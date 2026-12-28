@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
 import { PurchasingVendorDetailClient } from './_components.js';
-import type { PurchasingVendor, PurchaseOrder } from './_components.js';
+import type { PurchasingVendor } from '../_components.js';
+import type { PurchaseOrder } from '../../orders/_components.js';
+import { LoadError, baseCurrency, load } from '../../../inventory/_server.js';
 
 export default async function PurchasingVendorDetailPage({
   params,
@@ -9,32 +10,17 @@ export default async function PurchasingVendorDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
-  let vendor: PurchasingVendor | null = null;
-  let orders: PurchaseOrder[] = [];
+  const [vendor, orders, currency] = await Promise.all([
+    load<PurchasingVendor | null>(`/purchasing/vendors/${encodeURIComponent(id)}`, null),
+    load<PurchaseOrder[]>(`/purchasing/orders?vendorId=${encodeURIComponent(id)}`, []),
+    baseCurrency(),
+  ]);
 
-  try {
-    vendor = await apiFetch<PurchasingVendor>(`/api/v1/purchasing/vendors/${id}`, tenantId);
-  } catch {
-    vendor = null;
-  }
-
-  try {
-    const res = await apiFetch<{ data: PurchaseOrder[] } | PurchaseOrder[]>(
-      '/api/v1/purchasing/orders?limit=50',
-      tenantId,
-    );
-    const all = Array.isArray(res) ? res : (res.data ?? []);
-    orders = all.filter((o) => o.data.vendorId === id);
-  } catch {
-    orders = [];
-  }
-
-  if (!vendor) {
+  if (!vendor.data) {
     return (
       <div className="px-8 py-8">
-        <p className="text-gray-500">Vendor not found.</p>
+        <p className="text-gray-500">{vendor.error ?? 'Vendor not found.'}</p>
         <Link
           href="/dashboard/purchasing/vendors"
           className="text-sm text-gray-600 hover:text-gray-900 mt-2 inline-block"
@@ -45,5 +31,10 @@ export default async function PurchasingVendorDetailPage({
     );
   }
 
-  return <PurchasingVendorDetailClient vendor={vendor} orders={orders} />;
+  return (
+    <>
+      <LoadError errors={[orders.error]} />
+      <PurchasingVendorDetailClient vendor={vendor.data} orders={orders.data} currency={currency} />
+    </>
+  );
 }

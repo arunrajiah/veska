@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
+import { load } from '../../../hr/_data';
+import { TimeStatus } from '../../_components';
 import { StatusButtons } from './_components.js';
 
 interface TimeEntryRecord {
@@ -10,43 +11,21 @@ interface TimeEntryRecord {
   updatedAt: string;
 }
 
-function StatusBadge({ status }: { status: string }) {
-  if (status === 'approved') {
-    return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700">
-        Approved
-      </span>
-    );
-  }
-  if (status === 'submitted') {
-    return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-50 text-yellow-700">
-        Submitted
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
-      Draft
-    </span>
-  );
-}
-
 export default async function TimeEntryDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
   const { id } = await params;
 
-  let record: TimeEntryRecord | null = null;
-  try {
-    record = await apiFetch<TimeEntryRecord>(`/api/v1/time/entries/${id}`, tenantId);
-  } catch {
-    record = null;
-  }
+  const {
+    data: record,
+    error,
+    status: httpStatus,
+  } = await load<TimeEntryRecord>(`/time/entries/${id}`);
 
   if (!record) {
     return (
       <div className="px-8 py-8 max-w-3xl">
-        <p className="text-gray-500 text-sm">Time entry not found.</p>
+        <p className="text-gray-500 text-sm">
+          {httpStatus === 404 ? 'Time entry not found.' : error}
+        </p>
         <Link
           href="/dashboard/time/entries"
           className="mt-4 inline-block text-sm text-gray-600 hover:text-gray-900"
@@ -59,24 +38,24 @@ export default async function TimeEntryDetailPage({ params }: { params: Promise<
 
   const d = record.data;
   const status = String(d['status'] ?? 'draft');
-  const employee = String(d['employee_name'] ?? d['employee_id'] ?? 'Unknown employee');
+  const employee = String(d['employee_name'] ?? d['employeeName'] ?? 'Unknown employee');
   const hours = d['hours'] !== undefined ? Number(d['hours']) : undefined;
   const billable = d['billable'] !== false;
 
   const fields: Array<{ label: string; value: React.ReactNode }> = [
     { label: 'Employee', value: employee },
-    { label: 'Date', value: d['date'] ? String(d['date']).slice(0, 10) : '—' },
+    { label: 'Date', value: d['date'] ? String(d['date']).slice(0, 10) : '-' },
     {
       label: 'Hours',
-      value: <span className="font-medium">{hours !== undefined ? hours + 'h' : '—'}</span>,
+      value: <span className="font-medium">{hours !== undefined ? hours + 'h' : '-'}</span>,
     },
     {
       label: 'Project',
-      value: d['project_name'] ? String(d['project_name']) : '—',
+      value: d['project_name'] ? String(d['project_name']) : '-',
     },
     {
       label: 'Description',
-      value: d['description'] ? String(d['description']) : '—',
+      value: d['description'] ? String(d['description']) : '-',
     },
     {
       label: 'Billable',
@@ -90,7 +69,7 @@ export default async function TimeEntryDetailPage({ params }: { params: Promise<
         </span>
       ),
     },
-    { label: 'Status', value: <StatusBadge status={status} /> },
+    { label: 'Status', value: <TimeStatus status={status} /> },
   ];
 
   return (
@@ -109,10 +88,10 @@ export default async function TimeEntryDetailPage({ params }: { params: Promise<
               {d['date'] ? String(d['date']).slice(0, 10) : ''}{' '}
               {hours !== undefined ? `· ${hours}h` : ''}
             </p>
-            <StatusBadge status={status} />
+            <TimeStatus status={status} />
           </div>
         </div>
-        <StatusButtons entryId={id} tenantId={tenantId} currentStatus={status} />
+        <StatusButtons entryId={id} currentStatus={status} />
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
@@ -124,7 +103,7 @@ export default async function TimeEntryDetailPage({ params }: { params: Promise<
             <div key={label} className="px-5 py-3 flex items-center gap-4">
               <dt className="text-xs text-gray-500 w-28 shrink-0">{label}</dt>
               <dd className="text-sm text-gray-900">
-                {value || <span className="text-gray-300">—</span>}
+                {value || <span className="text-gray-300">-</span>}
               </dd>
             </div>
           ))}

@@ -39,6 +39,17 @@ usersRouter.get('/', async (c) => {
   return c.json({ users: result.rows });
 });
 
+// GET /me — the signed-in person's own profile
+usersRouter.get('/me', async (c) => {
+  const { tenantId } = c.get('tenantCtx');
+  const result = await sharedDb.execute(sql`
+    SELECT "id", "email", "name", "avatarUrl" FROM "users"
+    WHERE "id" = ${c.get('userId')}::uuid AND "tenantId" = ${tenantId}
+  `);
+  if (!result.rows.length) return c.json({ error: 'User not found' }, 404);
+  return c.json(result.rows[0]);
+});
+
 // GET /:id — single user with roles
 usersRouter.get('/:id', async (c) => {
   const id = c.req.param('id');

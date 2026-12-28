@@ -11,15 +11,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders(extra?: Record<string, string>) {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': TENANT,
-    ...extra,
-  };
-}
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../../settings/_errors';
 
 // ---------------------------------------------------------------------------
 // Toast
@@ -55,7 +48,7 @@ interface IntegrationEvent {
   id: string;
   eventType: string;
   integrationId: string;
-  integrationName?: string;
+  integrationName?: string | null;
   status: EventStatus;
   statusCode?: number | null;
   deliveredAt?: string | null;
@@ -90,7 +83,7 @@ function EventRow({ event }: { event: IntegrationEvent }) {
   const [expanded, setExpanded] = useState(false);
 
   function fmt(iso?: string | null) {
-    if (!iso) return '—';
+    if (!iso) return '-';
     try {
       return new Date(iso).toLocaleString();
     } catch {
@@ -117,7 +110,7 @@ function EventRow({ event }: { event: IntegrationEvent }) {
         <td className="py-3 pr-4">
           <EventStatusBadge status={event.status} />
         </td>
-        <td className="py-3 pr-4 text-xs text-gray-500">{event.statusCode ?? '—'}</td>
+        <td className="py-3 pr-4 text-xs text-gray-500">{event.statusCode ?? '-'}</td>
         <td className="py-3 pr-5 text-xs text-gray-500 whitespace-nowrap">
           {fmt(event.deliveredAt ?? event.createdAt)}
         </td>
@@ -142,6 +135,7 @@ export function IntegrationEventsClient() {
   const { toast, show: showToast } = useToast();
   const [events, setEvents] = useState<IntegrationEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [clearing, setClearing] = useState(false);
 
   // Filter state
@@ -151,11 +145,10 @@ export function IntegrationEventsClient() {
   const fetchEvents = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/integrations/events`, { headers: apiHeaders() });
-      const d = (await res.json()) as IntegrationEvent[] | { data?: IntegrationEvent[] };
-      setEvents(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
+      setEvents((await apiFetch<{ events: IntegrationEvent[] }>('/integrations/events?limit=200')).events);
+      setLoadError('');
+    } catch (err) {
+      setLoadError(errorText(err, 'Could not load the event log.'));
     } finally {
       setLoading(false);
     }
@@ -166,20 +159,16 @@ export function IntegrationEventsClient() {
   }, [fetchEvents]);
 
   async function handleClear() {
+    if (!confirm('Delete events older than 30 days?')) return;
     setClearing(true);
     try {
-      const res = await fetch(`/api/veska/integrations/events`, {
+      const { deleted } = await apiFetch<{ deleted: number }>('/integrations/events', {
         method: 'DELETE',
-        headers: apiHeaders(),
       });
-      if (!res.ok) {
-        showToast('Failed to clear events', 'error');
-        return;
-      }
-      showToast('Old events cleared');
+      showToast(`${deleted} old events cleared`);
       void fetchEvents();
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setClearing(false);
     }
@@ -228,7 +217,7 @@ export function IntegrationEventsClient() {
             ) : (
               <Trash2 size={13} />
             )}
-            Clear old events
+            Clear events older than 30 days
           </button>
         </div>
       </div>
@@ -268,6 +257,8 @@ export function IntegrationEventsClient() {
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {loading ? (
           <div className="text-sm text-gray-400 py-10 text-center">Loading events…</div>
+        ) : loadError ? (
+          <div className="text-sm text-red-700 py-10 text-center">{loadError}</div>
         ) : filtered.length === 0 ? (
           <div className="text-sm text-gray-400 py-10 text-center">No events found.</div>
         ) : (
@@ -288,7 +279,7 @@ export function IntegrationEventsClient() {
                     Code
                   </th>
                   <th className="text-left text-xs font-medium text-gray-400 pb-3 pr-5 pt-3">
-                    Delivered at
+                    Time
                   </th>
                 </tr>
               </thead>

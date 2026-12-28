@@ -1,7 +1,9 @@
 'use client';
 
-import { apiUrl } from '@/lib/api-client';
-import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import { Fragment, createContext, useState, useEffect, useCallback, useContext } from 'react';
+import { SUPPORTED_CURRENCIES } from '@/lib/currency.js';
+import { fmtDate, money, send } from '../inventory/_shared.js';
 import {
   ShoppingBag,
   Tag,
@@ -16,99 +18,108 @@ import {
   Trash2,
 } from 'lucide-react';
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+const Currency = createContext('USD');
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': TENANT_ID,
-  };
+/** Formats amounts in the company's currency unless another one is given. */
+function useFmt() {
+  const base = useContext(Currency);
+  // The API returns database amounts as text ("55.00")
+  return (v: number | string | undefined | null, currency = base) =>
+    v == null || v === '' ? '-' : money(v, currency);
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiUrl(path), {
-    ...init,
-    headers: { ...apiHeaders(), ...(init?.headers ?? {}) },
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`API error ${res.status}: ${text}`);
-  }
-  return res.json() as Promise<T>;
-}
-
-function fmt(v: number | undefined | null, currency = 'USD'): string {
-  if (v == null || isNaN(v)) return '—';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(v);
-}
+const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+
+type Amount = number | string | null;
 
 interface ProductVariant {
   id: string;
   sku: string;
   name?: string;
   attributes?: Record<string, string>;
-  price: number;
-  compare_at_price?: number;
-  cost?: number;
-  stock: number;
-  weight?: number;
-  is_default?: boolean;
+  price: Amount;
+  compareAtPrice?: Amount;
+  stockQuantity?: number;
+  isDefault?: boolean;
+}
+
+/** A product as the API returns it */
+export interface ProductRow {
+  id: string;
+  data: {
+    name?: string;
+    category?: string | null;
+    unit?: string | null;
+    basePrice?: Amount;
+    tags?: string[];
+    status?: string;
+  };
+  variants?: ProductVariant[];
 }
 
 interface Product {
   id: string;
   name: string;
-  description?: string;
-  category?: string;
-  unit?: string;
-  tags?: string[];
-  status?: 'active' | 'inactive' | 'draft';
-  variants?: ProductVariant[];
+  category?: string | null | undefined;
+  unit?: string | null | undefined;
+  basePrice?: Amount | undefined;
+  tags?: string[] | undefined;
+  status?: string | undefined;
+  variants: ProductVariant[];
+}
+
+function toProduct(row: ProductRow): Product {
+  return {
+    ...row.data,
+    id: row.id,
+    name: row.data.name ?? 'Unnamed',
+    variants: row.variants ?? [],
+  };
 }
 
 interface PriceListItem {
   id: string;
-  product_id: string;
-  variant_id?: string;
-  product_name?: string;
-  variant_sku?: string;
-  fixed_price?: number;
-  percentage_adjustment?: number;
-  min_quantity?: number;
+  productId: string | null;
+  productName?: string | null;
+  variantSku?: string | null;
+  fixedPrice?: Amount;
+  percentageAdj?: Amount;
+  minQuantity?: number;
 }
 
 interface PriceList {
   id: string;
   name: string;
-  description?: string;
   currency: string;
   type: 'fixed' | 'percentage';
-  adjustment?: number;
-  start_date?: string;
-  end_date?: string;
-  is_default?: boolean;
+  adjustment?: Amount;
+  startDate?: string | null;
+  endDate?: string | null;
+  isDefault?: boolean;
   status?: 'active' | 'inactive';
-  items?: PriceListItem[];
 }
 
 interface Discount {
   id: string;
   name: string;
-  code?: string;
-  type: 'percentage' | 'fixed' | 'bogo';
-  value: number;
-  min_order_value?: number;
-  max_uses?: number;
-  used_count?: number;
-  start_date?: string;
-  end_date?: string;
-  status?: 'active' | 'inactive' | 'expired';
-  applicable_to?: 'all' | 'products';
-  product_ids?: string[];
+  code?: string | null;
+  type: 'percentage' | 'fixed' | 'free-shipping' | 'bogo';
+  value: Amount;
+  minOrderValue?: Amount;
+  maxUses?: number | null;
+  usedCount?: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  status?: 'active' | 'inactive';
+}
+
+function dateRange(start?: string | null, end?: string | null): string {
+  if (!start && !end) return 'Always';
+  if (!end) return `From ${fmtDate(start)}`;
+  if (!start) return `Until ${fmtDate(end)}`;
+  return `${fmtDate(start)} to ${fmtDate(end)}`;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -241,19 +252,16 @@ function AddVariantForm({
       attrs.forEach(({ key, value }) => {
         if (key.trim()) attributes[key.trim()] = value;
       });
-      await apiFetch(`/catalog/products/${productId}/variants`, {
-        method: 'POST',
-        body: JSON.stringify({
-          sku: sku.trim(),
-          name: name.trim() || undefined,
-          price: parseFloat(price),
-          compare_at_price: compareAt ? parseFloat(compareAt) : undefined,
-          cost: cost ? parseFloat(cost) : undefined,
-          stock: parseInt(stock, 10) || 0,
-          weight: weight ? parseFloat(weight) : undefined,
-          is_default: isDefault,
-          attributes,
-        }),
+      await send('POST', `/catalog/products/${productId}/variants`, {
+        sku: sku.trim(),
+        name: name.trim() || sku.trim(),
+        price: parseFloat(price),
+        compareAtPrice: compareAt ? parseFloat(compareAt) : undefined,
+        cost: cost ? parseFloat(cost) : undefined,
+        stockQuantity: parseInt(stock, 10) || 0,
+        weight: weight ? parseFloat(weight) : undefined,
+        isDefault,
+        attributes,
       });
       onSaved();
     } catch (err) {
@@ -422,15 +430,17 @@ function VariantsRow({
   onVariantChange: () => void;
 }) {
   const [addingVariant, setAddingVariant] = useState(false);
-  const variants = product.variants ?? [];
+  const [error, setError] = useState('');
+  const fmt = useFmt();
+  const variants = product.variants;
 
   const handleDelete = async (variantId: string) => {
     if (!confirm('Delete this variant?')) return;
     try {
-      await apiFetch(`/catalog/products/${product.id}/variants/${variantId}`, { method: 'DELETE' });
+      await send('DELETE', `/catalog/variants/${variantId}`);
       onVariantChange();
     } catch (err) {
-      console.error('Failed to delete variant', err);
+      setError(message(err, 'Failed to delete variant'));
     }
   };
 
@@ -440,6 +450,7 @@ function VariantsRow({
         <td colSpan={8} className="px-6 py-0">
           <div className="py-3">
             <p className="text-xs font-semibold text-gray-500 mb-2">Variants</p>
+            {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
             {variants.length === 0 ? (
               <p className="text-xs text-gray-400">No variants yet.</p>
             ) : (
@@ -473,11 +484,11 @@ function VariantsRow({
                       </td>
                       <td className="py-2 pr-4 text-gray-900">{fmt(v.price)}</td>
                       <td className="py-2 pr-4 text-gray-400 line-through">
-                        {v.compare_at_price ? fmt(v.compare_at_price) : '—'}
+                        {fmt(v.compareAtPrice)}
                       </td>
-                      <td className="py-2 pr-4 text-gray-700">{v.stock}</td>
+                      <td className="py-2 pr-4 text-gray-700">{v.stockQuantity ?? 0}</td>
                       <td className="py-2 pr-4">
-                        {v.is_default && (
+                        {v.isDefault && (
                           <span className="inline-flex px-1.5 py-0.5 rounded-full text-xs bg-indigo-100 text-indigo-700">
                             Default
                           </span>
@@ -530,7 +541,9 @@ function NewProductForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
-  const [unit, setUnit] = useState('piece');
+  const [unit, setUnit] = useState('each');
+  const [price, setPrice] = useState('');
+  const currency = useContext(Currency);
   const [tags, setTags] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -543,19 +556,16 @@ function NewProductForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
     setSaving(true);
     setError('');
     try {
-      await apiFetch('/catalog/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          description: description.trim() || undefined,
-          category: category.trim() || undefined,
-          unit,
-          tags: tags
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean),
-          status: 'active',
-        }),
+      await send('POST', '/catalog/products', {
+        name: name.trim(),
+        description: description.trim() || undefined,
+        category: category.trim() || undefined,
+        unit,
+        basePrice: price ? parseFloat(price) : undefined,
+        tags: tags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
       });
       onSaved();
     } catch (err) {
@@ -616,9 +626,20 @@ function NewProductForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
           placeholder="e.g. Electronics"
         />
       </Field>
+      <Field label={`Price (${currency})`}>
+        <input
+          type="number"
+          min="0"
+          step="0.01"
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+          className={inputCls}
+          placeholder="0.00"
+        />
+      </Field>
       <Field label="Unit">
         <select value={unit} onChange={(e) => setUnit(e.target.value)} className={selectCls}>
-          <option value="piece">Piece</option>
+          <option value="each">Each</option>
           <option value="kg">Kilogram (kg)</option>
           <option value="g">Gram (g)</option>
           <option value="l">Litre (L)</option>
@@ -644,20 +665,11 @@ function NewProductForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
 
 // ─── Products Tab ─────────────────────────────────────────────────────────────
 
-function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
-  const [products, setProducts] = useState<Product[]>(initialProducts);
+function ProductsTab({ products, refresh }: { products: Product[]; refresh: () => Promise<void> }) {
+  const fmt = useFmt();
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showNewProduct, setShowNewProduct] = useState(false);
-
-  const fetchProducts = useCallback(async () => {
-    try {
-      const data = await apiFetch<Product[]>('/catalog/products');
-      setProducts(Array.isArray(data) ? data : []);
-    } catch {
-      // keep existing
-    }
-  }, []);
 
   const filtered = products.filter((p) => {
     if (!search) return true;
@@ -665,18 +677,16 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
     return p.name.toLowerCase().includes(q) || (p.category ?? '').toLowerCase().includes(q);
   });
 
-  const priceRange = (variants: ProductVariant[] = []): string => {
-    if (variants.length === 0) return '—';
-    const prices = variants.map((v) => v.price).filter((p) => p != null);
-    if (prices.length === 0) return '—';
+  const priceRange = ({ variants, basePrice }: Product): string => {
+    if (variants.length === 0) return fmt(basePrice);
+    const prices = variants.map((v) => Number(v.price ?? 0));
     const min = Math.min(...prices);
     const max = Math.max(...prices);
-    if (min === max) return fmt(min);
-    return `${fmt(min)} – ${fmt(max)}`;
+    return min === max ? fmt(min) : `${fmt(min)} to ${fmt(max)}`;
   };
 
   const totalStock = (variants: ProductVariant[] = []) =>
-    variants.reduce((s, v) => s + (v.stock ?? 0), 0);
+    variants.reduce((s, v) => s + (v.stockQuantity ?? 0), 0);
 
   return (
     <div className="space-y-4">
@@ -711,7 +721,9 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
                   Price range
                 </th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Stock</th>
+                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
+                  Variant stock
+                </th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Status</th>
                 <th className="px-4 py-3" />
               </tr>
@@ -719,16 +731,21 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
             <tbody>
               {filtered.map((product) => {
                 const isExpanded = expandedId === product.id;
-                const variants = product.variants ?? [];
+                const variants = product.variants;
                 return (
-                  <>
+                  <Fragment key={product.id}>
                     <tr
-                      key={product.id}
                       className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50 cursor-pointer"
                       onClick={() => setExpandedId(isExpanded ? null : product.id)}
                     >
                       <td className="px-4 py-3">
-                        <p className="font-medium text-gray-900">{product.name}</p>
+                        <Link
+                          href={`/dashboard/inventory/products/${product.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="font-medium text-gray-900 hover:underline"
+                        >
+                          {product.name}
+                        </Link>
                         {product.tags && product.tags.length > 0 && (
                           <div className="flex flex-wrap gap-1 mt-1">
                             {product.tags.slice(0, 3).map((tag) => (
@@ -742,11 +759,13 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-gray-500">{product.category ?? '—'}</td>
-                      <td className="px-4 py-3 text-gray-500 capitalize">{product.unit ?? '—'}</td>
+                      <td className="px-4 py-3 text-gray-500">{product.category ?? '-'}</td>
+                      <td className="px-4 py-3 text-gray-500 capitalize">{product.unit ?? '-'}</td>
                       <td className="px-4 py-3 text-gray-700">{variants.length}</td>
-                      <td className="px-4 py-3 text-gray-700">{priceRange(variants)}</td>
-                      <td className="px-4 py-3 text-gray-700">{totalStock(variants)}</td>
+                      <td className="px-4 py-3 text-gray-700">{priceRange(product)}</td>
+                      <td className="px-4 py-3 text-gray-700">
+                        {variants.length ? totalStock(variants) : '-'}
+                      </td>
                       <td className="px-4 py-3">
                         <span
                           className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_BADGE[product.status ?? 'active'] ?? STATUS_BADGE.active}`}
@@ -772,13 +791,9 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
                       </td>
                     </tr>
                     {isExpanded && (
-                      <VariantsRow
-                        key={`${product.id}-variants`}
-                        product={product}
-                        onVariantChange={fetchProducts}
-                      />
+                      <VariantsRow product={product} onVariantChange={() => void refresh()} />
                     )}
-                  </>
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -791,7 +806,7 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
           onClose={() => setShowNewProduct(false)}
           onSaved={async () => {
             setShowNewProduct(false);
-            await fetchProducts();
+            await refresh();
           }}
         />
       )}
@@ -808,7 +823,7 @@ function ProductsTab({ initialProducts }: { initialProducts: Product[] }) {
 function NewPriceListForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState(useContext(Currency));
   const [type, setType] = useState<'fixed' | 'percentage'>('fixed');
   const [adjustment, setAdjustment] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -825,19 +840,16 @@ function NewPriceListForm({ onClose, onSaved }: { onClose: () => void; onSaved: 
     setSaving(true);
     setError('');
     try {
-      await apiFetch('/catalog/price-lists', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          description: description.trim() || undefined,
-          currency,
-          type,
-          adjustment: adjustment ? parseFloat(adjustment) : undefined,
-          start_date: startDate || undefined,
-          end_date: endDate || undefined,
-          is_default: isDefault,
-          status: 'active',
-        }),
+      await send('POST', '/catalog/price-lists', {
+        name: name.trim(),
+        description: description.trim() || undefined,
+        currency,
+        type,
+        adjustment: adjustment ? parseFloat(adjustment) : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        isDefault,
+        status: 'active',
       });
       onSaved();
     } catch (err) {
@@ -895,11 +907,11 @@ function NewPriceListForm({ onClose, onSaved }: { onClose: () => void; onSaved: 
             onChange={(e) => setCurrency(e.target.value)}
             className={selectCls}
           >
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-            <option value="GBP">GBP</option>
-            <option value="CAD">CAD</option>
-            <option value="AUD">AUD</option>
+            {SUPPORTED_CURRENCIES.map((cur) => (
+              <option key={cur.code} value={cur.code}>
+                {cur.code}
+              </option>
+            ))}
           </select>
         </Field>
         <Field label="Type">
@@ -992,15 +1004,12 @@ function AddPriceListItemForm({
     setSaving(true);
     setError('');
     try {
-      await apiFetch(`/catalog/price-lists/${priceListId}/items`, {
-        method: 'POST',
-        body: JSON.stringify({
-          product_id: selectedProductId,
-          variant_id: selectedVariantId || undefined,
-          fixed_price: fixedPrice ? parseFloat(fixedPrice) : undefined,
-          percentage_adjustment: percentageAdj ? parseFloat(percentageAdj) : undefined,
-          min_quantity: parseInt(minQty, 10) || 1,
-        }),
+      await send('POST', `/catalog/price-lists/${priceListId}/items`, {
+        productId: selectedProductId,
+        variantId: selectedVariantId || undefined,
+        fixedPrice: fixedPrice ? parseFloat(fixedPrice) : undefined,
+        percentageAdj: percentageAdj ? parseFloat(percentageAdj) : undefined,
+        minQuantity: parseInt(minQty, 10) || 1,
       });
       onSaved();
     } catch (err) {
@@ -1046,7 +1055,7 @@ function AddPriceListItemForm({
               {variants.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.sku}
-                  {v.name ? ` – ${v.name}` : ''}
+                  {v.name && v.name !== v.sku ? `, ${v.name}` : ''}
                 </option>
               ))}
             </select>
@@ -1111,7 +1120,12 @@ function PriceResolver({ products, priceLists }: { products: Product[]; priceLis
   const [variantId, setVariantId] = useState('');
   const [priceListId, setPriceListId] = useState('');
   const [quantity, setQuantity] = useState('1');
-  const [result, setResult] = useState<{ effectivePrice: number; discount?: number } | null>(null);
+  const [result, setResult] = useState<{
+    effectivePrice: number;
+    discountPct: number;
+    currency?: string | undefined;
+  } | null>(null);
+  const fmt = useFmt();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -1127,22 +1141,17 @@ function PriceResolver({ products, priceLists }: { products: Product[]; priceLis
     setError('');
     setResult(null);
     try {
-      const data = await apiFetch<{ effective_price: number; discount_percent?: number }>(
+      const data = await send<{ effectivePrice: number; discountPct: number }>(
+        'POST',
         '/catalog/resolve-price',
         {
-          method: 'POST',
-          body: JSON.stringify({
-            product_id: productId,
-            variant_id: variantId || undefined,
-            price_list_id: priceListId || undefined,
-            quantity: parseInt(quantity, 10) || 1,
-          }),
+          productId,
+          variantId: variantId || undefined,
+          priceListId: priceListId || undefined,
+          quantity: parseInt(quantity, 10) || 1,
         },
       );
-      setResult({
-        effectivePrice: data.effective_price,
-        ...(data.discount_percent !== undefined && { discount: data.discount_percent }),
-      });
+      setResult({ ...data, currency: priceLists.find((pl) => pl.id === priceListId)?.currency });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to resolve price');
     } finally {
@@ -1180,7 +1189,7 @@ function PriceResolver({ products, priceLists }: { products: Product[]; priceLis
             className={selectCls}
             disabled={variants.length === 0}
           >
-            <option value="">All</option>
+            <option value="">No variant</option>
             {variants.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.sku}
@@ -1195,7 +1204,7 @@ function PriceResolver({ products, priceLists }: { products: Product[]; priceLis
             onChange={(e) => setPriceListId(e.target.value)}
             className={selectCls}
           >
-            <option value="">Default</option>
+            <option value="">None (base price)</option>
             {priceLists.map((pl) => (
               <option key={pl.id} value={pl.id}>
                 {pl.name}
@@ -1226,11 +1235,11 @@ function PriceResolver({ products, priceLists }: { products: Product[]; priceLis
         {result && (
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-gray-900">
-              Effective price: {fmt(result.effectivePrice)}
+              Effective price: {fmt(result.effectivePrice, result.currency)}
             </span>
-            {result.discount != null && result.discount > 0 && (
+            {result.discountPct > 0 && (
               <span className="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700">
-                {result.discount.toFixed(1)}% off base
+                {result.discountPct.toFixed(1)}% off base
               </span>
             )}
           </div>
@@ -1248,13 +1257,15 @@ function PriceListsTab({ products }: { products: Product[] }) {
   const [expandedItems, setExpandedItems] = useState<Record<string, PriceListItem[]>>({});
   const [addingItemTo, setAddingItemTo] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
+  const [error, setError] = useState('');
+  const fmt = useFmt();
 
   const fetchPriceLists = useCallback(async () => {
     try {
-      const data = await apiFetch<PriceList[]>('/catalog/price-lists');
-      setPriceLists(Array.isArray(data) ? data : []);
-    } catch {
-      setPriceLists([]);
+      setPriceLists(await send<PriceList[]>('GET', '/catalog/price-lists'));
+      setError('');
+    } catch (err) {
+      setError(message(err, 'Failed to load price lists'));
     }
   }, []);
 
@@ -1264,10 +1275,11 @@ function PriceListsTab({ products }: { products: Product[] }) {
 
   const fetchItems = async (plId: string) => {
     try {
-      const data = await apiFetch<PriceListItem[]>(`/catalog/price-lists/${plId}/items`);
-      setExpandedItems((prev) => ({ ...prev, [plId]: Array.isArray(data) ? data : [] }));
-    } catch {
-      setExpandedItems((prev) => ({ ...prev, [plId]: [] }));
+      const list = await send<{ items: PriceListItem[] }>('GET', `/catalog/price-lists/${plId}`);
+      setExpandedItems((prev) => ({ ...prev, [plId]: list.items }));
+      setError('');
+    } catch (err) {
+      setError(message(err, 'Failed to load the price list'));
     }
   };
 
@@ -1283,10 +1295,10 @@ function PriceListsTab({ products }: { products: Product[] }) {
   const handleDeletePriceList = async (id: string) => {
     if (!confirm('Delete this price list?')) return;
     try {
-      await apiFetch(`/catalog/price-lists/${id}`, { method: 'DELETE' });
+      await send('DELETE', `/catalog/price-lists/${id}`);
       await fetchPriceLists();
     } catch (err) {
-      console.error('Failed to delete price list', err);
+      setError(message(err, 'Failed to delete price list'));
     }
   };
 
@@ -1302,8 +1314,11 @@ function PriceListsTab({ products }: { products: Product[] }) {
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+        {error && <p className="px-6 pt-4 text-sm text-red-600">{error}</p>}
         {priceLists.length === 0 ? (
-          <p className="px-6 py-12 text-sm text-gray-400 text-center">No price lists yet.</p>
+          <p className="px-6 py-12 text-sm text-gray-400 text-center">
+            {error ? 'Price lists are not available.' : 'No price lists yet.'}
+          </p>
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -1326,15 +1341,14 @@ function PriceListsTab({ products }: { products: Product[] }) {
                 const isExpanded = expandedId === pl.id;
                 const items = expandedItems[pl.id] ?? [];
                 return (
-                  <>
+                  <Fragment key={pl.id}>
                     <tr
-                      key={pl.id}
                       className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50 cursor-pointer"
                       onClick={() => handleExpand(pl.id)}
                     >
                       <td className="px-4 py-3">
                         <p className="font-medium text-gray-900">{pl.name}</p>
-                        {pl.is_default && (
+                        {pl.isDefault && (
                           <span className="text-xs px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">
                             Default
                           </span>
@@ -1350,12 +1364,11 @@ function PriceListsTab({ products }: { products: Product[] }) {
                       <td className="px-4 py-3 text-gray-600">{pl.currency}</td>
                       <td className="px-4 py-3 text-gray-600">
                         {pl.type === 'percentage' && pl.adjustment != null
-                          ? `${pl.adjustment}%`
-                          : '—'}
+                          ? `${Number(pl.adjustment)}%`
+                          : '-'}
                       </td>
                       <td className="px-4 py-3 text-gray-500 text-xs">
-                        {pl.start_date ? pl.start_date.slice(0, 10) : '∞'} →{' '}
-                        {pl.end_date ? pl.end_date.slice(0, 10) : '∞'}
+                        {dateRange(pl.startDate, pl.endDate)}
                       </td>
                       <td className="px-4 py-3">
                         <span
@@ -1417,21 +1430,21 @@ function PriceListsTab({ products }: { products: Product[] }) {
                                       className="border-b border-blue-50 last:border-0"
                                     >
                                       <td className="py-1.5 pr-4 text-gray-700">
-                                        {item.product_name ?? item.product_id}
+                                        {item.productName ?? item.productId ?? 'All products'}
                                       </td>
                                       <td className="py-1.5 pr-4 font-mono text-gray-500">
-                                        {item.variant_sku ?? '—'}
+                                        {item.variantSku ?? '-'}
                                       </td>
                                       <td className="py-1.5 pr-4 text-gray-700">
-                                        {item.fixed_price != null ? fmt(item.fixed_price) : '—'}
+                                        {fmt(item.fixedPrice, pl.currency)}
                                       </td>
                                       <td className="py-1.5 pr-4 text-gray-700">
-                                        {item.percentage_adjustment != null
-                                          ? `${item.percentage_adjustment}%`
-                                          : '—'}
+                                        {item.percentageAdj != null
+                                          ? `${Number(item.percentageAdj)}%`
+                                          : '-'}
                                       </td>
                                       <td className="py-1.5 text-gray-700">
-                                        {item.min_quantity ?? 1}
+                                        {item.minQuantity ?? 1}
                                       </td>
                                     </tr>
                                   ))}
@@ -1468,7 +1481,7 @@ function PriceListsTab({ products }: { products: Product[] }) {
                         )}
                       </>
                     )}
-                  </>
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -1524,28 +1537,25 @@ function NewDiscountForm({
       setError('Name is required');
       return;
     }
-    if (!value) {
+    if (!value && type !== 'bogo') {
       setError('Value is required');
       return;
     }
     setSaving(true);
     setError('');
     try {
-      await apiFetch('/catalog/discounts', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(),
-          code: code.trim().toUpperCase() || undefined,
-          type,
-          value: parseFloat(value),
-          min_order_value: minOrderValue ? parseFloat(minOrderValue) : undefined,
-          max_uses: maxUses ? parseInt(maxUses, 10) : undefined,
-          start_date: startDate || undefined,
-          end_date: endDate || undefined,
-          applicable_to: applicableTo,
-          product_ids: applicableTo === 'products' ? productIds : undefined,
-          status: 'active',
-        }),
+      await send('POST', '/catalog/discounts', {
+        name: name.trim(),
+        code: code.trim().toUpperCase() || undefined,
+        type,
+        value: type === 'bogo' ? 0 : parseFloat(value),
+        minOrderValue: minOrderValue ? parseFloat(minOrderValue) : undefined,
+        maxUses: maxUses ? parseInt(maxUses, 10) : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        applicableTo,
+        productIds: applicableTo === 'products' ? productIds : undefined,
+        status: 'active',
       });
       onSaved();
     } catch (err) {
@@ -1612,16 +1622,19 @@ function NewDiscountForm({
             <option value="bogo">BOGO</option>
           </select>
         </Field>
-        <Field label="Value">
-          <input
-            type="number"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            className={inputCls}
-            placeholder={type === 'percentage' ? '10 = 10%' : '0.00'}
-            step="0.01"
-          />
-        </Field>
+        {type !== 'bogo' && (
+          <Field label="Value">
+            <input
+              type="number"
+              min="0"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              className={inputCls}
+              placeholder={type === 'percentage' ? '10 = 10%' : '0.00'}
+              step="0.01"
+            />
+          </Field>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Min order value">
@@ -1704,9 +1717,10 @@ function ValidateCodeWidget() {
   const [orderValue, setOrderValue] = useState('');
   const [result, setResult] = useState<{
     valid: boolean;
-    discount_amount?: number;
-    message?: string;
+    savings?: number;
+    error?: string;
   } | null>(null);
+  const fmt = useFmt();
   const [loading, setLoading] = useState(false);
 
   const validate = async () => {
@@ -1714,19 +1728,16 @@ function ValidateCodeWidget() {
     setLoading(true);
     setResult(null);
     try {
-      const data = await apiFetch<{ valid: boolean; discount_amount?: number; message?: string }>(
-        '/catalog/discounts/validate',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            code: code.trim().toUpperCase(),
-            order_value: orderValue ? parseFloat(orderValue) : undefined,
-          }),
-        },
+      setResult(
+        await send('POST', '/catalog/discounts/validate', {
+          code: code.trim().toUpperCase(),
+          orderValue: orderValue ? parseFloat(orderValue) : 0,
+          // Checking a code here must not use it up
+          preview: true,
+        }),
       );
-      setResult(data);
-    } catch {
-      setResult({ valid: false, message: 'Validation failed. Check the code and try again.' });
+    } catch (err) {
+      setResult({ valid: false, error: message(err, 'The code could not be checked') });
     } finally {
       setLoading(false);
     }
@@ -1782,10 +1793,10 @@ function ValidateCodeWidget() {
             >
               {result.valid ? 'Valid coupon' : 'Invalid coupon'}
             </p>
-            {result.valid && result.discount_amount != null && (
-              <p className="text-xs text-green-700 mt-0.5">Saves {fmt(result.discount_amount)}</p>
+            {result.valid && !!result.savings && (
+              <p className="text-xs text-green-700 mt-0.5">Saves {fmt(result.savings)}</p>
             )}
-            {result.message && <p className="text-xs mt-0.5 text-gray-500">{result.message}</p>}
+            {result.error && <p className="text-xs mt-0.5 text-gray-500">{result.error}</p>}
           </div>
         </div>
       )}
@@ -1805,13 +1816,15 @@ function DiscountsTab({ products }: { products: Product[] }) {
   const [discounts, setDiscounts] = useState<Discount[]>([]);
   const [showNew, setShowNew] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const fmt = useFmt();
 
   const fetchDiscounts = useCallback(async () => {
     try {
-      const data = await apiFetch<Discount[]>('/catalog/discounts');
-      setDiscounts(Array.isArray(data) ? data : []);
-    } catch {
-      setDiscounts([]);
+      setDiscounts(await send<Discount[]>('GET', '/catalog/discounts'));
+      setError('');
+    } catch (err) {
+      setError(message(err, 'Failed to load discounts'));
     }
   }, []);
 
@@ -1822,10 +1835,10 @@ function DiscountsTab({ products }: { products: Product[] }) {
   const handleDelete = async (id: string) => {
     if (!confirm('Delete this discount?')) return;
     try {
-      await apiFetch(`/catalog/discounts/${id}`, { method: 'DELETE' });
+      await send('DELETE', `/catalog/discounts/${id}`);
       await fetchDiscounts();
     } catch (err) {
-      console.error('Failed to delete discount', err);
+      setError(message(err, 'Failed to delete discount'));
     }
   };
 
@@ -1837,9 +1850,9 @@ function DiscountsTab({ products }: { products: Product[] }) {
   };
 
   const formatDiscountValue = (d: Discount) => {
-    if (d.type === 'percentage') return `${d.value}%`;
+    if (d.type === 'percentage') return `${Number(d.value)}%`;
     if (d.type === 'fixed') return fmt(d.value);
-    return 'BOGO';
+    return d.type === 'bogo' ? 'BOGO' : 'Free shipping';
   };
 
   return (
@@ -1854,8 +1867,11 @@ function DiscountsTab({ products }: { products: Product[] }) {
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+        {error && <p className="px-6 pt-4 text-sm text-red-600">{error}</p>}
         {discounts.length === 0 ? (
-          <p className="px-6 py-12 text-sm text-gray-400 text-center">No discounts yet.</p>
+          <p className="px-6 py-12 text-sm text-gray-400 text-center">
+            {error ? 'Discounts are not available.' : 'No discounts yet.'}
+          </p>
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -1899,7 +1915,7 @@ function DiscountsTab({ products }: { products: Product[] }) {
                         </button>
                       </div>
                     ) : (
-                      <span className="text-gray-400 text-xs">—</span>
+                      <span className="text-gray-400 text-xs">-</span>
                     )}
                   </td>
                   <td className="px-4 py-3">
@@ -1910,16 +1926,13 @@ function DiscountsTab({ products }: { products: Product[] }) {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-gray-700 font-medium">{formatDiscountValue(d)}</td>
-                  <td className="px-4 py-3 text-gray-500">
-                    {d.min_order_value ? fmt(d.min_order_value) : '—'}
+                  <td className="px-4 py-3 text-gray-500">{fmt(d.minOrderValue)}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">
+                    {d.usedCount ?? 0}
+                    {d.maxUses ? `/${d.maxUses}` : ''}
                   </td>
                   <td className="px-4 py-3 text-gray-500 text-xs">
-                    {d.used_count ?? 0}
-                    {d.max_uses ? `/${d.max_uses}` : ''}
-                  </td>
-                  <td className="px-4 py-3 text-gray-500 text-xs">
-                    {d.start_date ? d.start_date.slice(0, 10) : '∞'} →{' '}
-                    {d.end_date ? d.end_date.slice(0, 10) : '∞'}
+                    {dateRange(d.startDate, d.endDate)}
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -1965,24 +1978,25 @@ function DiscountsTab({ products }: { products: Product[] }) {
 //  ROOT CLIENT COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export function CatalogClient({ initialProducts }: { initialProducts: Product[] }) {
+export function CatalogClient({
+  initialProducts,
+  currency,
+}: {
+  initialProducts: ProductRow[];
+  currency: string;
+}) {
   const [tab, setTab] = useState<Tab>('products');
-  const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [products, setProducts] = useState<Product[]>(() => initialProducts.map(toProduct));
+  const [error, setError] = useState('');
 
-  // Keep products up-to-date for cross-tab widgets
   const refreshProducts = useCallback(async () => {
     try {
-      const data = await apiFetch<Product[]>('/catalog/products');
-      setProducts(Array.isArray(data) ? data : []);
-    } catch {
-      // keep existing
+      setProducts((await send<ProductRow[]>('GET', '/catalog/products')).map(toProduct));
+      setError('');
+    } catch (err) {
+      setError(message(err, 'Failed to load products'));
     }
   }, []);
-
-  // Refresh products whenever tab switches to price lists or discounts
-  useEffect(() => {
-    if (tab !== 'products') refreshProducts();
-  }, [tab, refreshProducts]);
 
   return (
     <div className="px-8 py-8 max-w-full">
@@ -2010,10 +2024,14 @@ export function CatalogClient({ initialProducts }: { initialProducts: Product[] 
         ))}
       </div>
 
+      {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+
       {/* Tab content */}
-      {tab === 'products' && <ProductsTab initialProducts={products} />}
-      {tab === 'pricelists' && <PriceListsTab products={products} />}
-      {tab === 'discounts' && <DiscountsTab products={products} />}
+      <Currency.Provider value={currency}>
+        {tab === 'products' && <ProductsTab products={products} refresh={refreshProducts} />}
+        {tab === 'pricelists' && <PriceListsTab products={products} />}
+        {tab === 'discounts' && <DiscountsTab products={products} />}
+      </Currency.Provider>
     </div>
   );
 }

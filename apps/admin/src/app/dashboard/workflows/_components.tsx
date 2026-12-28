@@ -20,10 +20,10 @@ import {
   ChevronRight,
   ArrowDown,
 } from 'lucide-react';
+import { errorText } from '../settings/_errors';
 
 const TENANT_HEADERS = {
   'Content-Type': 'application/json',
-  'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
 };
 
 // ---------------------------------------------------------------------------
@@ -299,12 +299,12 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
         method: 'DELETE',
         headers: TENANT_HEADERS,
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       setWorkflows((prev) => prev.filter((w) => w.id !== wf.id));
       if (selected?.id === wf.id) setSelected(null);
       showToast('Workflow deleted');
-    } catch {
-      showToast('Failed to delete workflow', 'error');
+    } catch (err) {
+      showToast(errorText(err, 'Failed to delete workflow'), 'error');
     }
   }
 
@@ -315,10 +315,10 @@ export function WorkflowsClient({ initialWorkflows }: { initialWorkflows: Workfl
         method: 'POST',
         headers: TENANT_HEADERS,
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       showToast('Test run started. See History for the result.');
-    } catch {
-      showToast('Test run failed', 'error');
+    } catch (err) {
+      showToast(errorText(err, 'Test run failed'), 'error');
     }
   }
 
@@ -594,10 +594,10 @@ function WorkflowEditor({
         method: 'POST',
         headers: TENANT_HEADERS,
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       showToast('Test run started. See History for the result.');
-    } catch {
-      showToast('Test run failed', 'error');
+    } catch (err) {
+      showToast(errorText(err, 'Test run failed'), 'error');
     } finally {
       setTesting(false);
     }
@@ -1268,6 +1268,7 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
   const [runs, setRuns] = useState<WorkflowRun[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1275,14 +1276,11 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
       const res = await fetch(`/api/veska/workflows/${workflowId}/runs`, {
         headers: TENANT_HEADERS,
       });
-      if (res.ok) {
-        const data = await res.json();
-        setRuns(Array.isArray(data) ? data : (data.runs ?? []));
-      } else {
-        setRuns([]);
-      }
-    } catch {
-      setRuns([]);
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
+      setRuns(((await res.json()) as { runs: WorkflowRun[] }).runs);
+      setError('');
+    } catch (err) {
+      setError(errorText(err, 'Could not load the run history.'));
     } finally {
       setLoading(false);
     }
@@ -1293,11 +1291,17 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
   });
 
   async function decide(runId: string, approved: boolean) {
-    await fetch(`/api/veska/workflows/runs/${runId}/approve`, {
-      method: 'POST',
-      headers: TENANT_HEADERS,
-      body: JSON.stringify({ approved }),
-    });
+    try {
+      const res = await fetch(`/api/veska/workflows/runs/${runId}/approve`, {
+        method: 'POST',
+        headers: TENANT_HEADERS,
+        body: JSON.stringify({ approved }),
+      });
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
+    } catch (err) {
+      setError(errorText(err, 'Could not save your decision.'));
+      return;
+    }
     await load();
   }
 
@@ -1326,6 +1330,8 @@ function WorkflowRunHistory({ workflowId, onBack }: { workflowId: string; onBack
           Refresh
         </button>
       </div>
+
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {loading && (
         <div className="flex justify-center py-12">

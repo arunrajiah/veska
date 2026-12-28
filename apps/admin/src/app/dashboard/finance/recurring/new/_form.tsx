@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf } from '../_shared';
 
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'JPY'];
 
 const FREQUENCIES = [
   { value: 'weekly', label: 'Weekly' },
@@ -30,29 +32,26 @@ export default function NewRecurringForm() {
     const fd = new FormData(e.currentTarget);
 
     const body = {
-      tenantId: 'demo',
       name: fd.get('name'),
       frequency: fd.get('frequency'),
       startDate: fd.get('startDate'),
       endDate: fd.get('endDate') || undefined,
       templateData: {
         customerName: fd.get('customerName'),
+        customerEmail: fd.get('customerEmail') || undefined,
         amount: parseFloat(String(fd.get('amount') ?? '0')),
         currency: fd.get('currency') ?? 'USD',
-        dueInDays: parseInt(String(fd.get('dueInDays') ?? '30'), 10),
+        dueInDays: parseInt(String(fd.get('dueInDays') || '30'), 10),
+        notes: fd.get('notes') || undefined,
       },
     };
 
     try {
-      const res = await fetch(
-        '/api/veska/recurring-invoices',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        },
-      );
-      if (!res.ok) throw new Error(await res.text());
+      const res = await apiRequest('/recurring-invoices', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(await errorOf(res));
       router.push('/dashboard/finance/recurring');
       router.refresh();
     } catch (err) {
@@ -95,6 +94,17 @@ export default function NewRecurringForm() {
           />
         </div>
 
+        {/* Customer Email */}
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">Customer Email</label>
+          <input
+            name="customerEmail"
+            type="email"
+            placeholder="billing@acme.com"
+            className={inputClass}
+          />
+        </div>
+
         {/* Amount + Currency */}
         <div className="grid grid-cols-3 gap-4">
           <div className="col-span-2">
@@ -105,7 +115,7 @@ export default function NewRecurringForm() {
               name="amount"
               type="number"
               required
-              min="0"
+              min="0.01"
               step="0.01"
               placeholder="0.00"
               className={inputClass}
@@ -136,6 +146,12 @@ export default function NewRecurringForm() {
           <p className="text-xs text-gray-400 mt-1">
             Days from generation until the invoice due date.
           </p>
+        </div>
+
+        {/* Notes */}
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
+          <textarea name="notes" rows={3} className={inputClass} />
         </div>
       </div>
 

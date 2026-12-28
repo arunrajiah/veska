@@ -4,19 +4,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Shield, Key, LogOut, Smartphone, ChevronRight, Copy, Palette } from 'lucide-react';
 import { useTheme, type Theme } from '@/components/theme-provider.js';
 
-
-function getToken(): string {
-  if (typeof window === 'undefined') return '';
-  const match = document.cookie.split('; ').find((row) => row.startsWith('veska_session='));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-}
-
-function authHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${getToken()}`,
-  };
-}
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
 // ---------------------------------------------------------------------------
 // Toast
@@ -53,7 +42,8 @@ function TwoFactorSection({
 }: {
   showToast: (m: string, t?: 'success' | 'error') => void;
 }) {
-  const [mfaEnabled, setMfaEnabled] = useState(false);
+  // null until the API has answered
+  const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(null);
   const [step, setStep] = useState<MfaStep>('idle');
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState('');
   const [secret, setSecret] = useState('');
@@ -62,38 +52,24 @@ function TwoFactorSection({
   const [loading, setLoading] = useState(false);
   const [showDisableModal, setShowDisableModal] = useState(false);
   const [disableCode, setDisableCode] = useState('');
-  const [useBackupCode, setUseBackupCode] = useState(false);
 
-  // Mock initial status fetch
   useEffect(() => {
-    fetch(`/api/veska/auth/mfa/status`, { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d: { enabled?: boolean }) => setMfaEnabled(d.enabled ?? false))
-      .catch(() => setMfaEnabled(false));
-  }, []);
+    apiFetch<{ enabled: boolean }>('/auth/mfa/status')
+      .then((d) => setMfaEnabled(d.enabled))
+      .catch((err) => showToast(errorText(err), 'error'));
+  }, [showToast]);
 
   async function handleSetup() {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/auth/2fa/setup`, {
+      const d = await apiFetch<{ qrCodeDataUrl: string; secret: string }>('/auth/2fa/setup', {
         method: 'POST',
-        headers: authHeaders(),
       });
-      const d = (await res.json()) as {
-        otpAuthUrl?: string;
-        qrCodeDataUrl?: string;
-        secret?: string;
-        message?: string;
-      };
-      if (!res.ok) {
-        showToast(d.message ?? 'Setup failed', 'error');
-        return;
-      }
-      setQrCodeDataUrl(d.qrCodeDataUrl ?? '');
-      setSecret(d.secret ?? '');
+      setQrCodeDataUrl(d.qrCodeDataUrl);
+      setSecret(d.secret);
       setStep('setup');
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
@@ -103,27 +79,17 @@ function TwoFactorSection({
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/auth/2fa/verify`, {
+      const d = await apiFetch<{ backupCodes: string[] }>('/auth/2fa/verify', {
         method: 'POST',
-        headers: authHeaders(),
         body: JSON.stringify({ token: verifyCode }),
       });
-      const d = (await res.json()) as {
-        ok?: boolean;
-        backupCodes?: string[];
-        message?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        showToast(d.error ?? d.message ?? 'Invalid code', 'error');
-        return;
-      }
-      setBackupCodes(d.backupCodes ?? []);
+      setBackupCodes(d.backupCodes);
+      setVerifyCode('');
       setMfaEnabled(true);
       setStep('done');
-      showToast('2FA enabled successfully');
-    } catch {
-      showToast('Network error', 'error');
+      showToast('2FA enabled');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
@@ -133,23 +99,17 @@ function TwoFactorSection({
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/auth/2fa/disable`, {
+      await apiFetch('/auth/2fa/disable', {
         method: 'POST',
-        headers: authHeaders(),
         body: JSON.stringify({ token: disableCode }),
       });
-      const d = (await res.json()) as { ok?: boolean; error?: string; message?: string };
-      if (!res.ok) {
-        showToast(d.error ?? d.message ?? 'Failed to disable 2FA', 'error');
-        return;
-      }
       setMfaEnabled(false);
       setStep('idle');
       setShowDisableModal(false);
       setDisableCode('');
       showToast('2FA disabled');
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
@@ -181,13 +141,13 @@ function TwoFactorSection({
             <span
               className={`w-1.5 h-1.5 rounded-full ${mfaEnabled ? 'bg-green-500' : 'bg-gray-400'}`}
             />
-            {mfaEnabled ? 'Enabled' : 'Disabled'}
+            {mfaEnabled === null ? 'Checking' : mfaEnabled ? 'Enabled' : 'Disabled'}
           </span>
         </div>
       </div>
 
       {/* Idle state */}
-      {step === 'idle' && !mfaEnabled && (
+      {step === 'idle' && mfaEnabled === false && (
         <button
           onClick={() => void handleSetup()}
           disabled={loading}
@@ -333,38 +293,24 @@ function TwoFactorSection({
             <form onSubmit={(e) => void handleDisable(e)} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                  {useBackupCode ? 'Backup code' : 'Verification code'}
+                  Verification code
                 </label>
                 <input
                   type="text"
-                  inputMode={useBackupCode ? 'text' : 'numeric'}
-                  maxLength={useBackupCode ? 8 : 6}
+                  inputMode="numeric"
+                  maxLength={6}
                   required
                   autoFocus
                   value={disableCode}
-                  onChange={(e) =>
-                    setDisableCode(
-                      useBackupCode ? e.target.value : e.target.value.replace(/\D/g, ''),
-                    )
-                  }
+                  onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, ''))}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm font-mono tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent"
-                  placeholder={useBackupCode ? 'ABCDEFGH' : '000000'}
+                  placeholder="000000"
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setUseBackupCode((v) => !v);
-                  setDisableCode('');
-                }}
-                className="text-xs text-indigo-600 hover:text-indigo-700"
-              >
-                {useBackupCode ? 'Use authenticator code instead' : 'Use backup code instead'}
-              </button>
               <div className="flex gap-3">
                 <button
                   type="submit"
-                  disabled={loading || disableCode.length < (useBackupCode ? 1 : 6)}
+                  disabled={loading || disableCode.length < 6}
                   className="flex-1 text-sm bg-red-600 text-white py-2 rounded-lg hover:bg-red-700 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
                 >
                   {loading && (
@@ -377,7 +323,6 @@ function TwoFactorSection({
                   onClick={() => {
                     setShowDisableModal(false);
                     setDisableCode('');
-                    setUseBackupCode(false);
                   }}
                   className="flex-1 text-sm border border-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-50 transition-colors"
                 >
@@ -397,10 +342,10 @@ function TwoFactorSection({
 // ---------------------------------------------------------------------------
 interface Session {
   id: string;
-  ipAddress: string;
-  userAgent: string;
+  ipAddress: string | null;
+  userAgent: string | null;
   createdAt: string;
-  lastSeen: string;
+  lastSeenAt: string;
   isCurrent: boolean;
 }
 
@@ -416,16 +361,13 @@ function ActiveSessionsSection({
   const fetchSessions = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/auth/sessions`, { headers: authHeaders() });
-      const d = (await res.json()) as Session[] | { sessions?: Session[] };
-      const list = Array.isArray(d) ? d : (d.sessions ?? []);
-      setSessions(list);
-    } catch {
-      // keep empty on error
+      setSessions(await apiFetch<Session[]>('/auth/sessions'));
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     void fetchSessions();
@@ -434,18 +376,11 @@ function ActiveSessionsSection({
   async function revokeSession(id: string) {
     setRevoking(id);
     try {
-      const res = await fetch(`/api/veska/auth/sessions/${id}`, {
-        method: 'DELETE',
-        headers: authHeaders(),
-      });
-      if (!res.ok) {
-        showToast('Failed to revoke session', 'error');
-        return;
-      }
+      await apiFetch(`/auth/sessions/${id}`, { method: 'DELETE' });
       setSessions((s) => s.filter((x) => x.id !== id));
       showToast('Session revoked');
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setRevoking(null);
     }
@@ -454,18 +389,13 @@ function ActiveSessionsSection({
   async function revokeAll() {
     setRevoking('all');
     try {
-      const res = await fetch(`/api/veska/auth/sessions/revoke-all`, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
-      if (!res.ok) {
-        showToast('Failed to revoke sessions', 'error');
-        return;
+      for (const other of sessions.filter((x) => !x.isCurrent)) {
+        await apiFetch(`/auth/sessions/${other.id}`, { method: 'DELETE' });
+        setSessions((s) => s.filter((x) => x.id !== other.id));
       }
-      setSessions((s) => s.filter((x) => x.isCurrent));
       showToast('All other sessions revoked');
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setRevoking(null);
     }
@@ -532,10 +462,10 @@ function ActiveSessionsSection({
             <tbody className="divide-y divide-gray-50">
               {sessions.map((s) => (
                 <tr key={s.id} className={s.isCurrent ? 'bg-green-50/40' : ''}>
-                  <td className="py-3 pr-4 font-mono text-xs text-gray-700">{s.ipAddress}</td>
+                  <td className="py-3 pr-4 font-mono text-xs text-gray-700">{s.ipAddress ?? '-'}</td>
                   <td className="py-3 pr-4 text-xs text-gray-600">
                     <div className="flex items-center gap-2">
-                      {truncate(s.userAgent, 48)}
+                      {truncate(s.userAgent ?? 'Unknown', 48)}
                       {s.isCurrent && (
                         <span className="inline-flex items-center text-xs font-medium px-2 py-0.5 bg-green-100 text-green-700 rounded-full border border-green-200">
                           Current
@@ -547,7 +477,7 @@ function ActiveSessionsSection({
                     {fmt(s.createdAt)}
                   </td>
                   <td className="py-3 pr-4 text-xs text-gray-500 whitespace-nowrap">
-                    {fmt(s.lastSeen)}
+                    {fmt(s.lastSeenAt)}
                   </td>
                   <td className="py-3 text-right">
                     {!s.isCurrent && (
@@ -570,214 +500,6 @@ function ActiveSessionsSection({
             </tbody>
           </table>
         </div>
-      )}
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Section 3: SSO Configuration
-// ---------------------------------------------------------------------------
-type SsoProvider = 'google' | 'github' | 'microsoft' | 'oidc';
-
-interface SsoConfig {
-  provider: SsoProvider;
-  clientId: string;
-  clientSecret: string;
-  discoveryUrl: string;
-  enabled: boolean;
-}
-
-const PROVIDER_LABELS: Record<SsoProvider, string> = {
-  google: 'Google',
-  github: 'GitHub',
-  microsoft: 'Microsoft',
-  oidc: 'Custom OIDC',
-};
-
-function SsoConfigSection({
-  showToast,
-}: {
-  showToast: (m: string, t?: 'success' | 'error') => void;
-}) {
-  const [config, setConfig] = useState<SsoConfig>({
-    provider: 'google',
-    clientId: '',
-    clientSecret: '',
-    discoveryUrl: '',
-    enabled: false,
-  });
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [showSecret, setShowSecret] = useState(false);
-
-  useEffect(() => {
-    fetch(`/api/veska/auth/sso/config`, { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d: Partial<SsoConfig>) => {
-        setConfig((prev) => ({ ...prev, ...d }));
-      })
-      .catch(() => {
-        /* use defaults */
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/veska/auth/sso/config`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify(config),
-      });
-      const d = (await res.json()) as { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Failed to save SSO config', 'error');
-        return;
-      }
-      showToast('SSO configuration saved');
-    } catch {
-      showToast('Network error', 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <section className="bg-white border border-gray-200 rounded-xl p-6">
-      <div className="flex items-center gap-3 mb-5">
-        <div className="p-2 bg-indigo-50 rounded-lg">
-          <Shield size={18} className="text-indigo-600" />
-        </div>
-        <div>
-          <h2 className="text-sm font-semibold text-gray-900">SSO Configuration</h2>
-          <p className="text-xs text-gray-500">Configure single sign-on for your organization</p>
-        </div>
-        {/* Enabled toggle */}
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-gray-500">Enabled</span>
-          <button
-            type="button"
-            onClick={() => setConfig((c) => ({ ...c, enabled: !c.enabled }))}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-              config.enabled ? 'bg-indigo-600' : 'bg-gray-200'
-            }`}
-          >
-            <span
-              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#fff] shadow transition-transform ${
-                config.enabled ? 'translate-x-4.5' : 'translate-x-0.5'
-              }`}
-            />
-          </button>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="text-sm text-gray-400 py-4">Loading SSO configuration…</div>
-      ) : (
-        <form onSubmit={(e) => void handleSave(e)} className="space-y-4 max-w-lg">
-          {/* Provider */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Provider</label>
-            <select
-              value={config.provider}
-              onChange={(e) =>
-                setConfig((c) => ({ ...c, provider: e.target.value as SsoProvider }))
-              }
-              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-            >
-              {(Object.keys(PROVIDER_LABELS) as SsoProvider[]).map((p) => (
-                <option key={p} value={p}>
-                  {PROVIDER_LABELS[p]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Client ID */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Client ID</label>
-            <input
-              type="text"
-              value={config.clientId}
-              onChange={(e) => setConfig((c) => ({ ...c, clientId: e.target.value }))}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              placeholder="your-client-id"
-            />
-          </div>
-
-          {/* Client Secret */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Client Secret</label>
-            <div className="relative">
-              <input
-                type={showSecret ? 'text' : 'password'}
-                value={config.clientSecret}
-                onChange={(e) => setConfig((c) => ({ ...c, clientSecret: e.target.value }))}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 pr-10 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                placeholder="••••••••••••••••"
-              />
-              <button
-                type="button"
-                onClick={() => setShowSecret((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-              >
-                {showSecret ? (
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24" />
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                  </svg>
-                ) : (
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* Discovery URL — only for Custom OIDC */}
-          {config.provider === 'oidc' && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                Discovery URL
-              </label>
-              <input
-                type="url"
-                value={config.discoveryUrl}
-                onChange={(e) => setConfig((c) => ({ ...c, discoveryUrl: e.target.value }))}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                placeholder="https://your-idp.example.com/.well-known/openid-configuration"
-              />
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 text-sm bg-indigo-600 text-white px-5 py-2.5 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-60"
-          >
-            {saving && (
-              <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
-            )}
-            Save configuration
-          </button>
-        </form>
       )}
     </section>
   );
@@ -846,7 +568,6 @@ export function SecuritySettingsClient() {
         <ThemeSection />
         <TwoFactorSection showToast={showToast} />
         <ActiveSessionsSection showToast={showToast} />
-        <SsoConfigSection showToast={showToast} />
       </div>
     </div>
   );

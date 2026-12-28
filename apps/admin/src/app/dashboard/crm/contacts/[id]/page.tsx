@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api.js';
 import { ContactDetailClient } from './_components.js';
+import { errorText } from '../../../settings/_errors.js';
 import { CallPanel } from '@/components/call-panel';
 import { CrmAiPanel } from '@/components/crm-ai-panel';
 
@@ -16,22 +17,21 @@ interface DealRecord {
   data: Record<string, unknown>;
 }
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
 export default async function ContactDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
   let record: ContactRecord | null = null;
+  let problem = '';
   try {
-    record = await apiFetch<ContactRecord>(`/api/v1/crm/contacts/${id}`, TENANT_ID);
-  } catch {
-    record = null;
+    record = await apiFetch<ContactRecord>(`/api/v1/crm/contacts/${id}`, '');
+  } catch (err) {
+    problem = errorText(err, 'Could not load this record.');
   }
 
   if (!record) {
     return (
       <div className="px-4 py-8 max-w-3xl">
-        <p className="text-gray-500 text-sm">Contact not found.</p>
+        <p className="text-gray-500 text-sm">{problem}</p>
         <Link
           href="/dashboard/crm/contacts"
           className="mt-4 inline-block text-sm text-gray-600 hover:text-gray-900"
@@ -46,7 +46,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
   try {
     const res = await apiFetch<{ data: DealRecord[] } | DealRecord[]>(
       `/api/v1/crm/deals?contactId=${id}&limit=20`,
-      TENANT_ID,
+      '',
     );
     deals = Array.isArray(res) ? res : ((res as { data: DealRecord[] }).data ?? []);
   } catch {
@@ -54,7 +54,6 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
   }
 
   const d = record.data;
-  const aiSummary = d['aiSummary'] as string | undefined;
 
   return (
     <div className="px-4 py-8 max-w-5xl">
@@ -67,7 +66,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
         </Link>
       </div>
 
-      <ContactDetailClient contactId={id} data={d} aiSummary={aiSummary} deals={deals} />
+      <ContactDetailClient contactId={id} data={d} deals={deals} />
       <CallPanel contactId={id} />
       <CrmAiPanel contactId={id} />
     </div>

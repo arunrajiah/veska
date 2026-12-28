@@ -2,10 +2,16 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { callApi, messageOf } from '../../../service-desk/_api';
+import type { EmployeeOption } from '../../_fields';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
-
-export default function DepartmentForm() {
+export default function DepartmentForm({
+  employees,
+  currency,
+}: {
+  employees: EmployeeOption[];
+  currency: string;
+}) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -25,20 +31,11 @@ export default function DepartmentForm() {
     };
 
     try {
-      const res = await fetch(`/api/veska/hr/departments`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await callApi('/hr/departments', 'POST', body);
       router.push('/dashboard/hr/departments');
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create department');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -64,16 +61,24 @@ export default function DepartmentForm() {
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Head (employee name / ID)
-            </label>
-            <input
+            <label className="block text-xs font-medium text-gray-700 mb-1">Head</label>
+            <select
               name="head_id"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
+              defaultValue=""
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+            >
+              <option value="">Nobody yet</option>
+              {employees.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Budget</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">
+              Budget ({currency})
+            </label>
             <input
               name="budget"
               type="number"

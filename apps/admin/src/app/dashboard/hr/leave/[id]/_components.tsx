@@ -2,79 +2,59 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { callApi, messageOf } from '../../../service-desk/_api';
 
-interface ActionButtonsProps {
+export function LeaveDecision({
+  leaveId,
+  currentStatus,
+}: {
   leaveId: string;
-  tenantId: string;
   currentStatus: string;
-}
-
-export function ApproveButton({ leaveId, tenantId, currentStatus }: ActionButtonsProps) {
+}) {
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
-  const handleApprove = async () => {
-    setLoading(true);
+  async function decide(status: 'approved' | 'rejected') {
+    setLoading(status);
+    setError('');
     try {
-      await fetch(`/api/veska/hr/leave/${leaveId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': tenantId,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({ status: 'approved' }),
-      });
-      router.refresh();
+      await callApi(`/hr/leave/${leaveId}`, 'PATCH', { status });
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
-      setLoading(false);
+      setLoading(null);
+      router.refresh();
     }
-  };
-
-  if (currentStatus === 'approved') return null;
+  }
 
   return (
-    <button
-      onClick={() => void handleApprove()}
-      disabled={loading}
-      className="text-sm px-4 py-2 rounded-lg bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
-    >
-      {loading ? 'Approving…' : 'Approve'}
-    </button>
-  );
-}
-
-export function RejectButton({ leaveId, tenantId, currentStatus }: ActionButtonsProps) {
-  const router = useRouter();
-  const [loading, setLoading] = useState(false);
-
-  const handleReject = async () => {
-    setLoading(true);
-    try {
-      await fetch(`/api/veska/hr/leave/${leaveId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': tenantId,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({ status: 'rejected' }),
-      });
-      router.refresh();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (currentStatus === 'rejected') return null;
-
-  return (
-    <button
-      onClick={() => void handleReject()}
-      disabled={loading}
-      className="text-sm px-4 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
-    >
-      {loading ? 'Rejecting…' : 'Reject'}
-    </button>
+    <div>
+      <div className="flex justify-end gap-2">
+        {currentStatus !== 'approved' && (
+          <button
+            onClick={() => void decide('approved')}
+            disabled={loading !== null}
+            className="text-sm px-4 py-2 rounded-lg bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
+          >
+            {loading === 'approved' ? 'Approving…' : 'Approve'}
+          </button>
+        )}
+        {currentStatus !== 'rejected' && (
+          <button
+            onClick={() => void decide('rejected')}
+            disabled={loading !== null}
+            className="text-sm px-4 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+          >
+            {loading === 'rejected' ? 'Rejecting…' : 'Reject'}
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-red-600 text-right">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

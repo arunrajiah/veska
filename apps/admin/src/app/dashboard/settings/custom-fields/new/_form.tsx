@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../../_errors';
 
 const ENTITY_TYPES = [
   { value: 'invoice', label: 'Invoice' },
@@ -73,11 +75,14 @@ export default function NewCustomFieldForm() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setSaving(true);
     setError('');
+    if (type === 'select' && options.length === 0) {
+      setError('Add at least one option.');
+      return;
+    }
+    setSaving(true);
 
     const body: Record<string, unknown> = {
-      tenantId: 'demo',
       entityType,
       label,
       name,
@@ -92,19 +97,11 @@ export default function NewCustomFieldForm() {
     }
 
     try {
-      const res = await fetch(
-        '/api/veska/custom-fields/defs',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        },
-      );
-      if (!res.ok) throw new Error(await res.text());
+      await apiFetch('/custom-fields/defs', { method: 'POST', body: JSON.stringify(body) });
       router.push('/dashboard/settings/custom-fields');
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create custom field');
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -184,7 +181,7 @@ export default function NewCustomFieldForm() {
           </select>
         </div>
 
-        {/* Options — shown only when type=select */}
+        {/* Options, shown only when type=select */}
         {type === 'select' && (
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Options</label>

@@ -71,10 +71,11 @@ const ENTITY_DOT: Record<string, string> = {
   invoice: 'bg-green-500',
   expense: 'bg-amber-500',
   employee: 'bg-blue-500',
-  order: 'bg-purple-500',
+  salesorder: 'bg-purple-500',
+  purchaseorder: 'bg-purple-500',
   project: 'bg-indigo-500',
   deal: 'bg-emerald-500',
-  leave: 'bg-orange-500',
+  leaverequest: 'bg-orange-500',
   payroll: 'bg-teal-500',
   product: 'bg-rose-500',
 };
@@ -109,6 +110,7 @@ function KpiCard({
 export function DashboardBody({
   stats,
   statsError,
+  activityError,
   activity,
   todayLabel,
   welcomeText,
@@ -116,6 +118,7 @@ export function DashboardBody({
 }: {
   stats: DashboardStats | null;
   statsError: boolean;
+  activityError: boolean;
   activity: ActivityItem[];
   todayLabel: string;
   welcomeText: string;
@@ -124,7 +127,7 @@ export function DashboardBody({
   const { currency, converted, currencySelector } = useDashboardCurrency();
 
   const s = stats;
-  const dash = '—';
+  const dash = '-';
 
   const fmt = (usd: number) =>
     new Intl.NumberFormat('en-US', { style: 'currency', currency, notation: 'compact' }).format(
@@ -149,7 +152,7 @@ export function DashboardBody({
 
       {statsError && (
         <p className="text-xs text-red-500 -mt-4">
-          Could not load stats — showing placeholder values.
+          The figures could not be loaded. Refresh the page to try again.
         </p>
       )}
 
@@ -310,7 +313,9 @@ export function DashboardBody({
             <Clock size={15} className="text-gray-400" />
             <h2 className="text-sm font-semibold text-gray-900">Recent Activity</h2>
           </div>
-          {activity.length === 0 ? (
+          {activityError ? (
+            <p className="text-sm text-red-500">Recent activity could not be loaded.</p>
+          ) : activity.length === 0 ? (
             <p className="text-sm text-gray-400">No recent activity.</p>
           ) : (
             <div className="space-y-3">
@@ -324,7 +329,10 @@ export function DashboardBody({
                       <span className="text-xs font-medium text-gray-700 truncate">
                         {item.verb}
                       </span>
-                      <span className="text-xs text-gray-400 flex-shrink-0 whitespace-nowrap">
+                      <span
+                        suppressHydrationWarning
+                        className="text-xs text-gray-400 flex-shrink-0 whitespace-nowrap"
+                      >
                         {relativeTime(item.createdAt)}
                       </span>
                     </div>

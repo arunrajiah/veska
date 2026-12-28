@@ -3,26 +3,12 @@
 import { useState } from 'react';
 import { Hash, Mail, MessageCircle, Send, MessageSquare, Inbox } from 'lucide-react';
 
-export interface AuditEvent {
-  id: string;
-  action: string;
-  createdAt: string;
-  tenantId?: string;
-  metadata?: {
-    channelName?: string;
-    channel?: string;
-    senderChannelId?: string;
-    identityId?: string;
-    response?: string;
-    actionType?: string;
-    [key: string]: unknown;
-  };
-}
-
-type ChannelKey = 'slack' | 'email' | 'whatsapp' | 'telegram' | 'all';
+import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
+import type { Ticket } from '../support/page';
 
 const CHANNEL_CONFIG: Record<
-  Exclude<ChannelKey, 'all'>,
+  string,
   {
     icon: React.ComponentType<{ size?: number; className?: string }>;
     color: string;
@@ -51,13 +37,19 @@ const CHANNEL_CONFIG: Record<
   },
 };
 
-function detectChannel(event: AuditEvent): Exclude<ChannelKey, 'all'> {
-  const raw = (event.metadata?.channelName ?? event.metadata?.channel ?? '').toLowerCase();
-  if (raw.includes('slack')) return 'slack';
-  if (raw.includes('email')) return 'email';
-  if (raw.includes('whatsapp')) return 'whatsapp';
-  if (raw.includes('telegram')) return 'telegram';
-  return 'slack';
+const OTHER_CHANNEL = {
+  icon: MessageSquare,
+  color: 'text-gray-500',
+  badge: 'bg-gray-100 text-gray-600',
+  label: 'Other',
+};
+
+function channelOf(t: Ticket) {
+  return CHANNEL_CONFIG[(t.data.channel ?? '').toLowerCase()] ?? OTHER_CHANNEL;
+}
+
+function senderOf(t: Ticket): string {
+  return t.data.contactName ?? t.data.contactEmail ?? 'Unknown sender';
 }
 
 function relativeTime(iso: string): string {
@@ -75,134 +67,69 @@ function truncate(str: string, max: number): string {
   return str.length <= max ? str : str.slice(0, max) + '…';
 }
 
-function formatMetaValue(val: unknown): string | null {
-  if (val === null || val === undefined || val === '') return null;
-  if (typeof val === 'object') return JSON.stringify(val);
-  return String(val);
-}
-
 // ─── Conversation Detail ──────────────────────────────────────────────────────
-function ConversationDetail({ event }: { event: AuditEvent }) {
-  const channel = detectChannel(event);
-  const cfg = CHANNEL_CONFIG[channel];
+function ConversationDetail({ ticket }: { ticket: Ticket }) {
+  const cfg = channelOf(ticket);
   const Icon = cfg.icon;
-  const meta = event.metadata ?? {};
-  const sender = meta.senderChannelId ?? meta.identityId ?? 'Unknown sender';
-
-  const metaEntries = Object.entries(meta).filter(([, v]) => {
-    const s = formatMetaValue(v);
-    return s !== null && s !== '' && s !== 'null' && s !== 'undefined';
-  });
 
   return (
     <div className="flex flex-col h-full overflow-y-auto">
       {/* Header */}
       <div className="px-6 py-4 border-b border-gray-200 bg-white flex items-center gap-3 flex-shrink-0">
-        <div className={`p-2 rounded-lg bg-gray-50`}>
+        <div className="p-2 rounded-lg bg-gray-50">
           <Icon size={16} className={cfg.color} />
         </div>
-        <div>
-          <p className="text-sm font-medium text-gray-900">{sender}</p>
-          <span
-            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${cfg.badge}`}
-          >
-            {cfg.label}
-          </span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-gray-900 truncate">{ticket.data.subject}</p>
+          <p className="text-xs text-gray-500">
+            {senderOf(ticket)}, {cfg.label}
+          </p>
         </div>
-        <span className="ml-auto text-xs text-gray-400">{relativeTime(event.createdAt)}</span>
+        <Link
+          href={`/dashboard/support/tickets/${ticket.id}`}
+          className="ml-auto flex-shrink-0 text-xs text-gray-600 border border-gray-200 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition-colors"
+        >
+          Open ticket to reply
+        </Link>
       </div>
 
-      <div className="flex-1 px-6 py-5 space-y-5 overflow-y-auto">
-        {/* Message metadata card */}
-        <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-2">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-            Event Info
-          </p>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-            <div>
-              <span className="text-gray-400">Action</span>
-              <p className="text-gray-700 font-medium mt-0.5 font-mono">{event.action}</p>
-            </div>
-            <div>
-              <span className="text-gray-400">Timestamp</span>
-              <p className="text-gray-700 font-medium mt-0.5">
-                {new Date(event.createdAt).toLocaleString()}
-              </p>
-            </div>
-            {event.tenantId && (
-              <div>
-                <span className="text-gray-400">Tenant</span>
-                <p className="text-gray-700 font-medium mt-0.5">{event.tenantId}</p>
-              </div>
-            )}
-            {meta.identityId && (
-              <div>
-                <span className="text-gray-400">Identity</span>
-                <p className="text-gray-700 font-medium mt-0.5 truncate">
-                  {String(meta.identityId)}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* AI Response */}
-        {meta.response && (
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-              AI Response
+      <div className="flex-1 px-6 py-5 space-y-3 overflow-y-auto">
+        {ticket.data.messages?.map((m, i) => (
+          <div
+            key={`${m.at}-${i}`}
+            className={`w-fit max-w-[85%] rounded-xl px-4 py-2.5 ${m.from === 'team' ? 'ml-auto bg-gray-900 text-white' : 'bg-white border border-gray-200 text-gray-800'}`}
+          >
+            <p className="text-sm whitespace-pre-wrap break-words">{m.text}</p>
+            <p className="text-xs mt-1 opacity-60">
+              {m.from === 'team' ? 'Your team' : (m.name ?? senderOf(ticket))}, <LocalTime value={m.at} />
             </p>
-            <div className="bg-indigo-50 border border-indigo-100 rounded-xl rounded-tl-sm p-4">
-              <p className="text-sm text-gray-800 leading-relaxed whitespace-pre-wrap">
-                {String(meta.response)}
-              </p>
-            </div>
           </div>
-        )}
-
-        {/* Metadata key-value pairs */}
-        {metaEntries.length > 0 && (
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-              Metadata
-            </p>
-            <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100 overflow-hidden">
-              {metaEntries.map(([key, val]) => {
-                const display = formatMetaValue(val);
-                if (!display) return null;
-                return (
-                  <div key={key} className="flex items-start gap-4 px-4 py-2.5 text-xs">
-                    <span className="text-gray-400 font-mono min-w-[120px] flex-shrink-0">
-                      {key}
-                    </span>
-                    <span className="text-gray-700 break-all">{display}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        ))}
       </div>
     </div>
   );
 }
 
 // ─── Main Client ──────────────────────────────────────────────────────────────
-const FILTER_TABS: ChannelKey[] = ['all', 'slack', 'email', 'whatsapp', 'telegram'];
+const FILTER_TABS = ['all', 'slack', 'email', 'whatsapp', 'telegram'];
 
-export function InboxClient({ events }: { events: AuditEvent[] }) {
-  const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const [channelFilter, setChannelFilter] = useState<ChannelKey>('all');
+export function InboxClient({
+  conversations,
+  loadError,
+}: {
+  conversations: Ticket[];
+  loadError: string | null;
+}) {
+  const [selected, setSelected] = useState<Ticket | null>(null);
+  const [channelFilter, setChannelFilter] = useState('all');
   const [search, setSearch] = useState('');
 
-  const filtered = events.filter((ev) => {
-    if (channelFilter !== 'all' && detectChannel(ev) !== channelFilter) return false;
+  const filtered = conversations.filter((t) => {
+    if (channelFilter !== 'all' && (t.data.channel ?? '').toLowerCase() !== channelFilter) return false;
     if (search) {
       const q = search.toLowerCase();
-      const sender = (ev.metadata?.senderChannelId ?? ev.metadata?.identityId ?? '').toLowerCase();
-      const action = ev.action.toLowerCase();
-      const resp = (ev.metadata?.response ?? '').toLowerCase();
-      if (!sender.includes(q) && !action.includes(q) && !resp.includes(q)) return false;
+      const text = [senderOf(t), t.data.contactEmail, t.data.subject, ...(t.data.messages ?? []).map((m) => m.text)];
+      if (!text.some((v) => v?.toLowerCase().includes(q))) return false;
     }
     return true;
   });
@@ -235,7 +162,7 @@ export function InboxClient({ events }: { events: AuditEvent[] }) {
         <div className="flex gap-1 px-3 py-2 border-b border-gray-100 overflow-x-auto scrollbar-none">
           {FILTER_TABS.map((tab) => {
             const isActive = channelFilter === tab;
-            const label = tab === 'all' ? 'All' : CHANNEL_CONFIG[tab].label;
+            const label = tab === 'all' ? 'All' : CHANNEL_CONFIG[tab]?.label;
             return (
               <button
                 key={tab}
@@ -252,25 +179,26 @@ export function InboxClient({ events }: { events: AuditEvent[] }) {
 
         {/* List */}
         <div className="flex-1 overflow-y-auto">
-          {filtered.length === 0 ? (
+          {loadError ? (
+            <p role="alert" className="m-4 text-xs text-red-600">
+              Could not load messages: {loadError}
+            </p>
+          ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-center px-6 py-12">
               <MessageSquare size={28} className="text-gray-300 mb-2" />
               <p className="text-xs text-gray-400">No messages yet.</p>
             </div>
           ) : (
-            filtered.map((event) => {
-              const channel = detectChannel(event);
-              const cfg = CHANNEL_CONFIG[channel];
+            filtered.map((ticket) => {
+              const cfg = channelOf(ticket);
               const Icon = cfg.icon;
-              const meta = event.metadata ?? {};
-              const sender = meta.senderChannelId ?? meta.identityId ?? event.action;
-              const preview = meta.response ? truncate(String(meta.response), 70) : event.action;
-              const isSelected = selected?.id === event.id;
+              const last = ticket.data.messages?.at(-1);
+              const isSelected = selected?.id === ticket.id;
 
               return (
                 <button
-                  key={event.id}
-                  onClick={() => setSelected(isSelected ? null : event)}
+                  key={ticket.id}
+                  onClick={() => setSelected(isSelected ? null : ticket)}
                   className={`w-full text-left px-4 py-3 border-b border-gray-50 transition-colors ${
                     isSelected ? 'bg-indigo-50 border-l-2 border-l-indigo-500' : 'hover:bg-gray-50'
                   }`}
@@ -278,13 +206,13 @@ export function InboxClient({ events }: { events: AuditEvent[] }) {
                   <div className="flex items-center gap-2 mb-1">
                     <Icon size={12} className={cfg.color + ' flex-shrink-0'} />
                     <span className="text-xs font-medium text-gray-700 truncate flex-1">
-                      {truncate(String(sender), 28)}
+                      {truncate(senderOf(ticket), 28)}
                     </span>
                     <span className="text-xs text-gray-400 flex-shrink-0">
-                      {relativeTime(event.createdAt)}
+                      {last ? relativeTime(last.at) : ''}
                     </span>
                   </div>
-                  <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">{preview}</p>
+                  <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">{truncate(last?.text ?? '', 70)}</p>
                   <span
                     className={`inline-flex items-center mt-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium ${cfg.badge}`}
                   >
@@ -300,7 +228,7 @@ export function InboxClient({ events }: { events: AuditEvent[] }) {
       {/* Right panel */}
       <div className="flex-1 bg-gray-50 overflow-hidden">
         {selected ? (
-          <ConversationDetail event={selected} />
+          <ConversationDetail ticket={selected} />
         ) : (
           <div className="flex flex-col items-center justify-center h-full text-center px-6">
             <MessageSquare size={40} className="text-gray-200 mb-3" />

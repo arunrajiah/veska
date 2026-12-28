@@ -2,10 +2,10 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { callApi, messageOf } from '../../../service-desk/_api';
+import { CurrencySelect } from '../../../hr/_fields';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
-
-export default function RunForm() {
+export default function RunForm({ currency }: { currency: string }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -17,26 +17,20 @@ export default function RunForm() {
 
     const fd = new FormData(e.currentTarget);
     const body = {
-      period_start: fd.get('period_start') as string,
-      period_end: fd.get('period_end') as string,
+      name: fd.get('name') as string,
+      period: fd.get('period') as string,
+      periodStart: fd.get('period_start') as string,
+      periodEnd: fd.get('period_end') as string,
+      currency: fd.get('currency') as string,
       notes: (fd.get('notes') as string) || undefined,
     };
 
     try {
-      const res = await fetch(`/api/veska/payroll/runs`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      router.push('/dashboard/payroll/runs');
+      const run = await callApi<{ id: string }>('/payroll-runs', 'POST', body);
+      router.push(`/dashboard/payroll/runs/${run.id}`);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create pay run');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -46,12 +40,44 @@ export default function RunForm() {
     <div className="px-8 py-8 max-w-xl">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-gray-900">New pay run</h1>
+        <p className="text-sm text-gray-500 mt-1">
+          Every active employee paid in this currency is added with their gross pay for the period.
+          Hourly staff are paid for their approved hours. You enter tax and other deductions on the
+          next page.
+        </p>
       </div>
 
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="bg-white border border-gray-200 rounded-xl p-6 space-y-4"
       >
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">Name *</label>
+          <input
+            name="name"
+            required
+            placeholder="e.g. May 2026 payroll"
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Paid *</label>
+            <select
+              name="period"
+              defaultValue="monthly"
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+            >
+              <option value="monthly">Monthly</option>
+              <option value="bi-weekly">Every two weeks</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Currency *</label>
+            <CurrencySelect defaultValue={currency} />
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Period start *</label>

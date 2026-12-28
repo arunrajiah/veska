@@ -7,42 +7,24 @@ import {
   Users,
   Ticket,
   TrendingUp,
-  PieChart,
+  FileText,
   Sparkles,
   Download,
   RefreshCw,
   AlertCircle,
 } from 'lucide-react';
-import { LineChart, BarChart, DonutChart, KPICard } from './_charts.js';
-
-
-function getCookie(name: string): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.split('; ').find((row) => row.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : null;
-}
-
-function tenantHeaders(extra?: HeadersInit): HeadersInit {
-  const tenantId = getCookie('veska_tenant') ?? process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-  const identityId = getCookie('veska_identity') ?? getCookie('veska_user') ?? 'system';
-  const session = getCookie('veska_session');
-  return {
-    'X-Veska-Tenant-Id': tenantId,
-    'X-Veska-Identity-Id': identityId,
-    ...(session ? { Authorization: `Bearer ${session}` } : {}),
-    ...extra,
-  };
-}
+import { apiRequest } from '@/lib/api-client';
+import { LineChart, BarChart, DonutChart, KPICard } from './_charts';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface AnalyticsSummary {
-  revenue30d?: number;
-  expenses30d?: number;
-  headcount?: number;
-  openTickets?: number;
-  pipelineValue?: number;
-  budgetUtilPct?: number;
+export interface AnalyticsSummary {
+  revenue30d: number;
+  expenses30d: number;
+  headcount: number;
+  openTickets: number;
+  pipelineValue: number;
+  openInvoicesValue: number;
 }
 
 type Period = '30d' | '90d' | '12m';
@@ -52,19 +34,17 @@ interface ChartData {
   datasets: { label: string; data: number[]; color: string }[];
 }
 
-interface DonutSlice {
-  label: string;
-  value: number;
-  color: string;
+/** Charts split by category have one colour per bar or slice. */
+interface CategoryData {
+  labels: string[];
+  datasets: { label: string; data: number[]; color: string[] }[];
 }
 
 interface AIReportResult {
-  title?: string;
-  chartType?: 'bar' | 'line' | 'pie' | string;
-  chartData?: ChartData;
-  columns?: string[];
-  rows?: Record<string, unknown>[];
-  error?: string;
+  title: string;
+  chartType: string;
+  columns: string[];
+  rows: unknown[][];
 }
 
 // ─── Chart colours palette ────────────────────────────────────────────────────
@@ -108,11 +88,11 @@ function useChartData<T>(url: string, deps: unknown[]) {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(url, { headers: tenantHeaders(), cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await apiRequest(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(await errorOf(res));
       setData((await res.json()) as T);
-    } catch {
-      setError('Could not load');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load');
       setData(null);
     } finally {
       setLoading(false);
@@ -129,10 +109,9 @@ function useChartData<T>(url: string, deps: unknown[]) {
 // ─── Revenue chart ────────────────────────────────────────────────────────────
 
 function RevenueChart({ period }: { period: Period }) {
-  const { data, loading, error } = useChartData<ChartData>(
-    `/api/veska/analytics/revenue?period=${period}`,
-    [period],
-  );
+  const { data, loading, error } = useChartData<ChartData>(`/analytics/revenue?period=${period}`, [
+    period,
+  ]);
 
   const chartData: ChartData = data ?? {
     labels: [],
@@ -147,89 +126,47 @@ function RevenueChart({ period }: { period: Period }) {
 // ─── Expenses donut ───────────────────────────────────────────────────────────
 
 function ExpensesDonut({ period }: { period: Period }) {
-  const { data, loading, error } = useChartData<DonutSlice[] | { categories?: DonutSlice[] }>(
-    `/api/veska/analytics/expenses?period=${period}`,
+  const { data, loading, error } = useChartData<CategoryData>(
+    `/analytics/expenses?period=${period}`,
     [period],
   );
 
-  let slices: DonutSlice[] = [];
-  if (data) {
-    const raw = Array.isArray(data)
-      ? data
-      : ((data as { categories?: DonutSlice[] }).categories ?? []);
-    slices = raw.map((s, i) => ({ ...s, color: s.color ?? paletteColor(i) }));
-  }
-
   if (loading) return <ChartSkeleton height={200} />;
   if (error) return <ChartError message={error} />;
+  const values = data?.datasets[0]?.data ?? [];
+  const slices = (data?.labels ?? []).map((label, i) => ({
+    label,
+    value: values[i] ?? 0,
+    color: paletteColor(i),
+  }));
   return <DonutChart data={slices} title="Expenses by category" />;
 }
 
 // ─── Pipeline bar ─────────────────────────────────────────────────────────────
 
 function PipelineBar() {
-  const { data, loading, error } = useChartData<
-    ChartData | { stages?: { label: string; value: number }[] }
-  >(`/api/veska/analytics/pipeline`, []);
-
-  let chartData: ChartData = {
-    labels: [],
-    datasets: [{ label: 'Pipeline', data: [], color: paletteColor(4) }],
-  };
-
-  if (data) {
-    if ('labels' in data && 'datasets' in data) {
-      chartData = data as ChartData;
-    } else if ('stages' in data && data.stages) {
-      chartData = {
-        labels: data.stages.map((s) => s.label),
-        datasets: [
-          {
-            label: 'Pipeline value',
-            data: data.stages.map((s) => s.value),
-            color: paletteColor(4),
-          },
-        ],
-      };
-    }
-  }
+  const { data, loading, error } = useChartData<ChartData>(`/analytics/pipeline`, []);
 
   if (loading) return <ChartSkeleton />;
   if (error) return <ChartError message={error} />;
-  return <BarChart data={chartData} title="Pipeline by stage" />;
+  // Money only: a number of deals cannot share an axis with their value
+  const datasets = (data?.datasets ?? []).filter((d) => d.label === 'Pipeline Value');
+  return (
+    <BarChart data={{ labels: data?.labels ?? [], datasets }} title="Pipeline value by stage" />
+  );
 }
 
 // ─── Headcount bar ────────────────────────────────────────────────────────────
 
 function HeadcountBar() {
-  const { data, loading, error } = useChartData<
-    ChartData | { departments?: { label: string; value: number }[] }
-  >(`/api/veska/analytics/headcount`, []);
-
-  let chartData: ChartData = {
-    labels: [],
-    datasets: [{ label: 'Headcount', data: [], color: paletteColor(1) }],
-  };
-
-  if (data) {
-    if ('labels' in data && 'datasets' in data) {
-      chartData = data as ChartData;
-    } else if ('departments' in data && data.departments) {
-      chartData = {
-        labels: data.departments.map((d) => d.label),
-        datasets: [
-          {
-            label: 'Headcount',
-            data: data.departments.map((d) => d.value),
-            color: paletteColor(1),
-          },
-        ],
-      };
-    }
-  }
+  const { data, loading, error } = useChartData<CategoryData>(`/analytics/headcount`, []);
 
   if (loading) return <ChartSkeleton />;
   if (error) return <ChartError message={error} />;
+  const chartData: ChartData = {
+    labels: data?.labels ?? [],
+    datasets: [{ label: 'Headcount', data: data?.datasets[0]?.data ?? [], color: paletteColor(1) }],
+  };
   return <BarChart data={chartData} title="Headcount by department" horizontal />;
 }
 
@@ -242,7 +179,7 @@ const SUGGESTION_CHIPS = [
   'Open tickets by priority',
 ];
 
-function buildCSV(columns: string[], rows: Record<string, unknown>[]): string {
+function buildCSV(columns: string[], rows: unknown[][]): string {
   const escape = (v: unknown) => {
     const s = v === null || v === undefined ? '' : String(v);
     return s.includes(',') || s.includes('"') || s.includes('\n')
@@ -250,7 +187,7 @@ function buildCSV(columns: string[], rows: Record<string, unknown>[]): string {
       : s;
   };
   const header = columns.map(escape).join(',');
-  const body = rows.map((row) => columns.map((c) => escape(row[c])).join(',')).join('\n');
+  const body = rows.map((row) => row.map(escape).join(',')).join('\n');
   return `${header}\n${body}`;
 }
 
@@ -278,17 +215,12 @@ function AIReportBuilder() {
     setError('');
     setResult(null);
     try {
-      const res = await fetch(`/api/veska/reports/ai-generate`, {
+      const res = await apiRequest('/reports/ai-generate', {
         method: 'POST',
-        headers: { ...tenantHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: p, maxRows: 100 }),
       });
-      const json = (await res.json()) as AIReportResult;
-      if (!res.ok) {
-        setError(json.error ?? `Request failed (${res.status})`);
-        return;
-      }
-      setResult(json);
+      if (!res.ok) throw new Error(await errorOf(res));
+      setResult((await res.json()) as AIReportResult);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to generate report');
     } finally {
@@ -298,41 +230,32 @@ function AIReportBuilder() {
 
   function handleExportCSV() {
     if (!result) return;
-    const columns = result.columns ?? (result.rows?.[0] ? Object.keys(result.rows[0]) : []);
-    const rows = result.rows ?? [];
-    const csv = buildCSV(columns, rows);
-    downloadCSV(csv, `report-${Date.now()}.csv`);
+    downloadCSV(buildCSV(result.columns, result.rows), `report-${Date.now()}.csv`);
   }
 
-  const hasRows = (result?.rows?.length ?? 0) > 0;
-  const columns = result?.columns ?? (result?.rows?.[0] ? Object.keys(result.rows[0]) : []);
+  const columns = result?.columns ?? [];
+  const rows = result?.rows ?? [];
+  const hasRows = rows.length > 0;
 
-  // Normalise chartData for known types
-  let chartData: {
-    labels: string[];
-    datasets: { label: string; data: number[]; color: string }[];
-  } | null = null;
-  if (result?.chartData) {
-    chartData = result.chartData;
-    // ensure colours present
-    chartData = {
-      ...chartData,
-      datasets: chartData.datasets.map((ds, i) => ({
-        ...ds,
-        color: ds.color ?? paletteColor(i),
-      })),
-    };
-  }
-
-  // Build donut slices from chartData if pie
-  let donutSlices: { label: string; value: number; color: string }[] = [];
-  if (result?.chartType === 'pie' && chartData) {
-    donutSlices = chartData.labels.map((label, i) => ({
+  // The first column names each row, the columns that hold only numbers are drawn.
+  const isNumber = (v: unknown) => v !== null && v !== '' && Number.isFinite(Number(v));
+  const datasets = columns
+    .map((label, i) => ({ label, i }))
+    .filter(({ i }) => i > 0 && rows.every((r) => isNumber(r[i])))
+    .map(({ label, i }, n) => ({
       label,
-      value: chartData!.datasets[0]?.data[i] ?? 0,
-      color: chartData!.datasets[0]?.color ?? paletteColor(i),
+      data: rows.map((r) => Number(r[i])),
+      color: paletteColor(n),
     }));
-  }
+  const chartData: ChartData | null =
+    hasRows && datasets.length > 0
+      ? { labels: rows.map((r) => String(r[0] ?? '-')), datasets }
+      : null;
+  const donutSlices = rows.map((r, i) => ({
+    label: String(r[0] ?? '-'),
+    value: datasets[0]?.data[i] ?? 0,
+    color: paletteColor(i),
+  }));
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-6 space-y-5">
@@ -433,16 +356,14 @@ function AIReportBuilder() {
           {/* Chart */}
           {chartData && result.chartType === 'bar' && <BarChart data={chartData} />}
           {chartData && result.chartType === 'line' && <LineChart data={chartData} />}
-          {result.chartType === 'pie' && donutSlices.length > 0 && (
-            <DonutChart data={donutSlices} />
-          )}
+          {result.chartType === 'pie' && chartData && <DonutChart data={donutSlices} />}
 
           {/* Table */}
           {hasRows && (
             <div className="border border-gray-200 rounded-xl overflow-hidden">
               <div className="px-4 py-2 border-b border-gray-100 bg-gray-50">
                 <span className="text-xs font-medium text-gray-500">
-                  {result.rows!.length} row{result.rows!.length !== 1 ? 's' : ''}
+                  {rows.length} row{rows.length !== 1 ? 's' : ''}
                 </span>
               </div>
               <div className="overflow-x-auto max-h-64">
@@ -460,20 +381,20 @@ function AIReportBuilder() {
                     </tr>
                   </thead>
                   <tbody>
-                    {result.rows!.map((row, i) => (
+                    {rows.map((row, i) => (
                       <tr
                         key={i}
                         className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                       >
-                        {columns.map((col) => (
+                        {columns.map((col, ci) => (
                           <td
                             key={col}
                             className="px-4 py-2 text-gray-700 whitespace-nowrap font-mono"
                           >
-                            {row[col] === null || row[col] === undefined ? (
-                              <span className="text-gray-300">—</span>
+                            {row[ci] === null || row[ci] === undefined ? (
+                              <span className="text-gray-300">-</span>
                             ) : (
-                              String(row[col])
+                              String(row[ci])
                             )}
                           </td>
                         ))}
@@ -485,9 +406,7 @@ function AIReportBuilder() {
             </div>
           )}
 
-          {!hasRows && !chartData && (
-            <p className="text-sm text-gray-400 text-center py-6">No data returned.</p>
-          )}
+          {!hasRows && <p className="text-sm text-gray-400 text-center py-6">No data returned.</p>}
         </div>
       )}
     </div>
@@ -496,44 +415,44 @@ function AIReportBuilder() {
 
 // ─── Main Analytics Client ────────────────────────────────────────────────────
 
-export function AnalyticsClient({ summary }: { summary: AnalyticsSummary }) {
+export function AnalyticsClient({ summary }: { summary: AnalyticsSummary | null }) {
   const [period, setPeriod] = useState<Period>('30d');
 
   const kpis: { title: string; value: string; icon: React.ReactNode; color: string }[] = [
     {
       title: 'Revenue (30d)',
-      value: formatMoney(summary.revenue30d ?? 0),
+      value: summary ? formatMoney(summary.revenue30d) : '-',
       icon: <DollarSign size={15} />,
       color: '#6366f1',
     },
     {
       title: 'Expenses (30d)',
-      value: formatMoney(summary.expenses30d ?? 0),
+      value: summary ? formatMoney(summary.expenses30d) : '-',
       icon: <TrendingDown size={15} />,
       color: '#ef4444',
     },
     {
       title: 'Headcount',
-      value: String(summary.headcount ?? 0),
+      value: summary ? String(summary.headcount) : '-',
       icon: <Users size={15} />,
       color: '#10b981',
     },
     {
       title: 'Open Tickets',
-      value: String(summary.openTickets ?? 0),
+      value: summary ? String(summary.openTickets) : '-',
       icon: <Ticket size={15} />,
       color: '#f59e0b',
     },
     {
       title: 'Pipeline Value',
-      value: formatMoney(summary.pipelineValue ?? 0),
+      value: summary ? formatMoney(summary.pipelineValue) : '-',
       icon: <TrendingUp size={15} />,
       color: '#8b5cf6',
     },
     {
-      title: 'Budget Util.',
-      value: `${(summary.budgetUtilPct ?? 0).toFixed(0)}%`,
-      icon: <PieChart size={15} />,
+      title: 'Unpaid Invoices',
+      value: summary ? formatMoney(summary.openInvoicesValue) : '-',
+      icon: <FileText size={15} />,
       color: '#06b6d4',
     },
   ];
@@ -550,7 +469,9 @@ export function AnalyticsClient({ summary }: { summary: AnalyticsSummary }) {
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Analytics</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Business insights across your workspace.</p>
+          <p className="text-sm text-gray-500 mt-0.5">
+            Business insights across your workspace. Amounts are converted to US dollars.
+          </p>
         </div>
         {/* Period selector */}
         <div className="flex items-center gap-1 bg-gray-100 rounded-lg p-1">
@@ -569,6 +490,8 @@ export function AnalyticsClient({ summary }: { summary: AnalyticsSummary }) {
           ))}
         </div>
       </div>
+
+      {!summary && <ChartError message="The summary figures could not be loaded." />}
 
       {/* KPI row */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
@@ -610,6 +533,11 @@ export function AnalyticsClient({ summary }: { summary: AnalyticsSummary }) {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+async function errorOf(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+  return typeof body.error === 'string' ? body.error : `Request failed (${res.status})`;
+}
 
 function formatMoney(n: number): string {
   if (!isFinite(n)) return '$0';

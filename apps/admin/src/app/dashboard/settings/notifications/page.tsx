@@ -1,7 +1,8 @@
-import { serverFetch } from '@/lib/api.js';
+import { apiFetch } from '@/lib/api.js';
 import Link from 'next/link';
-import { Mail, Hash, Globe, Plus, Pencil } from 'lucide-react';
-import DeleteChannelButton from './_delete-button';
+import { Mail, Hash, Globe, Plus } from 'lucide-react';
+import { errorText } from '../_errors.js';
+import RowActions from '../_row-actions.js';
 import RoutingTable from './_routing';
 
 type Channel = {
@@ -18,36 +19,6 @@ type Route = {
   channelId: string;
 };
 
-const TENANT_ID = 'demo';
-
-async function fetchChannels(): Promise<Channel[]> {
-  try {
-    const res = await serverFetch(
-      `/api/v1/notification-channels/channels?tenantId=${TENANT_ID}`,
-      { cache: 'no-store' },
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : (data.channels ?? []);
-  } catch {
-    return [];
-  }
-}
-
-async function fetchRoutes(): Promise<Route[]> {
-  try {
-    const res = await serverFetch(
-      `/api/v1/notification-channels/routes?tenantId=${TENANT_ID}`,
-      { cache: 'no-store' },
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : (data.routes ?? []);
-  } catch {
-    return [];
-  }
-}
-
 function channelIcon(type: string) {
   if (type === 'email') return <Mail size={18} className="text-blue-500" />;
   if (type === 'slack') return <Hash size={18} className="text-purple-500" />;
@@ -61,7 +32,17 @@ function typeBadgeClass(type: string) {
 }
 
 export default async function NotificationsPage() {
-  const [channels, routes] = await Promise.all([fetchChannels(), fetchRoutes()]);
+  let channels: Channel[] = [];
+  let routes: Route[] = [];
+  let error = '';
+  try {
+    [channels, routes] = await Promise.all([
+      apiFetch<Channel[]>('/api/v1/notification-channels/channels', ''),
+      apiFetch<Route[]>('/api/v1/notification-channels/routes', ''),
+    ]);
+  } catch (err) {
+    error = errorText(err, 'Could not load notification settings.');
+  }
 
   return (
     <div className="max-w-4xl mx-auto px-6 py-8 space-y-10">
@@ -70,10 +51,16 @@ export default async function NotificationsPage() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Notification Channels</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Configure where Veska sends alerts for key ERP events.
+            Configure where Veska sends alerts for key events.
           </p>
         </div>
       </div>
+
+      {error && (
+        <p className="mb-6 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
 
       {/* Section 1: Channels */}
       <section>
@@ -88,7 +75,7 @@ export default async function NotificationsPage() {
           </Link>
         </div>
 
-        {channels.length === 0 ? (
+        {error ? null : channels.length === 0 ? (
           <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-6 py-10 text-center">
             <p className="text-sm text-gray-500">
               No channels configured. Add one to start receiving alerts.
@@ -137,18 +124,10 @@ export default async function NotificationsPage() {
                     </span>
                   </div>
 
-                  {/* Edit */}
-                  <Link
-                    href={`/dashboard/settings/notifications/${channel.id}/edit` as any}
-                    className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-800 transition-colors"
-                    aria-label="Edit channel"
-                  >
-                    <Pencil size={14} />
-                    Edit
-                  </Link>
-
-                  {/* Delete */}
-                  <DeleteChannelButton channelId={channel.id} tenantId={TENANT_ID} />
+                  <RowActions
+                    path={`/notification-channels/channels/${channel.id}`}
+                    enabled={channel.enabled}
+                  />
                 </div>
               </div>
             ))}
@@ -161,10 +140,10 @@ export default async function NotificationsPage() {
         <div className="mb-4">
           <h2 className="text-base font-semibold text-gray-800">Event Routing</h2>
           <p className="mt-0.5 text-sm text-gray-500">
-            Choose which channels receive notifications for each ERP event.
+            Choose which channels receive notifications for each event.
           </p>
         </div>
-        <RoutingTable routes={routes} channels={channels} tenantId={TENANT_ID} />
+        <RoutingTable routes={routes} channels={channels} />
       </section>
     </div>
   );

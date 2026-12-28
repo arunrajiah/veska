@@ -2,6 +2,8 @@
 
 import { useState, useTransition, useCallback } from 'react';
 import { Trash2 } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 import AddRate from './_add-rate.js';
 
 interface ExchangeRate {
@@ -14,51 +16,44 @@ interface ExchangeRate {
 }
 
 interface RatesTableProps {
-  tenantId: string;
   baseCurrency: string;
   supportedCurrencies: string[];
   initialRates: ExchangeRate[];
 }
 
 export default function RatesTable({
-  tenantId,
   baseCurrency,
   supportedCurrencies,
   initialRates,
 }: RatesTableProps) {
   const [rates, setRates] = useState<ExchangeRate[]>(initialRates);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
   const [, startTransition] = useTransition();
 
   const refreshRates = useCallback(() => {
     startTransition(async () => {
       try {
-        const res = await fetch(
-          `/api/veska/currencies/rates?tenantId=${tenantId}`,
-          { cache: 'no-store' },
+        const data = await apiFetch<{ rates: ExchangeRate[] }>(
+          `/currencies/rates?live=false&base=${baseCurrency}`,
         );
-        if (!res.ok) return;
-        const data = await res.json();
-        setRates(data.rates ?? []);
-      } catch {
-        // ignore
+        setError('');
+        setRates(data.rates);
+      } catch (err) {
+        setError(errorText(err));
       }
     });
-  }, [tenantId]);
+  }, [baseCurrency]);
 
   function handleDelete(id: string) {
     setDeletingId(id);
     startTransition(async () => {
       try {
-        await fetch(
-          `/api/veska/currencies/rates/${id}?tenantId=${tenantId}`,
-          {
-            method: 'DELETE',
-          },
-        );
+        await apiFetch(`/currencies/rates/${id}`, { method: 'DELETE' });
+        setError('');
         setRates((prev) => prev.filter((r) => r.id !== id));
-      } catch {
-        // ignore
+      } catch (err) {
+        setError(errorText(err));
       } finally {
         setDeletingId(null);
       }
@@ -68,11 +63,12 @@ export default function RatesTable({
   return (
     <div className="space-y-4">
       <AddRate
-        tenantId={tenantId}
         baseCurrency={baseCurrency}
         supportedCurrencies={supportedCurrencies}
         onAdded={refreshRates}
       />
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
 
       {rates.length === 0 ? (
         <p className="text-sm text-gray-500 py-4">

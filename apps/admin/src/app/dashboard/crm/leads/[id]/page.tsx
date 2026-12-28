@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api.js';
 import { LeadDetailClient } from './_components.js';
+import { errorText } from '../../../settings/_errors.js';
 
 interface LeadRecord {
   id: string;
@@ -9,22 +10,21 @@ interface LeadRecord {
   updatedAt: string;
 }
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
 export default async function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
   let record: LeadRecord | null = null;
+  let problem = '';
   try {
-    record = await apiFetch<LeadRecord>(`/api/v1/crm/leads/${id}`, TENANT_ID);
-  } catch {
-    record = null;
+    record = await apiFetch<LeadRecord>(`/api/v1/crm/leads/${id}`, '');
+  } catch (err) {
+    problem = errorText(err, 'Could not load this record.');
   }
 
   if (!record) {
     return (
       <div className="px-4 py-8 max-w-3xl">
-        <p className="text-gray-500 text-sm">Lead not found.</p>
+        <p className="text-gray-500 text-sm">{problem}</p>
         <Link
           href="/dashboard/crm/leads"
           className="mt-4 inline-block text-sm text-gray-600 hover:text-gray-900"
@@ -37,7 +37,6 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
 
   const d = record.data;
   const status = (d['status'] as string) ?? 'new';
-  const aiSummary = d['aiSummary'] as string | undefined;
 
   return (
     <div className="px-4 py-8 max-w-5xl">
@@ -54,7 +53,6 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
         leadId={id}
         data={d}
         status={status}
-        aiSummary={aiSummary}
         createdAt={record.createdAt}
         updatedAt={record.updatedAt}
       />

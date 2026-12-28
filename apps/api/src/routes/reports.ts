@@ -4,7 +4,8 @@ import { schema } from '@veska/core';
 import { aiLimit } from '../lib/rate-limiters.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { sharedLlm } from '../shared.js';
-import { balanceOf } from '../lib/invoice-money.js';
+import { DAY, ISSUED, OPEN, OVERDUE, OWED, TOTAL } from '../lib/invoice-sql.js';
+import { productsWithStock } from './inventory.js';
 
 // ── Saved-report types ────────────────────────────────────────
 
@@ -16,7 +17,7 @@ interface MetricConfig {
 
 interface FilterConfig {
   field: string;
-  operator: 'eq' | 'gt' | 'lt' | 'gte' | 'lte' | 'contains';
+  operator: BuilderFilter['operator'];
   value: string | number;
 }
 
@@ -39,14 +40,120 @@ function safePgField(field: string): string {
   return field.replace(/[^a-zA-Z0-9_.]/g, '');
 }
 
+const AGGREGATIONS = new Set(['count', 'sum', 'avg', 'min', 'max']);
+
+/** The text of a field. Older records use camelCase keys, so due_date also finds dueDate. */
+function textOf(field: string): string {
+  const name = safePgField(field);
+  const camel = name.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
+  return camel === name ? `data->>'${name}'` : `COALESCE(data->>'${name}', data->>'${camel}')`;
+}
+
+/** The number in a field, or null when it holds something else, so one odd record cannot break the report. */
+function numberOf(field: string): string {
+  const text = textOf(field);
+  return `(CASE WHEN ${text} ~ '^-?[0-9]+([.][0-9]+)?$' THEN (${text})::numeric END)`;
+}
+
+function aggregate(aggregation: string, field: string): string {
+  const agg = AGGREGATIONS.has(aggregation) ? aggregation : 'count';
+  return agg === 'count' ? 'COUNT(*)' : `${agg.toUpperCase()}(${numberOf(field)})`;
+}
+
 function buildAggregation(metric: MetricConfig): string {
-  const field = safePgField(metric.field);
-  const label = safePgField(metric.label);
-  const agg = metric.aggregation.toUpperCase();
-  if (agg === 'COUNT') {
-    return `COUNT(*) AS "${label}"`;
+  const label =
+    (metric.label ?? '').replace(/[^\w .-]/g, '').trim().slice(0, 60) ||
+    safePgField(`${metric.aggregation}_${metric.field || 'records'}`);
+  return `${aggregate(metric.aggregation, metric.field)} AS "${label}"`;
+}
+
+/** The records a report reads, as (id, data, createdAt). Contacts and deals have tables of their own. */
+function sourceOf(tenantId: string, entityType: string) {
+  if (entityType === 'Contact') {
+    return sql`(SELECT t.id, to_jsonb(t) AS data, t."createdAt" FROM "crmContacts" t WHERE t."tenantId" = ${tenantId}) src`;
   }
-  return `${agg}((data->>'${field}')::numeric) AS "${label}"`;
+  if (entityType === 'Deal') {
+    return sql`(
+      SELECT t.id, to_jsonb(t) || jsonb_build_object('stage', st.name, 'contact', ct.name) AS data, t."createdAt"
+      FROM "crmDeals" t
+      LEFT JOIN "dealStages" st ON st.id = t."stageId" AND st."tenantId" = t."tenantId"
+      LEFT JOIN "crmContacts" ct ON ct.id = t."contactId" AND ct."tenantId" = t."tenantId"
+      WHERE t."tenantId" = ${tenantId}
+    ) src`;
+  }
+  return sql`(
+    SELECT id, jsonb_build_object('createdAt', "createdAt", 'updatedAt', "updatedAt") || data AS data, "createdAt"
+    FROM "entityRecords"
+    WHERE "tenantId" = ${tenantId} AND lower("entityType") = ${entityType.toLowerCase()} AND "deletedAt" IS NULL
+  ) src`;
+}
+
+function whereOf(filters: BuilderFilter[] = [], dateRange?: DateRangeConfig) {
+  const conditions: ReturnType<typeof sql>[] = [sql`true`];
+  if (dateRange?.field) {
+    const day = sql.raw(`"veskaDay"(${textOf(dateRange.field)})`);
+    if (dateRange.from) conditions.push(sql`${day} >= ${dateRange.from}::date`);
+    if (dateRange.to) conditions.push(sql`${day} <= ${dateRange.to}::date`);
+  }
+  for (const { field, operator, value } of filters) {
+    if (!field) continue;
+    const text = sql.raw(textOf(field));
+    // Numbers compare as numbers; anything else, such as a date like 2026-01-31, compares as text.
+    const numeric = String(value).trim() !== '' && Number.isFinite(Number(value));
+    const left = numeric ? sql.raw(numberOf(field)) : text;
+    const right = numeric ? sql`${String(value).trim()}::numeric` : sql`${String(value)}`;
+    if (operator === 'eq') conditions.push(sql`${text} = ${String(value)}`);
+    else if (operator === 'neq') conditions.push(sql`${text} IS DISTINCT FROM ${String(value)}`);
+    else if (operator === 'gt') conditions.push(sql`${left} > ${right}`);
+    else if (operator === 'lt') conditions.push(sql`${left} < ${right}`);
+    else if (operator === 'gte') conditions.push(sql`${left} >= ${right}`);
+    else if (operator === 'lte') conditions.push(sql`${left} <= ${right}`);
+    else if (operator === 'contains') conditions.push(sql`${text} ILIKE ${'%' + String(value) + '%'}`);
+    else if (operator === 'in') {
+      const values = (Array.isArray(value) ? value : String(value).split(',')).map((v) => String(v).trim());
+      conditions.push(sql`${text} IN (${sql.join(values.map((v) => sql`${v}`), sql`, `)})`);
+    }
+  }
+  return sql.join(conditions, sql` AND `);
+}
+
+/** Runs what the report builder describes: a list of fields, or one figure per group. */
+async function runDefinition(db: TenantContext['tenantCtx']['db'], tenantId: string, def: ReportDefinition) {
+  const from = sql`FROM ${sourceOf(tenantId, def.entityType)} WHERE ${whereOf(def.filters)}`;
+  const wanted = Number(def.limit ?? 100);
+  const limit = Number.isFinite(wanted) ? Math.min(Math.max(Math.trunc(wanted), 1), 1000) : 1000;
+  const dir = def.orderDir === 'desc' ? 'DESC' : 'ASC';
+  const fields = (def.fields ?? []).map(safePgField).filter(Boolean);
+
+  let query;
+  if (def.groupBy) {
+    const group = textOf(def.groupBy);
+    const agg = aggregate(def.aggregation ?? 'count', def.aggregationField || fields[0] || 'value');
+    const order = def.orderBy && safePgField(def.orderBy) === safePgField(def.groupBy) ? 'group_key' : 'agg_value';
+    query = sql`SELECT ${sql.raw(`${group} AS group_key, ${agg} AS agg_value`)} ${from} GROUP BY 1 ORDER BY ${sql.raw(`${order} ${dir} NULLS LAST`)} LIMIT ${limit}`;
+  } else {
+    const columns = fields.length > 0 ? `id, ${fields.map((f) => `${textOf(f)} AS "${f}"`).join(', ')}` : 'id, data, "createdAt"';
+    const order = def.orderBy
+      ? `${numberOf(def.orderBy)} ${dir} NULLS LAST, ${textOf(def.orderBy)} ${dir} NULLS LAST`
+      : '"createdAt" DESC';
+    query = sql`SELECT ${sql.raw(columns)} ${from} ORDER BY ${sql.raw(order)} LIMIT ${limit}`;
+  }
+  return (await db.execute(query)).rows as Record<string, unknown>[];
+}
+
+/** Runs a saved report, whichever of the two screens it was made in. */
+async function runSaved(db: TenantContext['tenantCtx']['db'], tenantId: string, config: ReportConfig) {
+  const def = config as unknown as ReportDefinition;
+  if (Array.isArray(def.fields)) return runDefinition(db, tenantId, def);
+
+  const where = whereOf(config.filters, config.dateRange);
+  const parts = (config.metrics ?? []).map(buildAggregation);
+  const metrics = sql.raw(parts.length > 0 ? parts.join(', ') : 'COUNT(*) AS count');
+  const from = sql`FROM ${sourceOf(tenantId, config.entityType)} WHERE ${where}`;
+  const query = config.groupBy
+    ? sql`SELECT ${sql.raw(`${textOf(config.groupBy)} AS group_key`)}, ${metrics} ${from} GROUP BY 1 ORDER BY 1`
+    : sql`SELECT ${metrics} ${from}`;
+  return (await db.execute(query)).rows as Record<string, unknown>[];
 }
 
 // ── Builder ReportDefinition types ───────────────────────────
@@ -90,118 +197,7 @@ reportsRouter.post('/run', async (c) => {
   }
 
   try {
-    // Base WHERE conditions
-    const conditions: ReturnType<typeof sql>[] = [
-      sql`"tenantId" = ${tenantId}`,
-      sql`"entityType" = ${def.entityType}`,
-      sql`"deletedAt" IS NULL`,
-    ];
-
-    // Apply filters
-    for (const filter of def.filters ?? []) {
-      const field = safePgField(filter.field);
-      const val = filter.value;
-      switch (filter.operator) {
-        case 'eq':
-          conditions.push(sql.raw(`data->>'${field}' = `).append(sql`${String(val)}`));
-          break;
-        case 'neq':
-          conditions.push(sql.raw(`data->>'${field}' != `).append(sql`${String(val)}`));
-          break;
-        case 'gt':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric > `).append(sql`${Number(val)}`));
-          break;
-        case 'lt':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric < `).append(sql`${Number(val)}`));
-          break;
-        case 'gte':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric >= `).append(sql`${Number(val)}`));
-          break;
-        case 'lte':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric <= `).append(sql`${Number(val)}`));
-          break;
-        case 'contains':
-          conditions.push(
-            sql.raw(`data->>'${field}' ILIKE `).append(sql`${'%' + String(val) + '%'}`),
-          );
-          break;
-        case 'in': {
-          const vals = Array.isArray(val) ? val : [String(val)];
-          // Build IN list as a series of ORs since Drizzle sql tagged templates don't support arrays natively here
-          const orParts = vals.map((v) =>
-            sql.raw(`data->>'${field}' = `).append(sql`${String(v)}`),
-          );
-          const orClause = orParts.reduce((acc, part, idx) =>
-            idx === 0 ? sql`(${part})` : sql`${acc} OR (${part})`,
-          );
-          conditions.push(sql`(${orClause})`);
-          break;
-        }
-      }
-    }
-
-    const whereClause = conditions.reduce((acc, cond, idx) =>
-      idx === 0 ? cond : sql`${acc} AND ${cond}`,
-    );
-
-    const limit = def.limit ?? 100;
-    const groupByField = def.groupBy ? safePgField(def.groupBy) : null;
-    const orderByField = def.orderBy ? safePgField(def.orderBy) : null;
-    const orderDir = def.orderDir === 'desc' ? 'DESC' : 'ASC';
-
-    let queryResult: Record<string, unknown>[];
-
-    if (groupByField) {
-      // Grouped query with aggregation
-      const agg = def.aggregation ?? 'count';
-      let aggExpr: string;
-      if (agg === 'count') {
-        aggExpr = 'COUNT(*) AS agg_value';
-      } else {
-        const aggField = def.aggregationField ? safePgField(def.aggregationField) : (def.fields[0] ? safePgField(def.fields[0]) : 'value');
-        aggExpr = `${agg.toUpperCase()}((data->>'${aggField}')::numeric) AS agg_value`;
-      }
-      const orderExpr = orderByField
-        ? `ORDER BY data->>'${orderByField}' ${orderDir}`
-        : `ORDER BY agg_value ${orderDir}`;
-
-      const res = await db.execute(
-        sql
-          .raw(`SELECT data->>'${groupByField}' AS group_key, ${aggExpr} FROM "entityRecords" WHERE `)
-          .append(whereClause)
-          .append(sql.raw(` GROUP BY data->>'${groupByField}' ${orderExpr} LIMIT ${limit}`)),
-      );
-      queryResult = res.rows as Record<string, unknown>[];
-    } else if (def.fields && def.fields.length > 0) {
-      // Select specific fields from JSONB
-      const selectParts = def.fields
-        .map((f) => `data->>'${safePgField(f)}' AS "${safePgField(f)}"`)
-        .join(', ');
-      const orderExpr = orderByField
-        ? `ORDER BY data->>'${orderByField}' ${orderDir}`
-        : '';
-
-      const res = await db.execute(
-        sql
-          .raw(`SELECT id, ${selectParts} FROM "entityRecords" WHERE `)
-          .append(whereClause)
-          .append(sql.raw(` ${orderExpr} LIMIT ${limit}`)),
-      );
-      queryResult = res.rows as Record<string, unknown>[];
-    } else {
-      // Select all data
-      const orderExpr = orderByField
-        ? `ORDER BY data->>'${orderByField}' ${orderDir}`
-        : `ORDER BY "createdAt" DESC`;
-
-      const res = await db.execute(
-        sql
-          .raw(`SELECT id, data, "createdAt" FROM "entityRecords" WHERE `)
-          .append(whereClause)
-          .append(sql.raw(` ${orderExpr} LIMIT ${limit}`)),
-      );
-      queryResult = res.rows as Record<string, unknown>[];
-    }
+    const queryResult = await runDefinition(db, tenantId, def);
 
     const columns = queryResult.length > 0 ? Object.keys(queryResult[0]!) : [];
     const rows = queryResult.map((r) => columns.map((col) => r[col] ?? null));
@@ -223,77 +219,49 @@ reportsRouter.post('/run', async (c) => {
 reportsRouter.get('/finance', async (c) => {
   const { db, tenantId } = c.get('tenantCtx');
 
-  const invoices = await db.query.entityRecords.findMany({
-    where: and(
-      eq(schema.entityRecords.tenantId, tenantId),
-      eq(schema.entityRecords.entityType, 'Invoice'),
-      isNull(schema.entityRecords.deletedAt),
-    ),
-  });
-
-  const today = new Date().toISOString().slice(0, 10);
+  const invoices = sql`"entityRecords" WHERE "tenantId" = ${tenantId} AND "entityType" = 'Invoice' AND "deletedAt" IS NULL
+    AND data->>'vendorId' IS NULL AND data->>'supplierId' IS NULL`;
+  const currencyOf = sql`upper(COALESCE(data->>'currency', 'USD'))`;
 
   // Amounts in different currencies cannot be added up, so the report covers one: the one asked for, or the most used.
-  const used = new Map<string, number>();
-  const currencyOf = (d: Record<string, unknown>) => String(d['currency'] ?? 'USD').toUpperCase();
-  for (const inv of invoices) {
-    const cur = currencyOf(inv.data as Record<string, unknown>);
-    used.set(cur, (used.get(cur) ?? 0) + 1);
-  }
-  const currencies = [...used.keys()].sort((x, y) => used.get(y)! - used.get(x)!);
+  const used = await db.execute(sql`SELECT ${currencyOf} AS currency FROM ${invoices} GROUP BY 1 ORDER BY COUNT(*) DESC, 1`);
+  const currencies = used.rows.map((r) => String(r['currency']));
   const currency = c.req.query('currency')?.toUpperCase() ?? currencies[0] ?? 'USD';
 
-  let totalInvoiced = 0;
-  let totalPaid = 0;
-  let totalOutstanding = 0;
-  let overdueCount = 0;
+  // Drafts and voided invoices are not money anyone owes.
+  const issued = sql`${invoices} AND ${currencyOf} = ${currency} AND ${ISSUED}`;
+  const totals = (
+    await db.execute(sql`
+      SELECT COALESCE(SUM(${TOTAL}), 0) AS invoiced,
+             COALESCE(SUM(${OWED}) FILTER (WHERE ${OPEN}), 0) AS outstanding,
+             COUNT(*) FILTER (WHERE ${OVERDUE}) AS overdue
+      FROM ${issued}
+    `)
+  ).rows[0]!;
+  const months = await db.execute(sql`
+    SELECT to_char(m, 'YYYY-MM') AS month, COALESCE(i.invoiced, 0) AS invoiced, COALESCE(i.owed, 0) AS owed
+    FROM generate_series(date_trunc('month', current_date) - interval '5 months', date_trunc('month', current_date), interval '1 month') m
+    LEFT JOIN (
+      SELECT to_char(${DAY}, 'YYYY-MM') AS month, SUM(${TOTAL}) AS invoiced, SUM(${OWED}) FILTER (WHERE ${OPEN}) AS owed
+      FROM ${issued} GROUP BY 1
+    ) i ON i.month = to_char(m, 'YYYY-MM')
+    ORDER BY 1
+  `);
+  const cents = (n: number) => Math.round(n * 100) / 100;
 
-  // byMonth accumulator: last 6 months
-  const now = new Date();
-  const monthKeys: string[] = [];
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    monthKeys.push(
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
-    );
-  }
-  const byMonthMap: Record<string, { invoiced: number; paid: number }> = {};
-  for (const mk of monthKeys) byMonthMap[mk] = { invoiced: 0, paid: 0 };
-
-  for (const inv of invoices) {
-    const d = inv.data as Record<string, unknown>;
-    const total =
-      typeof d['total'] === 'number'
-        ? d['total']
-        : parseFloat(String(d['total'] ?? '0'));
-    const amount = isNaN(total) ? 0 : total;
-    const status = (d['status'] as string) ?? '';
-    const dueDate = (d['due_date'] as string) ?? '';
-
-    // Drafts and voided invoices are not money anyone owes.
-    if (currencyOf(d) !== currency || !['sent', 'viewed', 'open', 'overdue', 'partially_paid', 'paid'].includes(status)) continue;
-    if (d['vendorId'] || d['supplierId']) continue;
-    const owed = balanceOf(d);
-    totalInvoiced += amount;
-    totalPaid += amount - owed;
-    totalOutstanding += owed;
-    if (owed > 0 && dueDate && dueDate < today) overdueCount++;
-
-    const month = new Date(inv.createdAt).toISOString().slice(0, 7);
-
-    if (byMonthMap[month]) {
-      byMonthMap[month]!.invoiced += amount;
-      byMonthMap[month]!.paid += amount - owed;
-    }
-  }
-
-  const byMonth = monthKeys.map((month) => ({
-    month,
-    invoiced: byMonthMap[month]?.invoiced ?? 0,
-    paid: byMonthMap[month]?.paid ?? 0,
-  }));
-
-  return c.json({ currency, currencies, totalInvoiced, totalPaid, totalOutstanding, overdueCount, byMonth });
+  return c.json({
+    currency,
+    currencies,
+    totalInvoiced: Number(totals['invoiced']),
+    totalPaid: cents(Number(totals['invoiced']) - Number(totals['outstanding'])),
+    totalOutstanding: Number(totals['outstanding']),
+    overdueCount: Number(totals['overdue']),
+    byMonth: months.rows.map((r) => ({
+      month: String(r['month']),
+      invoiced: Number(r['invoiced']),
+      paid: cents(Number(r['invoiced']) - Number(r['owed'])),
+    })),
+  });
 });
 
 // ── Inventory valuation ───────────────────────────────────────
@@ -301,36 +269,7 @@ reportsRouter.get('/finance', async (c) => {
 reportsRouter.get('/inventory', async (c) => {
   const { db, tenantId } = c.get('tenantCtx');
 
-  const [products, movements] = await Promise.all([
-    db.query.entityRecords.findMany({
-      where: and(
-        eq(schema.entityRecords.tenantId, tenantId),
-        eq(schema.entityRecords.entityType, 'Product'),
-        isNull(schema.entityRecords.deletedAt),
-      ),
-    }),
-    db.query.entityRecords.findMany({
-      where: and(
-        eq(schema.entityRecords.tenantId, tenantId),
-        eq(schema.entityRecords.entityType, 'StockMovement'),
-        isNull(schema.entityRecords.deletedAt),
-      ),
-    }),
-  ]);
-
-  // Compute stock levels per product (sum across all warehouses)
-  const stockByProduct: Record<string, number> = {};
-  for (const m of movements) {
-    const d = m.data as Record<string, unknown>;
-    const productId = String(d['product_id'] ?? '');
-    if (!productId) continue;
-    const qty = Number(d['quantity'] ?? 0);
-    if (d['type'] === 'adjustment') stockByProduct[productId] = qty;
-    else if (d['type'] === 'in')
-      stockByProduct[productId] = (stockByProduct[productId] ?? 0) + qty;
-    else if (d['type'] === 'out')
-      stockByProduct[productId] = (stockByProduct[productId] ?? 0) - qty;
-  }
+  const products = await productsWithStock(db, tenantId);
 
   const skuSet = new Set<string>();
   let valuationByCost = 0;
@@ -344,7 +283,7 @@ reportsRouter.get('/inventory', async (c) => {
         ? d['cost_price']
         : parseFloat(String(d['cost_price'] ?? '0'));
     const cp = isNaN(costPrice) ? 0 : costPrice;
-    const totalQuantity = stockByProduct[p.id] ?? 0;
+    const totalQuantity = p.stock;
     const totalValue = totalQuantity * cp;
     valuationByCost += totalValue;
     return {
@@ -483,6 +422,7 @@ reportsRouter.get('/projects', async (c) => {
     active: 0,
     on_hold: 0,
     completed: 0,
+    cancelled: 0,
   };
   for (const p of projects) {
     const d = p.data as Record<string, unknown>;
@@ -503,8 +443,8 @@ reportsRouter.get('/projects', async (c) => {
   for (const task of tasks) {
     const d = task.data as Record<string, unknown>;
     const status = (d['status'] as string) ?? 'todo';
-    const dueDate = (d['due_date'] as string) ?? '';
-    const projectId = (d['project_id'] as string) ?? '';
+    const dueDate = ((d['due_date'] ?? d['dueDate']) as string) ?? '';
+    const projectId = ((d['project_id'] ?? d['projectId']) as string) ?? '';
 
     if (status === 'todo') taskTodo++;
     else if (status === 'in_progress') taskInProgress++;
@@ -709,85 +649,15 @@ reportsRouter.get('/:id/export', async (c) => {
       return c.json({ error: 'Report config is missing entityType' }, 400);
     }
 
-    // Build the base conditions
-    const conditions: ReturnType<typeof sql>[] = [
-      sql`"tenantId" = ${tenantId}`,
-      sql`"entityType" = ${config.entityType}`,
-      sql`"deletedAt" IS NULL`,
-    ];
-
-    if (config.dateRange) {
-      const dr = config.dateRange;
-      const dateField = safePgField(dr.field);
-      if (dr.from) {
-        conditions.push(
-          sql.raw(`(data->>'${dateField}')::timestamptz >= `).append(sql`${dr.from}::timestamptz`),
-        );
-      }
-      if (dr.to) {
-        conditions.push(
-          sql.raw(`(data->>'${dateField}')::timestamptz <= `).append(sql`${dr.to}::timestamptz`),
-        );
-      }
-    }
-
-    for (const filter of config.filters ?? []) {
-      const field = safePgField(filter.field);
-      const val = filter.value;
-      switch (filter.operator) {
-        case 'eq':
-          conditions.push(sql.raw(`data->>'${field}' = `).append(sql`${String(val)}`));
-          break;
-        case 'gt':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric > `).append(sql`${Number(val)}`));
-          break;
-        case 'lt':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric < `).append(sql`${Number(val)}`));
-          break;
-        case 'gte':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric >= `).append(sql`${Number(val)}`));
-          break;
-        case 'lte':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric <= `).append(sql`${Number(val)}`));
-          break;
-        case 'contains':
-          conditions.push(
-            sql.raw(`data->>'${field}' ILIKE `).append(sql`${'%' + String(val) + '%'}`),
-          );
-          break;
-      }
-    }
-
-    const whereClause = conditions.reduce((acc, cond, idx) =>
-      idx === 0 ? cond : sql`${acc} AND ${cond}`,
-    );
-
-    const metrics = config.metrics ?? [];
-    const groupByField = config.groupBy ? safePgField(config.groupBy) : null;
-
-    let dbRows: Record<string, unknown>[];
-
-    if (groupByField && metrics.length > 0) {
-      const aggParts = metrics.map((m) => buildAggregation(m)).join(', ');
-      const queryRes = await db.execute(
-        sql
-          .raw(`SELECT data->>'${groupByField}' AS group_key, ${aggParts} FROM "entityRecords" WHERE `)
-          .append(whereClause)
-          .append(sql.raw(` GROUP BY data->>'${groupByField}' ORDER BY data->>'${groupByField}'`)),
-      );
-      dbRows = queryRes.rows as Record<string, unknown>[];
-    } else if (metrics.length > 0) {
-      const aggParts = metrics.map((m) => buildAggregation(m)).join(', ');
-      const queryRes = await db.execute(
-        sql.raw(`SELECT ${aggParts} FROM "entityRecords" WHERE `).append(whereClause),
-      );
-      dbRows = queryRes.rows as Record<string, unknown>[];
-    } else {
-      const queryRes = await db.execute(
-        sql.raw(`SELECT * FROM "entityRecords" WHERE `).append(whereClause).append(sql.raw(' LIMIT 10000')),
-      );
-      dbRows = queryRes.rows as Record<string, unknown>[];
-    }
+    const listed = Array.isArray((config as unknown as ReportDefinition).fields);
+    const dbRows =
+      listed || (config.metrics ?? []).length > 0
+        ? await runSaved(db, tenantId, config)
+        : ((
+            await db.execute(
+              sql`SELECT * FROM ${sourceOf(tenantId, config.entityType)} WHERE ${whereOf(config.filters, config.dateRange)} LIMIT 10000`,
+            )
+          ).rows as Record<string, unknown>[]);
 
     if (format === 'csv') {
       // Build CSV
@@ -970,90 +840,7 @@ reportsRouter.post('/saved/:id/run', async (c) => {
       return c.json({ error: 'Report config is missing entityType' }, 400);
     }
 
-    // Collect parameterised WHERE conditions
-    const conditions: ReturnType<typeof sql>[] = [
-      sql`"tenantId" = ${tenantId}`,
-      sql`"entityType" = ${config.entityType}`,
-      sql`"deletedAt" IS NULL`,
-    ];
-
-    // Date range filter — field names are sanitised, values are parameterised
-    if (config.dateRange) {
-      const dr = config.dateRange;
-      const dateField = safePgField(dr.field);
-      if (dr.from) {
-        conditions.push(
-          sql.raw(`(data->>'${dateField}')::timestamptz >= `).append(sql`${dr.from}::timestamptz`),
-        );
-      }
-      if (dr.to) {
-        conditions.push(
-          sql.raw(`(data->>'${dateField}')::timestamptz <= `).append(sql`${dr.to}::timestamptz`),
-        );
-      }
-    }
-
-    // Field filters — operators are exhaustively matched, values are parameterised
-    for (const filter of config.filters ?? []) {
-      const field = safePgField(filter.field);
-      const val = filter.value;
-      switch (filter.operator) {
-        case 'eq':
-          conditions.push(sql.raw(`data->>'${field}' = `).append(sql`${String(val)}`));
-          break;
-        case 'gt':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric > `).append(sql`${Number(val)}`));
-          break;
-        case 'lt':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric < `).append(sql`${Number(val)}`));
-          break;
-        case 'gte':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric >= `).append(sql`${Number(val)}`));
-          break;
-        case 'lte':
-          conditions.push(sql.raw(`(data->>'${field}')::numeric <= `).append(sql`${Number(val)}`));
-          break;
-        case 'contains':
-          conditions.push(
-            sql.raw(`data->>'${field}' ILIKE `).append(sql`${'%' + String(val) + '%'}`),
-          );
-          break;
-      }
-    }
-
-    // Combine all conditions with AND
-    const whereClause = conditions.reduce((acc, cond, idx) =>
-      idx === 0 ? cond : sql`${acc} AND ${cond}`,
-    );
-
-    const metrics = config.metrics ?? [];
-    const groupByField = config.groupBy ? safePgField(config.groupBy) : null;
-
-    let rows: Record<string, unknown>[];
-
-    if (groupByField && metrics.length > 0) {
-      const aggParts = metrics.map((m) => buildAggregation(m)).join(', ');
-      const queryRes = await db.execute(
-        sql
-          .raw(
-            `SELECT data->>'${groupByField}' AS group_key, ${aggParts} FROM "entityRecords" WHERE `,
-          )
-          .append(whereClause)
-          .append(sql.raw(` GROUP BY data->>'${groupByField}' ORDER BY data->>'${groupByField}'`)),
-      );
-      rows = queryRes.rows as Record<string, unknown>[];
-    } else if (metrics.length > 0) {
-      const aggParts = metrics.map((m) => buildAggregation(m)).join(', ');
-      const queryRes = await db.execute(
-        sql.raw(`SELECT ${aggParts} FROM "entityRecords" WHERE `).append(whereClause),
-      );
-      rows = queryRes.rows as Record<string, unknown>[];
-    } else {
-      const queryRes = await db.execute(
-        sql.raw(`SELECT COUNT(*) AS count FROM "entityRecords" WHERE `).append(whereClause),
-      );
-      rows = queryRes.rows as Record<string, unknown>[];
-    }
+    const rows = await runSaved(db, tenantId, config);
 
     return c.json({
       reportId: id,

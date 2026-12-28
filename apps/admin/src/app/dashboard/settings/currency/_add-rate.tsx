@@ -2,16 +2,16 @@
 
 import { useState, useTransition } from 'react';
 import { Plus } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
 interface AddRateProps {
-  tenantId: string;
   baseCurrency: string;
   supportedCurrencies: string[];
   onAdded: () => void;
 }
 
 export default function AddRate({
-  tenantId,
   baseCurrency,
   supportedCurrencies,
   onAdded,
@@ -32,27 +32,21 @@ export default function AddRate({
 
     startTransition(async () => {
       try {
-        const res = await fetch(
-          '/api/veska/currencies/rates',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              tenantId,
-              baseCurrency,
-              targetCurrency: toCurrency,
-              rate: parseFloat(rate),
-              effectiveDate,
-            }),
-          },
-        );
-        if (!res.ok) throw new Error('Failed to add rate');
+        await apiFetch('/currencies/rates', {
+          method: 'POST',
+          body: JSON.stringify({
+            baseCurrency,
+            targetCurrency: toCurrency,
+            rate: parseFloat(rate),
+            effectiveDate,
+          }),
+        });
         setToCurrency('');
         setRate('');
         setEffectiveDate(today);
         onAdded();
-      } catch {
-        setError('Failed to add rate. Please try again.');
+      } catch (err) {
+        setError(errorText(err));
       }
     });
   }

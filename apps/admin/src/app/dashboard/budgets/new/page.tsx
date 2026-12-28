@@ -1,9 +1,7 @@
 import Link from 'next/link';
-import { BudgetForm } from './budget-form.js';
+import { BudgetForm } from './budget-form';
 
 export default function NewBudgetPage() {
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
-
   return (
     <div className="px-8 py-8 max-w-3xl">
       <div className="mb-6">
@@ -19,7 +17,7 @@ export default function NewBudgetPage() {
         </p>
       </div>
 
-      <BudgetForm tenantId={tenantId} />
+      <BudgetForm />
     </div>
   );
 }

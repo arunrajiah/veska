@@ -55,7 +55,7 @@ function getClientName(inv: Invoice): string {
     inv.data.customer ??
     inv.data.customer_name ??
     inv.data.customerName ??
-    '—'
+    '-'
   );
 }
 
@@ -65,12 +65,12 @@ function getInvoiceNumber(inv: Invoice): string {
 
 function getDueDate(inv: Invoice): string {
   const d = inv.data.dueDate ?? inv.data.due_date ?? '';
-  return d ? d.slice(0, 10) : '—';
+  return d ? d.slice(0, 10) : '-';
 }
 
 function getIssuedAt(inv: Invoice): string {
   const d = inv.data.issuedAt ?? inv.data.issue_date ?? inv.data.issueDate ?? inv.createdAt ?? '';
-  return d ? d.slice(0, 10) : '—';
+  return d ? d.slice(0, 10) : '-';
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -91,6 +91,8 @@ type FilterTab = 'all' | 'draft' | 'sent' | 'paid' | 'overdue' | 'recurring';
 interface RecurringScheduleRow {
   id: string;
   templateInvoiceId: string;
+  invoiceNumber: string | null;
+  customerName: string | null;
   frequency: string;
   nextRunAt: string;
   lastRunAt?: string | null;
@@ -106,28 +108,33 @@ const FREQ_LABELS_LIST: Record<string, string> = {
 
 // ── Recurring tab panel ────────────────────────────────────────
 
-function RecurringTab({ tenantId }: { tenantId: string }) {
+function RecurringTab() {
   const [schedules, setSchedules] = useState<RecurringScheduleRow[] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    fetch(`/api/veska/recurring-invoices`, {
-      headers: {
-        'X-Veska-Tenant-Id': tenantId,
-        'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-      },
-    })
-      .then((r) => r.json())
-      .then((data) => setSchedules(Array.isArray(data) ? (data as RecurringScheduleRow[]) : []))
-      .catch(() => setSchedules([]))
+    fetch('/api/veska/finance/recurring-schedules')
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`API error ${r.status}`);
+        setSchedules((await r.json()) as RecurringScheduleRow[]);
+      })
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
-  }, [tenantId]);
+  }, []);
 
   if (loading) {
     return (
       <div className="bg-white border border-gray-200 rounded-xl px-8 py-12 text-center">
         <p className="text-sm text-gray-400">Loading recurring schedules…</p>
+      </div>
+    );
+  }
+
+  if (failed) {
+    return (
+      <div className="bg-white border border-gray-200 rounded-xl px-8 py-12 text-center">
+        <p className="text-sm text-red-600">Recurring schedules could not be loaded.</p>
       </div>
     );
   }
@@ -162,7 +169,8 @@ function RecurringTab({ tenantId }: { tenantId: string }) {
             {schedules.map((s) => (
               <tr key={s.id} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50">
                 <td className="px-4 py-3 font-mono text-xs text-gray-600">
-                  {s.templateInvoiceId.slice(0, 8).toUpperCase()}
+                  {s.invoiceNumber ?? s.templateInvoiceId.slice(0, 8).toUpperCase()}
+                  {s.customerName && <span className="ml-2 font-sans text-gray-500">{s.customerName}</span>}
                 </td>
                 <td className="px-4 py-3">
                   <span className="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium">
@@ -170,7 +178,7 @@ function RecurringTab({ tenantId }: { tenantId: string }) {
                   </span>
                 </td>
                 <td className="px-4 py-3 text-xs text-gray-700 font-medium">
-                  {s.nextRunAt ? s.nextRunAt.slice(0, 10) : '—'}
+                  {s.nextRunAt ? s.nextRunAt.slice(0, 10) : '-'}
                 </td>
                 <td className="px-4 py-3 text-xs text-gray-500">
                   {s.lastRunAt ? s.lastRunAt.slice(0, 10) : 'Never'}
@@ -417,7 +425,7 @@ function NewInvoiceSlideover({ onClose, onCreated, tenantId }: NewInvoiceSlideov
                 >
                   {SUPPORTED_CURRENCIES.map((c) => (
                     <option key={c.code} value={c.code}>
-                      {c.code} — {c.name}
+                      {c.code} - {c.name}
                     </option>
                   ))}
                 </select>
@@ -777,7 +785,7 @@ export function InvoicesClient({
       </div>
 
       {/* Recurring tab */}
-      {activeTab === 'recurring' && <RecurringTab tenantId={tenantId} />}
+      {activeTab === 'recurring' && <RecurringTab />}
 
       {/* Invoice table (hidden when recurring tab is active) */}
       {activeTab !== 'recurring' &&

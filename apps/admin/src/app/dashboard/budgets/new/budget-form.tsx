@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, SOURCES } from '../_shared';
 
 const PERIODS = [
   { value: 'monthly', label: 'Monthly' },
@@ -24,27 +26,26 @@ const MONTHS = [
   { value: 12, label: 'December' },
 ];
 
-interface BudgetFormProps {
-  tenantId: string;
-}
-
-export function BudgetForm({ tenantId }: BudgetFormProps) {
+export function BudgetForm() {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const currentYear = new Date().getFullYear();
+  // Set once the budget exists, so trying again after a failed line does not create it twice.
+  const [createdId, setCreatedId] = useState<string | null>(null);
+
+  const today = new Date();
 
   const [form, setForm] = useState({
     name: '',
     category: '',
     period: 'monthly',
-    year: String(currentYear),
-    month: '',
-    quarter: '',
+    year: String(today.getFullYear()),
+    month: String(today.getMonth() + 1),
+    quarter: String(Math.floor(today.getMonth() / 3) + 1),
     allocated_amount: '',
     currency: 'USD',
-    department_name: '',
+    source: 'Expense',
     notes: '',
   });
 
@@ -77,40 +78,41 @@ export function BudgetForm({ tenantId }: BudgetFormProps) {
     setError(null);
 
     try {
-      const body: Record<string, unknown> = {
-        name: form.name,
-        category: form.category,
-        period: form.period,
-        year: Number(form.year),
-        allocated_amount: Number(form.allocated_amount),
-        currency: form.currency,
-        department_name: form.department_name || undefined,
-        notes: form.notes || undefined,
-      };
-
-      if (form.period === 'monthly' && form.month) {
-        body['month'] = Number(form.month);
+      let id = createdId;
+      if (!id) {
+        const res = await apiRequest('/budgets', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: form.name.trim(),
+            description: form.notes || undefined,
+            fiscalYear: Number(form.year),
+            period: form.period,
+            currency: form.currency,
+            ...(form.period === 'monthly' && { month: Number(form.month) }),
+            ...(form.period === 'quarterly' && { quarter: Number(form.quarter) }),
+          }),
+        });
+        if (!res.ok) throw new Error(await errorOf(res));
+        id = ((await res.json()) as { id: string }).id;
+        setCreatedId(id);
       }
-      if (form.period === 'quarterly' && form.quarter) {
-        body['quarter'] = Number(form.quarter);
-      }
 
-      const res = await fetch(`/api/veska/budgets`, {
+      const line = await apiRequest(`/budgets/${id}/line-items`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': tenantId,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          category: form.category.trim(),
+          plannedAmount: Number(form.allocated_amount),
+          entityType: form.source || undefined,
+        }),
       });
-
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Failed to create budget: ${text}`);
+      if (!line.ok) {
+        throw new Error(
+          `The budget was created, but its amount was not saved. ${await errorOf(line)}`,
+        );
       }
 
-      router.push('/dashboard/budgets');
+      router.push(`/dashboard/budgets/${id}`);
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {
@@ -160,7 +162,7 @@ export function BudgetForm({ tenantId }: BudgetFormProps) {
               type="text"
               value={form.category}
               onChange={handleChange}
-              placeholder="e.g. marketing, travel, software"
+              placeholder="e.g. travel, software, marketing"
               className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400"
             />
           </div>
@@ -221,7 +223,6 @@ export function BudgetForm({ tenantId }: BudgetFormProps) {
                 onChange={handleChange}
                 className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white"
               >
-                <option value="">Select month</option>
                 {MONTHS.map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label}
@@ -246,11 +247,10 @@ export function BudgetForm({ tenantId }: BudgetFormProps) {
                 onChange={handleChange}
                 className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white"
               >
-                <option value="">Select quarter</option>
-                <option value="1">Q1 (Jan–Mar)</option>
-                <option value="2">Q2 (Apr–Jun)</option>
-                <option value="3">Q3 (Jul–Sep)</option>
-                <option value="4">Q4 (Oct–Dec)</option>
+                <option value="1">Q1 (Jan to Mar)</option>
+                <option value="2">Q2 (Apr to Jun)</option>
+                <option value="3">Q3 (Jul to Sep)</option>
+                <option value="4">Q4 (Oct to Dec)</option>
               </select>
             </div>
           </div>
@@ -288,23 +288,36 @@ export function BudgetForm({ tenantId }: BudgetFormProps) {
           </div>
         </div>
 
-        {/* Department name */}
+        {/* Compare with */}
         <div className="px-5 py-4 grid grid-cols-3 gap-4 items-start">
-          <label htmlFor="department_name" className="text-xs text-gray-500 pt-2">
-            Department
+          <label htmlFor="source" className="text-xs text-gray-500 pt-2">
+            Compare with
           </label>
           <div className="col-span-2">
-            <input
-              id="department_name"
-              name="department_name"
-              type="text"
-              value={form.department_name}
+            <select
+              id="source"
+              name="source"
+              value={form.source}
               onChange={handleChange}
-              placeholder="e.g. Engineering, Sales (optional)"
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400"
-            />
+              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white"
+            >
+              {SOURCES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              What counts as the actual amount. With expenses, the category travel, meals,
+              equipment, software, office or other counts only those expenses; any other name counts
+              them all.
+            </p>
           </div>
         </div>
+
+        <p className="px-5 py-3 text-xs text-gray-400">
+          You can add more categories on the next page.
+        </p>
 
         {/* Notes */}
         <div className="px-5 py-4 grid grid-cols-3 gap-4 items-start">

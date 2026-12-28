@@ -3,57 +3,10 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
+import { send } from '../../_shared.js';
+import type { ProductRecord } from '../_components.js';
 
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
-
-export function EnrichButton({ productId }: { productId: string }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'done'>('idle');
-  async function handleEnrich() {
-    setState('loading');
-    try {
-      await fetch(`/api/veska/entities/Product/${productId}/enrich`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify({}),
-      });
-      setState('done');
-    } catch {
-      setState('idle');
-    }
-  }
-  return (
-    <button
-      onClick={() => void handleEnrich()}
-      disabled={state !== 'idle'}
-      className="text-sm px-4 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors disabled:opacity-50"
-    >
-      {state === 'loading' ? 'Enriching…' : state === 'done' ? 'Enriched!' : 'Enrich with AI'}
-    </button>
-  );
-}
-
-interface ProductData {
-  name?: string;
-  sku?: string;
-  category?: string;
-  description?: string;
-  price?: number;
-  unit_price?: number;
-  cost?: number;
-  cost_price?: number;
-  stockQuantity?: number;
-  reorderLevel?: number;
-  warehouseId?: string;
-  status?: string;
-}
+type ProductData = ProductRecord['data'];
 
 export function EditProductToggle({ productId, data }: { productId: string; data: ProductData }) {
   const router = useRouter();
@@ -61,31 +14,25 @@ export function EditProductToggle({ productId, data }: { productId: string; data
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const price = data.price ?? data.unit_price ?? '';
-  const cost = data.cost ?? data.cost_price ?? '';
-
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const body = {
-      name: fd.get('name') as string,
-      sku: (fd.get('sku') as string) || undefined,
-      category: (fd.get('category') as string) || undefined,
-      price: fd.get('price') ? Number(fd.get('price')) : undefined,
-      cost: fd.get('cost') ? Number(fd.get('cost')) : undefined,
-      stockQuantity: fd.get('stockQuantity') ? Number(fd.get('stockQuantity')) : 0,
-      reorderLevel: fd.get('reorderLevel') ? Number(fd.get('reorderLevel')) : undefined,
-      status: fd.get('status') as string,
-    };
+    // An emptied field is cleared.
+    const text = (name: string) => (fd.get(name) as string).trim() || null;
+    const num = (name: string) => (fd.get(name) ? Number(fd.get(name)) : null);
     try {
-      const res = await fetch(`/api/veska/inventory/products/${productId}`, {
-        method: 'PATCH',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
+      await send('PATCH', `/inventory/products/${productId}`, {
+        name: fd.get('name') as string,
+        ...(text('sku') ? { sku: text('sku') } : {}),
+        category: text('category'),
+        description: text('description'),
+        unit_price: num('unit_price'),
+        cost_price: num('cost_price'),
+        reorder_level: num('reorder_level'),
+        status: fd.get('status') as string,
       });
-      if (!res.ok) throw new Error(await res.text());
       router.refresh();
       setEditing(false);
     } catch (err) {
@@ -125,51 +72,48 @@ export function EditProductToggle({ productId, data }: { productId: string; data
           <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
           <input name="category" defaultValue={data.category ?? ''} className={inputClass} />
         </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">Description</label>
+          <textarea
+            name="description"
+            rows={2}
+            defaultValue={data.description ?? ''}
+            className={inputClass}
+          />
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Price</label>
             <input
-              name="price"
+              name="unit_price"
               type="number"
               min="0"
               step="0.01"
-              defaultValue={price}
+              defaultValue={data.unit_price ?? ''}
               className={inputClass}
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Cost</label>
             <input
-              name="cost"
+              name="cost_price"
               type="number"
               min="0"
               step="0.01"
-              defaultValue={cost}
+              defaultValue={data.cost_price ?? ''}
               className={inputClass}
             />
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Stock Qty</label>
-            <input
-              name="stockQuantity"
-              type="number"
-              min="0"
-              defaultValue={data.stockQuantity ?? 0}
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Reorder Level</label>
-            <input
-              name="reorderLevel"
-              type="number"
-              min="0"
-              defaultValue={data.reorderLevel ?? ''}
-              className={inputClass}
-            />
-          </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-700 mb-1">Reorder Level</label>
+          <input
+            name="reorder_level"
+            type="number"
+            min="0"
+            defaultValue={data.reorder_level ?? ''}
+            className={inputClass}
+          />
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-700 mb-1">Status</label>

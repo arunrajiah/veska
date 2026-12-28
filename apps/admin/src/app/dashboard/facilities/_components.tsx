@@ -1,15 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, X, Users, MapPin, CheckCircle, Clock, Wrench } from 'lucide-react';
+import { Plus, X, MapPin, Wrench } from 'lucide-react';
+import { callApi, messageOf } from '../service-desk/_api';
 
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -18,25 +12,22 @@ interface FacilityRequest {
   number?: string;
   title: string;
   type?: string;
-  description?: string;
-  location?: string;
-  room?: string;
+  description?: string | null;
+  location?: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
   priority?: string;
   status?: string;
   requestedBy?: string;
-  assignedTo?: string;
+  assignedTo?: string | null;
   createdAt?: string;
-  completedAt?: string;
+  completedAt?: string | null;
 }
 
 interface RequestSummary {
-  open?: number;
-  inProgress?: number;
-  completedToday?: number;
-  total?: number;
   byStatus?: Record<string, number>;
   byType?: Record<string, number>;
-  avgCompletionHours?: number;
+  avgCompletionHours?: number | null;
 }
 
 interface Room {
@@ -52,7 +43,6 @@ const REQUEST_TYPE_ICONS: Record<string, string> = {
   electrical: '⚡',
   plumbing: '🚿',
   hvac: '❄️',
-  security: '🔒',
   other: '📋',
 };
 
@@ -72,35 +62,30 @@ const STATUS_BADGE: Record<string, string> = {
 
 // ─── New Request Slide-over ───────────────────────────────────────────────────
 
-interface NewRequestFormProps {
+interface RequestFormProps {
+  request: FacilityRequest | null;
   onClose: () => void;
-  onSaved: (r: FacilityRequest) => void;
+  onSaved: () => void;
 }
 
-function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
+function RequestForm({ request, onClose, onSaved }: RequestFormProps) {
   const [form, setForm] = useState({
-    title: '',
-    description: '',
-    location: '',
-    roomId: '',
-    type: 'other',
-    priority: 'medium',
-    requestedBy: '',
+    title: request?.title ?? '',
+    description: request?.description ?? '',
+    location: request?.location ?? '',
+    roomId: request?.roomId ?? '',
+    type: request?.type ?? 'other',
+    priority: request?.priority ?? 'medium',
+    requestedBy: request?.requestedBy ?? '',
   });
   const [rooms, setRooms] = useState<Room[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    void fetch(`/api/veska/rooms`, {
-      headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-    })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => {
-        const list = Array.isArray(d) ? d : (d.rooms ?? []);
-        setRooms(list as Room[]);
-      })
-      .catch(() => {});
+    callApi<Room[]>('/rooms')
+      .then(setRooms)
+      .catch((err) => setError(`Could not load rooms: ${messageOf(err)}`));
   }, []);
 
   function set(f: string, v: string) {
@@ -113,32 +98,27 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
       setError('Title is required');
       return;
     }
+    if (!form.requestedBy.trim()) {
+      setError('Requested by is required');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
       const body = {
         title: form.title,
-        description: form.description || undefined,
-        location: form.location || undefined,
-        room: form.roomId || undefined,
+        description: form.description || null,
+        location: form.location || null,
+        roomId: form.roomId || null,
         type: form.type,
         priority: form.priority,
-        requestedBy: form.requestedBy || undefined,
+        requestedBy: form.requestedBy.trim(),
       };
-      const res = await fetch(`/api/veska/facility-requests`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Failed to create request');
-        return;
-      }
-      const saved = (await res.json()) as FacilityRequest;
-      onSaved(saved);
-    } catch {
-      setError('Failed to create request');
+      if (request) await callApi(`/facilities/requests/${request.id}`, 'PUT', body);
+      else await callApi('/facilities/requests', 'POST', body);
+      onSaved();
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -149,7 +129,7 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
       <div className="flex-1 bg-black/40" onClick={onClose} />
       <div className="w-[480px] bg-white h-full overflow-y-auto flex flex-col shadow-2xl">
         <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">New Facility Request</h2>
+          <h2 className="text-base font-semibold text-gray-900">{request ? `Edit ${request.number ?? 'request'}` : 'New Facility Request'}</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-700 transition-colors">
             <X size={18} />
           </button>
@@ -215,8 +195,7 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
                 <option value="electrical">Electrical</option>
                 <option value="plumbing">Plumbing</option>
                 <option value="hvac">HVAC</option>
-                <option value="security">Security</option>
-                <option value="other">Other</option>
+                    <option value="other">Other</option>
               </select>
             </div>
             <div>
@@ -234,7 +213,7 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
             </div>
           </div>
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Requested by</label>
+            <label className="block text-xs text-gray-500 mb-1">Requested by *</label>
             <input
               type="text"
               value={form.requestedBy}
@@ -250,7 +229,7 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
               disabled={saving}
               className="px-5 py-2.5 rounded-lg bg-gray-900 text-white text-sm font-medium hover:bg-gray-700 transition-colors disabled:opacity-50"
             >
-              {saving ? 'Creating…' : 'Create request'}
+              {saving ? 'Saving…' : request ? 'Save changes' : 'Create request'}
             </button>
             <button
               type="button"
@@ -271,19 +250,22 @@ function NewRequestForm({ onClose, onSaved }: NewRequestFormProps) {
 interface RequestsTabProps {
   requests: FacilityRequest[];
   onNewRequest: () => void;
-  onUpdate: (id: string, patch: Partial<FacilityRequest>) => void;
+  onEdit: (r: FacilityRequest) => void;
+  onChanged: () => Promise<void>;
 }
 
-function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
+function RequestsTab({ requests, onNewRequest, onEdit, onChanged }: RequestsTabProps) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const open = requests.filter((r) => r.status === 'open').length;
   const inProgress = requests.filter((r) => r.status === 'in-progress').length;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toDateString();
   const completedToday = requests.filter(
-    (r) => r.status === 'completed' && r.completedAt?.slice(0, 10) === today,
+    (r) => r.status === 'completed' && !!r.completedAt && new Date(r.completedAt).toDateString() === today,
   ).length;
 
   const filtered = requests.filter((r) => {
@@ -293,35 +275,26 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
     return true;
   });
 
-  async function markComplete(id: string) {
+  async function updateStatus(id: string, body: { status?: string | undefined; assignedTo?: string }) {
+    setBusyId(id);
+    setError('');
     try {
-      const res = await fetch(`/api/veska/facility-requests/${id}/complete`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-      });
-      if (res.ok) {
-        onUpdate(id, { status: 'completed', completedAt: new Date().toISOString() });
-      }
-    } catch {
-      // noop
+      await callApi(`/facilities/requests/${id}/status`, 'PUT', body);
+      await onChanged();
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusyId(null);
     }
   }
 
-  async function assignRequest(id: string) {
-    const assignee = prompt('Assign to (name):');
+  function assignRequest(req: FacilityRequest) {
+    const assignee = prompt('Assign to (name):', req.assignedTo ?? '')?.trim();
     if (!assignee) return;
-    try {
-      const res = await fetch(`/api/veska/facility-requests/${id}`, {
-        method: 'PATCH',
-        headers: tenantHeaders(),
-        body: JSON.stringify({ assignedTo: assignee, status: 'in-progress' }),
-      });
-      if (res.ok) {
-        onUpdate(id, { assignedTo: assignee, status: 'in-progress' });
-      }
-    } catch {
-      // noop
-    }
+    void updateStatus(req.id, {
+      assignedTo: assignee,
+      status: req.status === 'open' ? 'in-progress' : req.status,
+    });
   }
 
   return (
@@ -340,6 +313,12 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
           </div>
         ))}
       </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          {error}
+        </p>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3 bg-white border border-gray-200 rounded-xl px-4 py-3">
@@ -370,7 +349,6 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
             <option value="electrical">Electrical</option>
             <option value="plumbing">Plumbing</option>
             <option value="hvac">HVAC</option>
-            <option value="security">Security</option>
             <option value="other">Other</option>
           </select>
         </div>
@@ -462,8 +440,8 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
                           <MapPin size={11} /> {req.location}
                         </span>
                       )}
-                      {req.room && <span className="text-gray-400">{req.room}</span>}
-                      {!req.location && !req.room && '—'}
+                      {req.roomName && <span className="text-gray-400">{req.roomName}</span>}
+                      {!req.location && !req.roomName && '-'}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -479,26 +457,30 @@ function RequestsTab({ requests, onNewRequest, onUpdate }: RequestsTabProps) {
                         {req.status ?? 'open'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{req.requestedBy ?? '—'}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">{req.requestedBy ?? '-'}</td>
                     <td className="px-4 py-3 text-xs text-gray-500">
                       {req.assignedTo ?? <span className="text-gray-300">Unassigned</span>}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
-                          onClick={() => void assignRequest(req.id)}
-                          className="px-2 py-1 rounded-lg text-xs font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition-colors"
+                          onClick={() => assignRequest(req)}
+                          disabled={busyId === req.id}
+                          className="px-2 py-1 rounded-lg text-xs font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition-colors disabled:opacity-40"
                         >
                           Assign
                         </button>
                         <button
-                          onClick={() => void markComplete(req.id)}
-                          disabled={req.status === 'completed'}
+                          onClick={() => void updateStatus(req.id, { status: 'completed' })}
+                          disabled={busyId === req.id || req.status === 'completed'}
                           className="px-2 py-1 rounded-lg text-xs font-medium text-green-600 bg-green-50 hover:bg-green-100 transition-colors disabled:opacity-40"
                         >
                           Complete
                         </button>
-                        <button className="px-2 py-1 rounded-lg text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors">
+                        <button
+                          onClick={() => onEdit(req)}
+                          className="px-2 py-1 rounded-lg text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors"
+                        >
                           Edit
                         </button>
                       </div>
@@ -610,28 +592,21 @@ export function FacilitiesClient() {
   const [requests, setRequests] = useState<FacilityRequest[]>([]);
   const [summary, setSummary] = useState<RequestSummary>({});
   const [loading, setLoading] = useState(true);
-  const [showNewRequest, setShowNewRequest] = useState(false);
+  // 'new', the request being edited, or null when the form is closed
+  const [form, setForm] = useState<FacilityRequest | 'new' | null>(null);
+  const [error, setError] = useState('');
 
   const fetchData = useCallback(async () => {
-    setLoading(true);
     try {
-      const [reqRes, sumRes] = await Promise.all([
-        fetch(`/api/veska/facility-requests`, {
-          headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-        }),
-        fetch(`/api/veska/facility-requests/summary`, {
-          headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-        }),
+      const [list, totals] = await Promise.all([
+        callApi<FacilityRequest[]>('/facilities/requests'),
+        callApi<RequestSummary>('/facilities/summary'),
       ]);
-      if (reqRes.ok) {
-        const d = (await reqRes.json()) as FacilityRequest[] | { requests?: FacilityRequest[] };
-        setRequests(Array.isArray(d) ? d : (d.requests ?? []));
-      }
-      if (sumRes.ok) {
-        setSummary((await sumRes.json()) as RequestSummary);
-      }
-    } catch {
-      // noop
+      setRequests(list);
+      setSummary(totals);
+      setError('');
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setLoading(false);
     }
@@ -640,10 +615,6 @@ export function FacilitiesClient() {
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
-
-  function handleUpdate(id: string, patch: Partial<FacilityRequest>) {
-    setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  }
 
   return (
     <div className="px-8 py-8 max-w-6xl">
@@ -656,7 +627,7 @@ export function FacilitiesClient() {
           </p>
         </div>
         <button
-          onClick={() => setShowNewRequest(true)}
+          onClick={() => setForm('new')}
           className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium hover:bg-gray-700 transition-colors"
         >
           <Plus size={15} /> New request
@@ -689,25 +660,31 @@ export function FacilitiesClient() {
         <div className="flex items-center justify-center py-24">
           <div className="w-8 h-8 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin" />
         </div>
+      ) : error ? (
+        <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Could not load facility requests: {error}
+        </p>
       ) : (
         <>
           {tab === 'requests' && (
             <RequestsTab
               requests={requests}
-              onNewRequest={() => setShowNewRequest(true)}
-              onUpdate={handleUpdate}
+              onNewRequest={() => setForm('new')}
+              onEdit={setForm}
+              onChanged={fetchData}
             />
           )}
           {tab === 'summary' && <SummaryTab summary={summary} />}
         </>
       )}
 
-      {showNewRequest && (
-        <NewRequestForm
-          onClose={() => setShowNewRequest(false)}
-          onSaved={(r) => {
-            setRequests((prev) => [r, ...prev]);
-            setShowNewRequest(false);
+      {form && (
+        <RequestForm
+          request={form === 'new' ? null : form}
+          onClose={() => setForm(null)}
+          onSaved={() => {
+            setForm(null);
+            void fetchData();
           }}
         />
       )}

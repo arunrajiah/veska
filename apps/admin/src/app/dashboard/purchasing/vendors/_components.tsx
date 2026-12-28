@@ -5,34 +5,53 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Plus, X } from 'lucide-react';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { SUPPORTED_CURRENCIES } from '@/lib/currency.js';
+import { money, send } from '../../inventory/_shared.js';
 
 export interface PurchasingVendor {
   id: string;
+  /** Saved by an earlier version; has no ratings. */
+  legacy?: boolean;
   data: {
     name?: string;
-    email?: string;
-    phone?: string;
-    website?: string;
-    address?: string;
-    category?: string;
-    paymentTerms?: string;
-    rating?: number;
-    status?: 'active' | 'inactive' | 'blocked';
-    notes?: string;
+    email?: string | null;
+    phone?: string | null;
+    website?: string | null;
+    address?: string | null;
+    category?: string | null;
+    currency?: string | null;
+    paymentTerms?: number | null;
+    rating?: number | null;
+    status?: string | null;
+    notes?: string | null;
     totalOrders?: number;
     totalSpend?: number;
   };
 }
 
-const STATUS_COLORS: Record<string, string> = {
+// The values the API accepts
+export const VENDOR_CATEGORIES = [
+  'general',
+  'supplier',
+  'contractor',
+  'service-provider',
+  'utility',
+] as const;
+
+export const VENDOR_STATUS_COLORS: Record<string, string> = {
   active: 'bg-green-100 text-green-700',
   inactive: 'bg-gray-100 text-gray-500',
-  blocked: 'bg-red-100 text-red-600',
+  blacklisted: 'bg-red-100 text-red-600',
 };
 
-function StarRating({ rating }: { rating: number | undefined }) {
-  const r = rating ?? 0;
+export function termsText(days?: number | null): string {
+  if (days == null) return '-';
+  return days === 0 ? 'Immediate' : `${days} days`;
+}
+
+export function StarRating({ rating }: { rating?: number | null | undefined }) {
+  if (rating == null) return <span className="text-xs text-gray-400">Not rated</span>;
+  const r = Math.round(rating);
   return (
     <span className="flex items-center gap-0.5">
       {Array.from({ length: 5 }, (_, i) => (
@@ -44,12 +63,15 @@ function StarRating({ rating }: { rating: number | undefined }) {
   );
 }
 
-function fmtMoney(n?: number) {
-  if (n == null) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function AddVendorSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function AddVendorSlideOver({
+  currency,
+  onClose,
+  onSaved,
+}: {
+  currency: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -65,21 +87,12 @@ function AddVendorSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved
       website: (fd.get('website') as string) || undefined,
       address: (fd.get('address') as string) || undefined,
       category: (fd.get('category') as string) || undefined,
-      paymentTerms: (fd.get('paymentTerms') as string) || undefined,
-      status: 'active',
+      currency: fd.get('currency') as string,
+      paymentTerms: fd.get('paymentTerms') ? Number(fd.get('paymentTerms')) : undefined,
       notes: (fd.get('notes') as string) || undefined,
     };
     try {
-      const res = await fetch(`/api/veska/purchasing/vendors`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({ data: body }),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await send('POST', '/purchasing/vendors', body);
       onSaved();
       onClose();
     } catch (err) {
@@ -144,17 +157,41 @@ function AddVendorSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
-              <input
+              <select
                 name="category"
-                placeholder="e.g. supplier"
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
+                defaultValue="supplier"
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+              >
+                {VENDOR_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c.replace('-', ' ')}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Payment Terms</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Currency</label>
+              <select
+                name="currency"
+                defaultValue={currency}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+              >
+                {SUPPORTED_CURRENCIES.map((cur) => (
+                  <option key={cur.code} value={cur.code}>
+                    {cur.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Payment Terms (days)
+              </label>
               <input
                 name="paymentTerms"
-                placeholder="e.g. Net 30"
+                type="number"
+                min="0"
+                defaultValue="30"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
@@ -191,14 +228,15 @@ function AddVendorSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved
 }
 
 export function PurchasingVendorsClient({
-  vendors: initialVendors,
+  vendors,
+  currency,
 }: {
   vendors: PurchasingVendor[];
+  currency: string;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
-  const [vendors] = useState(initialVendors);
   const [showAdd, setShowAdd] = useState(searchParams.get('new') === 'true');
 
   return (
@@ -252,18 +290,18 @@ export function PurchasingVendorsClient({
                     key={v.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-4 py-3 font-medium text-gray-900">{d.name ?? '—'}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">{d.name ?? '-'}</td>
                     <td className="px-4 py-3 text-gray-500 text-xs capitalize">
-                      {d.category ?? '—'}
+                      {d.category ?? '-'}
                     </td>
-                    <td className="px-4 py-3 text-gray-600 text-xs">{d.email ?? '—'}</td>
+                    <td className="px-4 py-3 text-gray-600 text-xs">{d.email ?? '-'}</td>
                     <td className="px-4 py-3">
                       <StarRating rating={d.rating} />
                     </td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">{d.paymentTerms ?? '—'}</td>
+                    <td className="px-4 py-3 text-gray-500 text-xs">{termsText(d.paymentTerms)}</td>
                     <td className="px-4 py-3">
                       <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${VENDOR_STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
                       >
                         {status}
                       </span>
@@ -272,7 +310,7 @@ export function PurchasingVendorsClient({
                       {d.totalOrders ?? 0}
                     </td>
                     <td className="px-4 py-3 text-right text-gray-700 text-xs font-medium">
-                      {fmtMoney(d.totalSpend)}
+                      {money(d.totalSpend, currency)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Link
@@ -292,6 +330,7 @@ export function PurchasingVendorsClient({
 
       {showAdd && (
         <AddVendorSlideOver
+          currency={currency}
           onClose={() => setShowAdd(false)}
           onSaved={() =>
             startTransition(() => {

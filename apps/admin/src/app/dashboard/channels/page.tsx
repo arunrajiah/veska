@@ -1,9 +1,10 @@
 import { apiFetch } from '@/lib/api.js';
 import { ChannelsClient } from './_client.js';
+import { errorText } from '../settings/_errors.js';
 
 export interface NotifChannel {
   id: string;
-  type: 'slack' | 'email' | 'whatsapp' | 'telegram';
+  type: 'slack' | 'email' | 'webhook' | 'whatsapp' | 'telegram';
   name: string;
   config: Record<string, unknown>;
   enabled: boolean;
@@ -19,31 +20,17 @@ export interface NotifRoute {
 }
 
 export default async function ChannelsPage() {
-  const tenantId =
-    process.env.VESKA_TENANT_ID ?? process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
   let channels: NotifChannel[] = [];
   let routes: NotifRoute[] = [];
-
+  let error = '';
   try {
-    const res = await apiFetch<NotifChannel[] | { data: NotifChannel[] }>(
-      '/api/v1/notification-channels/channels',
-      tenantId,
-    );
-    channels = Array.isArray(res) ? res : (res?.data ?? []);
-  } catch {
-    channels = [];
+    [channels, routes] = await Promise.all([
+      apiFetch<NotifChannel[]>('/api/v1/notification-channels/channels', ''),
+      apiFetch<NotifRoute[]>('/api/v1/notification-channels/routes', ''),
+    ]);
+  } catch (err) {
+    error = errorText(err, 'Could not load the channels.');
   }
 
-  try {
-    const res = await apiFetch<NotifRoute[] | { data: NotifRoute[] }>(
-      '/api/v1/notification-channels/routes',
-      tenantId,
-    );
-    routes = Array.isArray(res) ? res : (res?.data ?? []);
-  } catch {
-    routes = [];
-  }
-
-  return <ChannelsClient initialChannels={channels} initialRoutes={routes} />;
+  return <ChannelsClient initialChannels={channels} initialRoutes={routes} loadError={error} />;
 }

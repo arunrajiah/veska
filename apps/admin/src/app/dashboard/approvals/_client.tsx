@@ -2,9 +2,13 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { CheckCircle, XCircle, Loader2, CheckSquare, AlertCircle } from 'lucide-react';
+import { decide, type ApprovalKind } from './_actions';
+import { errorText } from '../settings/_errors';
 
 export interface ApprovalRequest {
+  kind: ApprovalKind;
   id: string;
   entityTitle: string;
   entityType: string;
@@ -15,7 +19,6 @@ export interface ApprovalRequest {
   amount?: number | null;
   currency?: string | null;
   createdAt: string;
-  updatedAt: string;
 }
 
 const ENTITY_TYPE_COLORS: Record<string, string> = {
@@ -27,6 +30,11 @@ const ENTITY_TYPE_COLORS: Record<string, string> = {
   budget: 'bg-yellow-100 text-yellow-700',
 };
 
+/** Records are named "PurchaseOrder", chains "purchase_order". */
+function typeKey(type: string): string {
+  return type.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+}
+
 function entityTypeLabel(type: string): string {
   const labels: Record<string, string> = {
     expense: 'Expense',
@@ -37,7 +45,7 @@ function entityTypeLabel(type: string): string {
     budget: 'Budget',
   };
   return (
-    labels[type.toLowerCase()] ?? type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    labels[typeKey(type)] ?? type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
   );
 }
 
@@ -59,63 +67,55 @@ function formatRelativeTime(dateString: string): string {
 
 function formatAmount(amount?: number | null, currency?: string | null): string | null {
   if (amount == null) return null;
+  if (!currency) return amount.toLocaleString();
   try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: currency ?? 'USD',
-    }).format(amount);
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
   } catch {
-    return `${currency ?? '$'}${amount.toLocaleString()}`;
+    return `${currency} ${amount.toLocaleString()}`;
   }
 }
+
+const detailHref = (req: ApprovalRequest) => `/dashboard/approvals/${req.id}` as const;
 
 type Tab = 'pending' | 'all';
 
 interface ApprovalsClientProps {
   pending: ApprovalRequest[];
   all: ApprovalRequest[];
-  fetchError?: boolean;
+  fetchError?: string;
 }
 
 export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientProps) {
   const [activeTab, setActiveTab] = useState<Tab>('pending');
-  const [pendingRequests, setPendingRequests] = useState(pending);
+  const router = useRouter();
+  const pendingRequests = pending;
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectComment, setRejectComment] = useState('');
 
-
-  async function handleApprove(id: string) {
-    setLoadingId(id);
+  async function submit(req: ApprovalRequest, decision: 'approved' | 'rejected') {
+    setLoadingId(req.id);
+    setError('');
+    setNotice('');
     try {
-      await fetch(`/api/veska/approval-requests/${id}/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approverName: 'Admin' }),
-      });
-      setPendingRequests((prev) => prev.filter((r) => r.id !== id));
-    } finally {
-      setLoadingId(null);
-    }
-  }
-
-  async function handleRejectSubmit(id: string) {
-    setLoadingId(id);
-    try {
-      await fetch(`/api/veska/approval-requests/${id}/reject`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approverName: 'Admin', comment: rejectComment }),
-      });
-      setPendingRequests((prev) => prev.filter((r) => r.id !== id));
+      const finished = await decide(
+        req.kind,
+        req.id,
+        decision,
+        decision === 'rejected' ? rejectComment : undefined,
+      );
+      if (!finished) setNotice('Your approval is recorded. The next approver still has to decide.');
       setRejectingId(null);
       setRejectComment('');
+      router.refresh();
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setLoadingId(null);
     }
   }
-
-  const displayRequests = activeTab === 'pending' ? pendingRequests : all;
 
   return (
     <div className="p-8">
@@ -167,16 +167,22 @@ export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientPro
       </div>
 
       {/* Error state */}
-      {fetchError && (
+      {(fetchError || error) && (
         <div className="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700">
           <AlertCircle size={18} className="flex-shrink-0" />
-          <p className="text-sm">Could not load approval requests. The API may be unavailable.</p>
+          <p className="text-sm">{error || fetchError}</p>
         </div>
+      )}
+
+      {notice && (
+        <p className="p-4 bg-blue-50 border border-blue-200 rounded-xl mb-6 text-sm text-blue-800">
+          {notice}
+        </p>
       )}
 
       {/* Content */}
       {activeTab === 'pending' ? (
-        pendingRequests.length === 0 ? (
+        pendingRequests.length === 0 && fetchError ? null : pendingRequests.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-gray-400">
             <CheckCircle size={48} className="mb-3 text-green-400" />
             <p className="text-lg font-medium text-gray-600">All caught up!</p>
@@ -196,7 +202,7 @@ export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientPro
                       <div className="flex items-center gap-2 flex-wrap mb-1">
                         <span
                           className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                            ENTITY_TYPE_COLORS[req.entityType.toLowerCase()] ??
+                            ENTITY_TYPE_COLORS[typeKey(req.entityType)] ??
                             'bg-gray-100 text-gray-700'
                           }`}
                         >
@@ -210,7 +216,10 @@ export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientPro
                         )}
                       </div>
                       <p className="text-sm text-gray-500">
-                        Step {req.currentStep} of {req.totalSteps}
+                        <Link href={detailHref(req)} className="text-indigo-600 hover:text-indigo-700">
+                          View
+                        </Link>
+                        {' · '}Step {req.currentStep} of {req.totalSteps}
                         {req.requestedBy ? ` · Requested by ${req.requestedBy}` : ''}
                         {' · '}
                         {formatRelativeTime(req.createdAt)}
@@ -237,7 +246,7 @@ export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientPro
                           <button
                             type="button"
                             onClick={() => {
-                              void handleApprove(req.id);
+                              void submit(req, 'approved');
                             }}
                             disabled={loadingId === req.id}
                             aria-label={`Approve ${req.entityTitle}`}
@@ -283,7 +292,7 @@ export function ApprovalsClient({ pending, all, fetchError }: ApprovalsClientPro
                         <button
                           type="button"
                           onClick={() => {
-                            void handleRejectSubmit(req.id);
+                            void submit(req, 'rejected');
                           }}
                           disabled={loadingId === req.id}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
@@ -363,7 +372,7 @@ function AllRequestsTable({ requests }: { requests: ApprovalRequest[] }) {
               <td className="px-4 py-3">
                 <span
                   className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                    ENTITY_TYPE_COLORS[req.entityType.toLowerCase()] ?? 'bg-gray-100 text-gray-600'
+                    ENTITY_TYPE_COLORS[typeKey(req.entityType)] ?? 'bg-gray-100 text-gray-600'
                   }`}
                 >
                   {entityTypeLabel(req.entityType)}
@@ -382,7 +391,7 @@ function AllRequestsTable({ requests }: { requests: ApprovalRequest[] }) {
               <td className="px-4 py-3 text-gray-500">{formatRelativeTime(req.createdAt)}</td>
               <td className="px-4 py-3">
                 <Link
-                  href={`/dashboard/approvals/${req.id}`}
+                  href={detailHref(req)}
                   className="text-indigo-600 hover:text-indigo-700 text-xs font-medium"
                 >
                   View

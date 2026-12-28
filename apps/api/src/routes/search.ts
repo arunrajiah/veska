@@ -15,7 +15,7 @@ function summarize(
     case 'Invoice':
       return {
         title: `Invoice ${data['number'] ?? ''}`,
-        subtitle: `${data['customerName'] ?? ''} · ${data['status'] ?? ''}`,
+        subtitle: `${data['customer_name'] ?? data['customerName'] ?? ''} · ${data['status'] ?? ''}`,
       };
     case 'Contact':
       return {
@@ -24,17 +24,19 @@ function summarize(
       };
     case 'Employee':
       return {
-        title: (data['name'] as string) ?? entityType,
-        subtitle: (data['role'] as string) ?? '',
+        title:
+          [data['first_name'], data['last_name']].filter(Boolean).join(' ') ||
+          ((data['name'] as string) ?? entityType),
+        subtitle: ((data['job_title'] ?? data['role'] ?? data['status']) as string) ?? '',
       };
     case 'Ticket':
       return {
-        title: (data['title'] as string) ?? entityType,
-        subtitle: `#${data['number'] ?? ''} · ${data['status'] ?? ''}`,
+        title: ((data['subject'] ?? data['title']) as string) ?? entityType,
+        subtitle: `#${data['ticket_number'] ?? data['number'] ?? ''} · ${data['status'] ?? ''}`,
       };
     case 'Expense':
       return {
-        title: (data['title'] as string) ?? entityType,
+        title: ((data['description'] ?? data['title']) as string) || entityType,
         subtitle: `${data['amount'] ?? ''} · ${data['status'] ?? ''}`,
       };
     case 'Project':
@@ -49,16 +51,17 @@ function summarize(
       };
     case 'LeaveRequest':
       return {
-        title: `${data['employeeName'] ?? ''} leave`,
-        subtitle: `${data['startDate'] ?? ''} – ${data['endDate'] ?? ''}`,
+        title: `${data['employee_name'] ?? data['employeeName'] ?? ''} leave`,
+        subtitle: `${data['start_date'] ?? data['startDate'] ?? ''} to ${data['end_date'] ?? data['endDate'] ?? ''}`,
       };
     default:
       return {
         title:
           (data['name'] as string) ??
           (data['title'] as string) ??
+          (data['number'] as string) ??
           entityType,
-        subtitle: entityType,
+        subtitle: (data['status'] as string) ?? '',
       };
   }
 }
@@ -95,6 +98,12 @@ function hrefFor(entityType: string, id: string): string {
     Expense: `/dashboard/expenses/${id}`,
     Project: `/dashboard/projects/${id}`,
     Deal: `/dashboard/crm/deals/${id}`,
+    PurchaseOrder: `/dashboard/purchasing/orders/${id}`,
+    Vendor: `/dashboard/purchasing/vendors/${id}`,
+    Product: `/dashboard/inventory/products/${id}`,
+    SalesOrder: `/dashboard/sales/orders/${id}`,
+    LeaveRequest: `/dashboard/hr/leave/${id}`,
+    Contract: `/dashboard/contracts/${id}`,
   };
   return map[entityType] ?? `/dashboard`;
 }
@@ -137,7 +146,7 @@ searchRouter.get('/', async (c) => {
           ) AS rank
         FROM ${SEARCH_SOURCE}
         WHERE "tenantId" = ${tenantId}
-          AND "entityType" = ANY(${filterTypes}::text[])
+          AND "entityType" IN (${sql.join(filterTypes.map((t) => sql`${t}`), sql`, `)})
           AND to_tsvector('english', data::text) @@ plainto_tsquery('english', ${q})
         ORDER BY rank DESC
         LIMIT ${limit}

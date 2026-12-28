@@ -1,5 +1,5 @@
-import WarehouseForm from './warehouse-form.js';
+import { redirect } from 'next/navigation';
 
-export default function NewWarehousePage() {
-  return <WarehouseForm />;
+export default function Page() {
+  redirect('/dashboard/inventory/warehouses?new=true');
 }

@@ -9,19 +9,11 @@ import {
   Edit2,
   ExternalLink,
   Zap,
-  CheckCircle,
   XCircle,
 } from 'lucide-react';
 
-const TENANT = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders(extra?: Record<string, string>) {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': TENANT,
-    ...extra,
-  };
-}
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../settings/_errors';
 
 // ---------------------------------------------------------------------------
 // Toast
@@ -56,10 +48,9 @@ interface Integration {
   provider: string;
   name: string;
   enabled: boolean;
-  webhookUrl?: string;
-  apiKey?: string;
+  config: { webhookUrl?: string };
   lastTestedAt?: string | null;
-  testStatus?: 'success' | 'failed' | 'pending' | null;
+  lastTestStatus?: 'ok' | 'failed' | null;
   createdAt: string;
 }
 
@@ -94,7 +85,7 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: 'zapier',
     name: 'Zapier',
-    description: 'Connect Veska to 5,000+ apps',
+    description: 'Send events to a Zapier webhook',
     color: 'text-orange-600',
     bgColor: 'bg-orange-50',
     icon: <Zap className="w-6 h-6" />,
@@ -102,7 +93,7 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: 'slack',
     name: 'Slack',
-    description: 'Send notifications to Slack channels',
+    description: 'Send events to a Slack workflow webhook',
     color: 'text-purple-600',
     bgColor: 'bg-purple-50',
     icon: (
@@ -114,7 +105,7 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: 'google_sheets',
     name: 'Google Sheets',
-    description: 'Export data to Google Sheets',
+    description: 'Send events to an Apps Script webhook',
     color: 'text-green-600',
     bgColor: 'bg-green-50',
     icon: (
@@ -126,7 +117,7 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: 'microsoft_teams',
     name: 'Microsoft Teams',
-    description: 'Send alerts to MS Teams',
+    description: 'Send events to a Teams workflow webhook',
     color: 'text-blue-600',
     bgColor: 'bg-blue-50',
     icon: (
@@ -138,7 +129,7 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: 'google_calendar',
     name: 'Google Calendar',
-    description: 'Sync leave and events',
+    description: 'Send events to an Apps Script webhook',
     color: 'text-red-500',
     bgColor: 'bg-red-50',
     icon: (
@@ -150,7 +141,7 @@ const PROVIDERS: ProviderDef[] = [
   {
     id: 'webhook',
     name: 'Custom Webhook',
-    description: 'Connect any HTTP endpoint',
+    description: 'Send events to any public HTTPS address',
     color: 'text-gray-600',
     bgColor: 'bg-gray-50',
     icon: <ZapierIcon />,
@@ -221,7 +212,6 @@ function AddSlideover({
   const [provider, setProvider] = useState(defaultProvider ?? 'zapier');
   const [name, setName] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -229,14 +219,12 @@ function AddSlideover({
     if (editIntegration) {
       setProvider(editIntegration.provider);
       setName(editIntegration.name);
-      setWebhookUrl(editIntegration.webhookUrl ?? '');
-      setApiKey(editIntegration.apiKey ?? '');
+      setWebhookUrl(editIntegration.config.webhookUrl ?? '');
       setEnabled(editIntegration.enabled);
     } else {
       setProvider(defaultProvider ?? 'zapier');
       setName('');
       setWebhookUrl('');
-      setApiKey('');
       setEnabled(true);
     }
   }, [editIntegration, defaultProvider, open]);
@@ -247,31 +235,15 @@ function AddSlideover({
     e.preventDefault();
     setSaving(true);
     try {
-      const body = {
-        provider,
-        name,
-        webhookUrl: webhookUrl || undefined,
-        apiKey: apiKey || undefined,
-        enabled,
-      };
-      const url = editIntegration
-        ? `/api/veska/integrations/${editIntegration.id}`
-        : `/api/veska/integrations`;
-      const res = await fetch(url, {
+      await apiFetch(editIntegration ? `/integrations/${editIntegration.id}` : '/integrations', {
         method: editIntegration ? 'PUT' : 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify(body),
+        body: JSON.stringify({ provider, name, config: { webhookUrl: webhookUrl.trim() }, enabled }),
       });
-      const d = (await res.json()) as { message?: string };
-      if (!res.ok) {
-        showToast(d.message ?? 'Save failed', 'error');
-        return;
-      }
       showToast(editIntegration ? 'Integration updated' : 'Integration added');
       onAdded();
       onClose();
-    } catch {
-      showToast('Network error', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -322,22 +294,11 @@ function AddSlideover({
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Webhook URL</label>
             <input
               type="url"
+              required
               value={webhookUrl}
               onChange={(e) => setWebhookUrl(e.target.value)}
               className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
               placeholder="https://hooks.example.com/..."
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              API Key (optional)
-            </label>
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-              placeholder="sk-…"
             />
           </div>
           <div className="flex items-center justify-between">
@@ -376,113 +337,16 @@ function AddSlideover({
 // Test status badge
 // ---------------------------------------------------------------------------
 function TestStatusBadge({ status }: { status?: string | null | undefined }) {
-  if (!status) return <span className="text-xs text-gray-400">—</span>;
+  if (!status) return <span className="text-xs text-gray-400">-</span>;
   const map: Record<string, string> = {
-    success: 'bg-green-50 text-green-700 border-green-200',
+    ok: 'bg-green-50 text-green-700 border-green-200',
     failed: 'bg-red-50 text-red-700 border-red-200',
-    pending: 'bg-gray-100 text-gray-500 border-gray-200',
   };
   const cls = map[status] ?? 'bg-gray-100 text-gray-500 border-gray-200';
   return (
     <span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${cls} capitalize`}>
-      {status}
+      {status === 'ok' ? 'Passed' : status}
     </span>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Active integrations table row
-// ---------------------------------------------------------------------------
-function IntegrationRow({
-  integration,
-  onToggle,
-  onTest,
-  onEdit,
-  onDelete,
-  testing,
-}: {
-  integration: Integration;
-  onToggle: (id: string, enabled: boolean) => void;
-  onTest: (id: string) => void;
-  onEdit: (integration: Integration) => void;
-  onDelete: (id: string) => void;
-  testing: string | null;
-}) {
-  const providerDef = PROVIDERS.find((p) => p.id === integration.provider);
-
-  function fmt(iso?: string | null) {
-    if (!iso) return '—';
-    try {
-      return new Date(iso).toLocaleString();
-    } catch {
-      return iso;
-    }
-  }
-
-  return (
-    <tr>
-      <td className="py-3.5 pr-4">
-        <div className="flex items-center gap-2.5">
-          {providerDef && (
-            <div className={`p-1.5 rounded-lg ${providerDef.bgColor} ${providerDef.color}`}>
-              {providerDef.icon}
-            </div>
-          )}
-          <div>
-            <div className="text-sm font-medium text-gray-900">{integration.name}</div>
-            <div className="text-xs text-gray-400 capitalize">
-              {providerDef?.name ?? integration.provider}
-            </div>
-          </div>
-        </div>
-      </td>
-      <td className="py-3.5 pr-4">
-        <button
-          onClick={() => onToggle(integration.id, !integration.enabled)}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-            integration.enabled ? 'bg-indigo-600' : 'bg-gray-200'
-          }`}
-        >
-          <span
-            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#fff] shadow transition-transform ${integration.enabled ? 'translate-x-4.5' : 'translate-x-0.5'}`}
-          />
-        </button>
-      </td>
-      <td className="py-3.5 pr-4 text-xs text-gray-500 whitespace-nowrap">
-        {fmt(integration.lastTestedAt)}
-      </td>
-      <td className="py-3.5 pr-4">
-        <TestStatusBadge status={integration.testStatus} />
-      </td>
-      <td className="py-3.5 text-right">
-        <div className="flex items-center justify-end gap-2">
-          <button
-            onClick={() => onTest(integration.id)}
-            disabled={testing === integration.id}
-            className="inline-flex items-center gap-1.5 text-xs border border-gray-200 text-gray-600 px-2.5 py-1 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
-          >
-            {testing === integration.id ? (
-              <span className="w-3 h-3 border border-gray-400 border-t-gray-600 rounded-full animate-spin" />
-            ) : (
-              <RefreshCw size={11} />
-            )}
-            Test
-          </button>
-          <button
-            onClick={() => onEdit(integration)}
-            className="text-gray-400 hover:text-indigo-600 transition-colors p-1"
-          >
-            <Edit2 size={13} />
-          </button>
-          <button
-            onClick={() => onDelete(integration.id)}
-            className="text-gray-400 hover:text-red-500 transition-colors p-1"
-          >
-            <Trash2 size={13} />
-          </button>
-        </div>
-      </td>
-    </tr>
   );
 }
 
@@ -493,6 +357,7 @@ export function IntegrationsClient() {
   const { toast, show: showToast } = useToast();
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [slideoverOpen, setSlideoverOpen] = useState(false);
   const [defaultProvider, setDefaultProvider] = useState<string | undefined>();
   const [editIntegration, setEditIntegration] = useState<Integration | null>(null);
@@ -501,11 +366,12 @@ export function IntegrationsClient() {
   const fetchIntegrations = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/integrations`, { headers: apiHeaders() });
-      const d = (await res.json()) as Integration[] | { data?: Integration[] };
-      setIntegrations(Array.isArray(d) ? d : (d.data ?? []));
-    } catch {
-      // keep empty
+      setIntegrations(
+        (await apiFetch<{ integrations: Integration[] }>('/integrations')).integrations,
+      );
+      setLoadError('');
+    } catch (err) {
+      setLoadError(errorText(err, 'Could not load integrations.'));
     } finally {
       setLoading(false);
     }
@@ -530,68 +396,52 @@ export function IntegrationsClient() {
   async function handleToggle(id: string, enabled: boolean) {
     setIntegrations((prev) => prev.map((x) => (x.id === id ? { ...x, enabled } : x)));
     try {
-      const res = await fetch(`/api/veska/integrations/${id}`, {
-        method: 'PUT',
-        headers: apiHeaders(),
-        body: JSON.stringify({ enabled }),
-      });
-      if (!res.ok) {
-        setIntegrations((prev) => prev.map((x) => (x.id === id ? { ...x, enabled: !enabled } : x)));
-        showToast('Failed to update integration', 'error');
-      }
-    } catch {
+      await apiFetch(`/integrations/${id}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+    } catch (err) {
       setIntegrations((prev) => prev.map((x) => (x.id === id ? { ...x, enabled: !enabled } : x)));
-      showToast('Network error', 'error');
+      showToast(errorText(err), 'error');
     }
   }
 
   async function handleTest(id: string) {
     setTesting(id);
     try {
-      const res = await fetch(`/api/veska/integrations/${id}/test`, {
-        method: 'POST',
-        headers: apiHeaders(),
-      });
-      const d = (await res.json()) as { status?: string; message?: string };
-      const status = res.ok ? (d.status ?? 'success') : 'failed';
+      const d = await apiFetch<{ success: boolean; statusCode: number | null }>(
+        `/integrations/${id}/test`,
+        { method: 'POST' },
+      );
       setIntegrations((prev) =>
         prev.map((x) =>
           x.id === id
             ? {
                 ...x,
-                testStatus: status as 'success' | 'pending' | 'failed' | null,
+                lastTestStatus: d.success ? 'ok' : 'failed',
                 lastTestedAt: new Date().toISOString(),
               }
             : x,
         ),
       );
       showToast(
-        res.ok ? 'Test passed' : (d.message ?? 'Test failed'),
-        res.ok ? 'success' : 'error',
+        d.success
+          ? 'Test passed'
+          : `Test failed: ${d.statusCode ? `the address answered HTTP ${d.statusCode}` : 'no answer from the address'}`,
+        d.success ? 'success' : 'error',
       );
-    } catch {
-      setIntegrations((prev) =>
-        prev.map((x) =>
-          x.id === id ? { ...x, testStatus: 'failed', lastTestedAt: new Date().toISOString() } : x,
-        ),
-      );
-      showToast('Test failed', 'error');
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setTesting(null);
     }
   }
 
-  async function handleDelete(id: string) {
-    setIntegrations((prev) => prev.filter((x) => x.id !== id));
+  async function handleDelete(integration: Integration) {
+    if (!confirm(`Delete the integration "${integration.name}"?`)) return;
     try {
-      await fetch(`/api/veska/integrations/${id}`, {
-        method: 'DELETE',
-        headers: apiHeaders(),
-      });
+      await apiFetch(`/integrations/${integration.id}`, { method: 'DELETE' });
+      setIntegrations((prev) => prev.filter((x) => x.id !== integration.id));
       showToast('Integration deleted');
-    } catch {
-      showToast('Failed to delete integration', 'error');
-      void fetchIntegrations();
+    } catch (err) {
+      showToast(errorText(err), 'error');
     }
   }
 
@@ -649,6 +499,8 @@ export function IntegrationsClient() {
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
           {loading ? (
             <div className="text-sm text-gray-400 py-10 text-center">Loading integrations…</div>
+          ) : loadError ? (
+            <div className="text-sm text-red-700 py-10 text-center">{loadError}</div>
           ) : integrations.length === 0 ? (
             <div className="text-sm text-gray-400 py-10 text-center">
               No integrations configured yet. Connect one above.
@@ -716,10 +568,10 @@ export function IntegrationsClient() {
                       <td className="py-3.5 pr-4 text-xs text-gray-500 whitespace-nowrap">
                         {integration.lastTestedAt
                           ? new Date(integration.lastTestedAt).toLocaleString()
-                          : '—'}
+                          : '-'}
                       </td>
                       <td className="py-3.5 pr-4">
-                        <TestStatusBadge status={integration.testStatus} />
+                        <TestStatusBadge status={integration.lastTestStatus} />
                       </td>
                       <td className="py-3.5 pr-5 text-right">
                         <div className="flex items-center justify-end gap-2">
@@ -742,7 +594,7 @@ export function IntegrationsClient() {
                             <Edit2 size={13} />
                           </button>
                           <button
-                            onClick={() => void handleDelete(integration.id)}
+                            onClick={() => void handleDelete(integration)}
                             className="text-gray-400 hover:text-red-500 transition-colors p-1"
                           >
                             <Trash2 size={13} />

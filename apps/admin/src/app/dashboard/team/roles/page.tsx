@@ -1,7 +1,9 @@
-import { apiFetch, serverFetch } from '@/lib/api.js';
+import { apiFetch } from '@/lib/api.js';
+import { errorText } from '../../settings/_errors.js';
 import Link from 'next/link';
 import { Lock, Plus, Eye, Trash2 } from 'lucide-react';
 import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
 
 interface Role {
   id: string;
@@ -12,34 +14,26 @@ interface Role {
   memberCount?: number;
 }
 
-async function getRoles(): Promise<Role[]> {
-  try {
-    const data = await apiFetch<Role[] | { roles?: Role[]; data?: Role[] }>('/api/v1/roles', '');
-    return Array.isArray(data) ? data : (data.roles ?? data.data ?? []);
-  } catch {
-    return [];
-  }
-}
-
 async function seedSystemRoles() {
   'use server';
+  let problem = '';
   try {
-    await serverFetch(
-      '/api/v1/roles/seed',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      },
-    );
-  } catch {
-    // ignore
+    await apiFetch('/api/v1/roles/seed', '', { method: 'POST', body: '{}' });
+  } catch (err) {
+    problem = errorText(err, 'Could not add the system roles.');
   }
+  if (problem) redirect(`/dashboard/team/roles?error=${encodeURIComponent(problem)}`);
   revalidatePath('/dashboard/team/roles');
 }
 
-export default async function RolesPage() {
-  const roles = await getRoles();
+export default async function RolesPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  let roles: Role[] = [];
+  let error = (await searchParams).error ?? '';
+  try {
+    roles = (await apiFetch<{ roles: Role[] }>('/api/v1/roles', '')).roles;
+  } catch (err) {
+    error = errorText(err, 'Could not load the roles.');
+  }
 
   return (
     <div className="p-8">
@@ -68,6 +62,9 @@ export default async function RolesPage() {
         </div>
       </div>
 
+      {error && (
+        <p className="mb-6 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">{error}</p>
+      )}
       {roles.length === 0 ? (
         <div className="text-center py-20 bg-white rounded-xl border border-gray-200">
           <p className="text-gray-500 mb-4">
@@ -117,12 +114,12 @@ export default async function RolesPage() {
                       {role.name}
                     </Link>
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-500">{role.description ?? '—'}</td>
+                  <td className="px-6 py-4 text-sm text-gray-500">{role.description ?? '-'}</td>
                   <td className="px-6 py-4">
                     {role.isSystem ? (
                       <Lock size={14} className="text-gray-400" />
                     ) : (
-                      <span className="text-gray-300">—</span>
+                      <span className="text-gray-300">-</span>
                     )}
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-700">

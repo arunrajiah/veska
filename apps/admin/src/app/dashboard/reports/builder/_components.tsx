@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Play, Save, ChevronLeft, Plus, X, Download, ArrowUpDown } from 'lucide-react';
-
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, type SavedReport } from '../_shared';
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -37,14 +38,7 @@ interface RunResult {
   rows: unknown[][];
   total: number;
   executionMs: number;
-}
-
-interface SavedReport {
-  id: string;
-  name: string;
-  description?: string;
-  config?: Record<string, unknown>;
-  createdAt?: string;
+  grouped?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -62,23 +56,50 @@ const ENTITY_TYPES: EntityType[] = [
 ];
 
 const ENTITY_FIELDS: Record<EntityType, string[]> = {
-  Invoice: ['number', 'customerName', 'amount', 'status', 'dueDate', 'issuedAt', 'currency'],
-  Expense: ['title', 'amount', 'category', 'status', 'date', 'submittedBy'],
-  Employee: ['name', 'department', 'role', 'salary', 'startDate'],
-  Contact: ['name', 'email', 'company', 'status'],
-  Ticket: ['title', 'status', 'priority', 'assignee', 'createdAt'],
-  Project: ['name', 'status', 'budget', 'startDate', 'endDate', 'manager'],
-  Deal: ['title', 'value', 'stage', 'contact', 'closedAt', 'probability'],
+  Invoice: [
+    'number',
+    'customer_name',
+    'total',
+    'status',
+    'due_date',
+    'issue_date',
+    'amount_paid',
+    'currency',
+  ],
+  Expense: ['description', 'amount', 'category', 'status', 'date', 'employee_name', 'currency'],
+  Employee: ['first_name', 'last_name', 'department', 'title', 'status', 'email', 'hire_date'],
+  Contact: [
+    'name',
+    'email',
+    'company',
+    'lifecycleStage',
+    'leadStatus',
+    'source',
+    'country',
+    'score',
+  ],
+  Ticket: ['subject', 'status', 'priority', 'category', 'contactName', 'channel', 'createdAt'],
+  Project: ['name', 'status', 'budget', 'start_date', 'end_date', 'owner'],
+  Deal: [
+    'title',
+    'value',
+    'currency',
+    'stage',
+    'contact',
+    'status',
+    'expectedCloseDate',
+    'probability',
+  ],
 };
 
 const ENTITY_GROUP_FIELDS: Record<EntityType, string[]> = {
-  Invoice: ['status', 'currency', 'customerName', 'issuedAt'],
-  Expense: ['category', 'status', 'submittedBy'],
-  Employee: ['department', 'role', 'status'],
-  Contact: ['company', 'status'],
-  Ticket: ['status', 'priority', 'assignee'],
-  Project: ['status', 'manager'],
-  Deal: ['stage', 'contact'],
+  Invoice: ['status', 'currency', 'customer_name'],
+  Expense: ['category', 'status', 'employee_name', 'currency'],
+  Employee: ['department', 'title', 'status'],
+  Contact: ['company', 'lifecycleStage', 'leadStatus', 'source', 'country'],
+  Ticket: ['status', 'priority', 'category', 'channel'],
+  Project: ['status', 'owner'],
+  Deal: ['stage', 'status', 'currency', 'contact'],
 };
 
 const OPERATORS: Array<{ value: Operator; label: string }> = [
@@ -94,13 +115,6 @@ const OPERATORS: Array<{ value: Operator; label: string }> = [
 
 const AGGREGATIONS: Aggregation[] = ['count', 'sum', 'avg', 'min', 'max'];
 const CHART_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#10b981', '#f43f5e', '#a78bfa'];
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
 
 // ─────────────────────────────────────────────────────────────
 // Simple SVG Charts
@@ -154,7 +168,7 @@ function BarChart({
               opacity={0.85}
             />
             <text x={labelWidth + barW + 6} y={barHeight / 2 + 4} fontSize="11" fill="#374151">
-              {typeof values[i] === 'number' ? Number(values[i]).toLocaleString() : values[i]}
+              {values[i]!.toLocaleString()}
             </text>
           </g>
         );
@@ -371,6 +385,10 @@ function PreviewPanel({
           <div className="flex items-center justify-center h-24 border border-gray-100 rounded-xl bg-gray-50">
             <p className="text-sm text-gray-400">No results found.</p>
           </div>
+        ) : chartType !== 'table' && !result.grouped ? (
+          <div className="flex items-center justify-center h-24 border border-gray-100 rounded-xl bg-gray-50">
+            <p className="text-sm text-gray-400">Choose a Group by field to see a chart.</p>
+          </div>
         ) : chartType === 'table' ? (
           <div className="border border-gray-200 rounded-xl overflow-hidden">
             <table className="w-full text-xs">
@@ -392,7 +410,7 @@ function PreviewPanel({
                     {(row as unknown[]).map((cell, j) => (
                       <td key={j} className="px-3 py-2 text-gray-700 font-mono whitespace-nowrap">
                         {cell === null || cell === undefined ? (
-                          <span className="text-gray-300">—</span>
+                          <span className="text-gray-300">-</span>
                         ) : (
                           String(cell)
                         )}
@@ -450,13 +468,17 @@ function SaveModal({
   onClose,
   onSave,
   saving,
+  opened,
+  error,
 }: {
   onClose: () => void;
-  onSave: (name: string, description: string) => void;
+  onSave: (name: string, description: string, asNew: boolean) => void;
   saving: boolean;
+  opened: SavedReport | null;
+  error: string;
 }) {
-  const [name, setName] = useState('');
-  const [desc, setDesc] = useState('');
+  const [name, setName] = useState(opened?.name ?? '');
+  const [desc, setDesc] = useState(opened?.description ?? '');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
@@ -490,6 +512,7 @@ function SaveModal({
             />
           </div>
         </div>
+        {error && <p className="text-xs text-red-500 mt-3">{error}</p>}
         <div className="flex gap-2 mt-5 justify-end">
           <button
             onClick={onClose}
@@ -497,8 +520,17 @@ function SaveModal({
           >
             Cancel
           </button>
+          {opened && (
+            <button
+              onClick={() => onSave(name, desc, true)}
+              disabled={!name.trim() || saving}
+              className="px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+            >
+              Save as new
+            </button>
+          )}
           <button
-            onClick={() => onSave(name, desc)}
+            onClick={() => onSave(name, desc, false)}
             disabled={!name.trim() || saving}
             className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
           >
@@ -516,10 +548,15 @@ function SaveModal({
 
 export function ReportBuilderClient({
   initialSavedReports,
+  loadError,
+  openId,
 }: {
   initialSavedReports: SavedReport[];
+  loadError: string;
+  openId?: string;
 }) {
   const router = useRouter();
+  const [opened, setOpened] = useState<SavedReport | null>(null);
 
   // Definition state
   const [entityType, setEntityType] = useState<EntityType>('Invoice');
@@ -538,12 +575,13 @@ export function ReportBuilderClient({
   // Run state
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RunResult | null>(null);
-  const [runError, setRunError] = useState('');
+  const [runError, setRunError] = useState(loadError);
 
   // Save state
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedReports, setSavedReports] = useState<SavedReport[]>(initialSavedReports);
+  const [saveError, setSaveError] = useState('');
   const [saveSuccess, setSaveSuccess] = useState('');
 
   // ── Entity type change ───────────────────────────────────
@@ -551,6 +589,7 @@ export function ReportBuilderClient({
     setEntityType(et);
     setSelectedFields(new Set(ENTITY_FIELDS[et].slice(0, 4)));
     setGroupBy('');
+    setAggregationField('');
     setFilters([]);
     setOrderBy('');
     setResult(null);
@@ -580,6 +619,14 @@ export function ReportBuilderClient({
 
   // ── Run ──────────────────────────────────────────────────
   const handleRun = useCallback(async () => {
+    if (groupBy && aggregation !== 'count' && !aggregationField) {
+      setRunError(`Pick the field to ${aggregation}.`);
+      return;
+    }
+    if (!groupBy && selectedFields.size === 0) {
+      setRunError('Pick at least one field.');
+      return;
+    }
     setLoading(true);
     setRunError('');
     setResult(null);
@@ -597,18 +644,22 @@ export function ReportBuilderClient({
     };
 
     try {
-      const res = await fetch(`/api/veska/reports/run`, {
+      const res = await apiRequest('/reports/run', {
         method: 'POST',
-        headers: tenantHeaders(),
         body: JSON.stringify(def),
       });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setRunError(d.error ?? 'Run failed');
+        setRunError(await errorOf(res));
         return;
       }
       const data = (await res.json()) as RunResult;
-      setResult(data);
+      if (groupBy && data.columns.length > 0) {
+        data.columns = [
+          groupBy,
+          aggregation === 'count' ? 'count' : `${aggregation} of ${aggregationField}`,
+        ];
+      }
+      setResult({ ...data, grouped: !!groupBy });
     } catch (err) {
       setRunError(err instanceof Error ? err.message : 'Run failed');
     } finally {
@@ -627,12 +678,14 @@ export function ReportBuilderClient({
   ]);
 
   // ── Save ─────────────────────────────────────────────────
-  async function handleSave(name: string, description: string) {
+  async function handleSave(name: string, description: string, asNew: boolean) {
+    const target = asNew ? null : opened;
     setSaving(true);
+    setSaveError('');
     const config = {
       entityType,
       fields: Array.from(selectedFields),
-      filters,
+      filters: filters.filter((f) => f.field && f.value !== ''),
       groupBy,
       aggregation,
       aggregationField,
@@ -642,23 +695,22 @@ export function ReportBuilderClient({
       chartType,
     };
     try {
-      const res = await fetch(`/api/veska/reports/saved`, {
-        method: 'POST',
-        headers: tenantHeaders(),
+      const res = await apiRequest(target ? `/reports/saved/${target.id}` : '/reports/saved', {
+        method: target ? 'PUT' : 'POST',
         body: JSON.stringify({ name, description, config }),
       });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setRunError(d.error ?? 'Save failed');
+        setSaveError(await errorOf(res));
         return;
       }
       const saved = (await res.json()) as SavedReport;
-      setSavedReports((prev) => [saved, ...prev]);
+      setSavedReports((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)]);
+      setOpened(saved);
       setShowSaveModal(false);
       setSaveSuccess(`Saved "${name}"`);
       setTimeout(() => setSaveSuccess(''), 3000);
     } catch {
-      setRunError('Save failed');
+      setSaveError('The report could not be saved. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -668,6 +720,8 @@ export function ReportBuilderClient({
   function loadSaved(report: SavedReport) {
     const cfg = report.config as Partial<ReportDefinition & { chartType: ChartType }> | undefined;
     if (!cfg) return;
+    setOpened(report);
+    setRunError('');
     if (cfg.entityType && ENTITY_TYPES.includes(cfg.entityType as EntityType)) {
       setEntityType(cfg.entityType as EntityType);
     }
@@ -682,6 +736,13 @@ export function ReportBuilderClient({
     if (cfg.chartType) setChartType(cfg.chartType);
     setResult(null);
   }
+
+  useEffect(() => {
+    const report = initialSavedReports.find((r) => r.id === openId);
+    if (report) loadSaved(report);
+    else if (openId && !loadError) setRunError('This report could not be found.');
+    // Only on arrival: later changes belong to the user.
+  }, []);
 
   // ── Export CSV ────────────────────────────────────────────
   function handleExportCsv() {
@@ -923,7 +984,7 @@ export function ReportBuilderClient({
               </div>
               {filters.length === 0 ? (
                 <p className="text-xs text-gray-400 italic px-2">
-                  No filters — all records included
+                  No filters, all records included
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -1028,6 +1089,7 @@ export function ReportBuilderClient({
         {/* ── Col 3: Preview ── */}
         <div className="flex-1 flex flex-col min-w-0 overflow-y-auto bg-white">
           <PreviewPanel
+            key={result ? 'result' : 'empty'}
             result={result}
             loading={loading}
             chartType={chartType}
@@ -1040,8 +1102,10 @@ export function ReportBuilderClient({
       {showSaveModal && (
         <SaveModal
           onClose={() => setShowSaveModal(false)}
-          onSave={(name, desc) => void handleSave(name, desc)}
+          onSave={(name, desc, asNew) => void handleSave(name, desc, asNew)}
           saving={saving}
+          opened={opened}
+          error={saveError}
         />
       )}
     </div>

@@ -7,84 +7,37 @@ import {
   DollarSign,
   Users,
   Calendar,
-  TrendingUp,
+  Clock,
   Play,
   Eye,
   FileText,
-  Settings,
   ChevronRight,
 } from 'lucide-react';
-
-interface PayrollRun {
-  id: string;
-  data: {
-    runNumber?: number;
-    period?: string;
-    status?: 'draft' | 'processing' | 'completed' | 'failed';
-    totalGross?: number;
-    totalNet?: number;
-    totalTax?: number;
-    employeeCount?: number;
-    processedAt?: string;
-    notes?: string;
-  };
-}
-
-const STATUS_STYLES: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-700',
-  processing: 'bg-blue-100 text-blue-700',
-  completed: 'bg-green-100 text-green-700',
-  failed: 'bg-red-100 text-red-700',
-};
-
-function fmt(n: number) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(n);
-}
-
-function fmtDate(s?: string) {
-  if (!s) return '—';
-  return new Date(s).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
+import { callApi, messageOf } from '../service-desk/_api';
+import { totalsByCurrency } from '../hr/_fields';
+import { StatusBadge, day, money, type PayrollRun } from './_run';
 
 export default function PayrollPage() {
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const t = useTranslations('payroll');
 
   useEffect(() => {
-    async function load() {
-      try {
-        const res = await fetch('/api/veska/payroll/runs?limit=10');
-        if (res.ok) {
-          const json = (await res.json()) as { data?: PayrollRun[] } | PayrollRun[];
-          const data = Array.isArray(json) ? json : (json.data ?? []);
-          setRuns(data);
-        }
-      } catch {
-        // leave empty
-      } finally {
-        setLoading(false);
-      }
-    }
-    void load();
+    callApi<PayrollRun[]>('/payroll-runs')
+      .then(setRuns)
+      .catch((err) => setError(messageOf(err)))
+      .finally(() => setLoading(false));
   }, []);
 
-  const completedRuns = runs.filter((r) => r.data.status === 'completed');
-  const lastRun = completedRuns[0] ?? runs[0];
-  const totalHeadcount = lastRun?.data.employeeCount ?? 0;
-  const totalCostThisMonth = completedRuns.reduce((s, r) => s + (r.data.totalNet ?? 0), 0);
-
-  // Guess next payroll date: last day of current month
-  const now = new Date();
-  const nextPayroll = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const live = runs.filter((r) => r.status !== 'cancelled');
+  const lastRun = live.reduce<PayrollRun | undefined>(
+    (last, r) => (!last || r.periodEnd > last.periodEnd ? r : last),
+    undefined,
+  );
+  const openRuns = live.filter((r) => r.status !== 'paid').length;
+  const year = String(new Date().getFullYear());
+  const paidThisYear = live.filter((r) => r.status === 'paid' && r.periodEnd.startsWith(year));
 
   return (
     <div className="p-6 space-y-6">
@@ -92,9 +45,7 @@ export default function PayrollPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">{t('title')}</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Manage pay runs, payslips, and payroll settings
-          </p>
+          <p className="text-sm text-gray-500 mt-0.5">Manage pay runs and payslips</p>
         </div>
         <Link
           href="/dashboard/payroll/runs/new"
@@ -117,7 +68,9 @@ export default function PayrollPage() {
           </div>
           <div>
             <p className="text-sm text-gray-500">{t('totalHeadcount')}</p>
-            <p className="text-2xl font-semibold text-gray-900 mt-0.5">{totalHeadcount || '—'}</p>
+            <p className="text-2xl font-semibold text-gray-900 mt-0.5">
+              {lastRun?.employeeCount ?? '-'}
+            </p>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-gray-200 p-5 flex items-start gap-4">
@@ -127,22 +80,18 @@ export default function PayrollPage() {
           <div>
             <p className="text-sm text-gray-500">{t('lastRun')}</p>
             <p className="text-lg font-semibold text-gray-900 mt-0.5">
-              {lastRun ? fmtDate(lastRun.data.processedAt ?? lastRun.data.period) : '—'}
+              {lastRun ? day(lastRun.periodEnd) : '-'}
             </p>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-gray-200 p-5 flex items-start gap-4">
           <div className="p-2 bg-blue-50 rounded-lg">
-            <TrendingUp size={20} className="text-blue-600" />
+            <Clock size={20} className="text-blue-600" />
           </div>
           <div>
-            <p className="text-sm text-gray-500">{t('nextRun')}</p>
+            <p className="text-sm text-gray-500">Not paid yet</p>
             <p className="text-lg font-semibold text-gray-900 mt-0.5">
-              {nextPayroll.toLocaleDateString('en-US', {
-                month: 'short',
-                day: 'numeric',
-                year: 'numeric',
-              })}
+              {openRuns} {openRuns === 1 ? 'run' : 'runs'}
             </p>
           </div>
         </div>
@@ -151,9 +100,17 @@ export default function PayrollPage() {
             <DollarSign size={20} className="text-amber-600" />
           </div>
           <div>
-            <p className="text-sm text-gray-500">{t('totalCost')}</p>
-            <p className="text-2xl font-semibold text-gray-900 mt-0.5">
-              {totalCostThisMonth > 0 ? fmt(totalCostThisMonth) : '—'}
+            <p className="text-sm text-gray-500">Gross pay in {year}</p>
+            <p className="text-lg font-semibold text-gray-900 mt-0.5">
+              {paidThisYear.length
+                ? totalsByCurrency(
+                    paidThisYear.map((r) => ({
+                      amount: Number(r.totalGross),
+                      currency: r.currency,
+                    })),
+                    'USD',
+                  )
+                : '-'}
             </p>
           </div>
         </div>
@@ -173,6 +130,10 @@ export default function PayrollPage() {
 
         {loading ? (
           <div className="p-8 text-center text-sm text-gray-400">Loading payroll runs…</div>
+        ) : error ? (
+          <div role="alert" className="p-8 text-center text-sm text-red-600">
+            {error}
+          </div>
         ) : runs.length === 0 ? (
           <div className="p-8 text-center">
             <DollarSign size={32} className="mx-auto text-gray-300 mb-2" />
@@ -200,7 +161,7 @@ export default function PayrollPage() {
                     Employee Count
                   </th>
                   <th scope="col" className="text-right px-5 py-3 font-medium">
-                    Total Amount
+                    Net Pay
                   </th>
                   <th scope="col" className="text-right px-5 py-3 font-medium">
                     Actions
@@ -211,18 +172,17 @@ export default function PayrollPage() {
                 {runs.slice(0, 8).map((run) => (
                   <tr key={run.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-5 py-3 font-medium text-gray-900">
-                      {run.data.period ?? '—'}
-                    </td>
-                    <td className="px-5 py-3">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium capitalize ${STATUS_STYLES[run.data.status ?? ''] ?? 'bg-gray-100 text-gray-700'}`}
-                      >
-                        {run.data.status ?? 'unknown'}
+                      {run.name}
+                      <span className="block text-xs font-normal text-gray-500">
+                        {day(run.periodStart)} to {day(run.periodEnd)}
                       </span>
                     </td>
-                    <td className="px-5 py-3 text-gray-600">{run.data.employeeCount ?? '—'}</td>
+                    <td className="px-5 py-3">
+                      <StatusBadge status={run.status} />
+                    </td>
+                    <td className="px-5 py-3 text-gray-600">{run.employeeCount}</td>
                     <td className="px-5 py-3 text-right font-medium text-gray-900">
-                      {run.data.totalNet != null ? fmt(run.data.totalNet) : '—'}
+                      {money(run.totalNet, run.currency)}
                     </td>
                     <td className="px-5 py-3 text-right">
                       <Link
@@ -241,7 +201,7 @@ export default function PayrollPage() {
       </div>
 
       {/* Quick links */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {[
           {
             href: '/dashboard/payroll/runs',
@@ -254,12 +214,6 @@ export default function PayrollPage() {
             icon: FileText,
             label: t('payslips'),
             desc: 'View and download payslips',
-          },
-          {
-            href: '/dashboard/settings',
-            icon: Settings,
-            label: 'Settings',
-            desc: 'Configure payroll settings',
           },
         ].map((link) => (
           <Link

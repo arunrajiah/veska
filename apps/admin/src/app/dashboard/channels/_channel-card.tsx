@@ -1,15 +1,17 @@
 'use client';
 
-import { apiUrl } from '@/lib/api-client';
+import { apiFetch } from '@/lib/api-client';
 import { useState } from 'react';
-import { Hash, Mail, MessageCircle, Send, Settings, Trash2 } from 'lucide-react';
+import { Globe, Hash, Mail, MessageCircle, Send, Settings, Trash2 } from 'lucide-react';
 import type { NotifChannel } from './page.js';
+import { errorText } from '../settings/_errors';
 
 const CHANNEL_ICONS = {
   slack: Hash,
   email: Mail,
   whatsapp: MessageCircle,
   telegram: Send,
+  webhook: Globe,
 };
 
 const CHANNEL_LABELS: Record<string, string> = {
@@ -17,6 +19,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   email: 'Email',
   whatsapp: 'WhatsApp',
   telegram: 'Telegram',
+  webhook: 'Webhook',
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -24,7 +27,16 @@ const TYPE_COLORS: Record<string, string> = {
   email: 'bg-blue-100 text-blue-700',
   whatsapp: 'bg-green-100 text-green-700',
   telegram: 'bg-sky-100 text-sky-700',
+  webhook: 'bg-gray-100 text-gray-700',
 };
+
+/** Whether the server has what it needs to send to this channel. */
+function isDeliverable({ type, config }: NotifChannel): boolean {
+  if (type === 'slack') return Boolean(config['webhookUrl']);
+  if (type === 'webhook') return Boolean(config['webhookUrl'] ?? config['url']);
+  if (type === 'email') return Boolean([config['recipients'] ?? config['email'] ?? config['to'] ?? []].flat().length);
+  return false;
+}
 
 interface Props {
   channel: NotifChannel;
@@ -33,36 +45,11 @@ interface Props {
   onToggle: (enabled: boolean) => void;
 }
 
-function getCookie(name: string): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split('; ').find((r) => r.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-}
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-async function clientFetch(path: string, init: RequestInit = {}) {
-  const tenantId = getCookie('veska_tenant') || TENANT_ID;
-  const identityId = getCookie('veska_identity') || getCookie('veska_user') || 'system';
-  const sessionToken = getCookie('veska_session');
-
-  const res = await fetch(apiUrl(path), {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Veska-Tenant-Id': tenantId,
-      'X-Veska-Identity-Id': identityId,
-      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-      ...(init.headers ?? {}),
-    },
-  });
-  return res;
-}
-
 export function ChannelCard({ channel, onEdit, onDeleted, onToggle }: Props) {
   const [toggling, setToggling] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
 
   const Icon = CHANNEL_ICONS[channel.type] ?? Hash;
   const label = CHANNEL_LABELS[channel.type] ?? channel.type;
@@ -70,16 +57,15 @@ export function ChannelCard({ channel, onEdit, onDeleted, onToggle }: Props) {
 
   async function handleToggle() {
     setToggling(true);
+    setError('');
     try {
-      const res = await clientFetch(`/api/v1/notification-channels/channels/${channel.id}`, {
+      await apiFetch(`/notification-channels/channels/${channel.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ enabled: !channel.enabled }),
       });
-      if (res.ok) {
-        onToggle(!channel.enabled);
-      }
-    } catch {
-      // silently ignore
+      onToggle(!channel.enabled);
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setToggling(false);
     }
@@ -87,15 +73,14 @@ export function ChannelCard({ channel, onEdit, onDeleted, onToggle }: Props) {
 
   async function handleDelete() {
     setDeleting(true);
+    setError('');
     try {
-      const res = await clientFetch(`/api/v1/notification-channels/channels/${channel.id}`, {
+      await apiFetch(`/notification-channels/channels/${channel.id}`, {
         method: 'DELETE',
       });
-      if (res.ok) {
-        onDeleted();
-      }
-    } catch {
-      // silently ignore
+      onDeleted();
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setDeleting(false);
       setConfirmDelete(false);
@@ -117,7 +102,7 @@ export function ChannelCard({ channel, onEdit, onDeleted, onToggle }: Props) {
                 {label}
               </span>
             </div>
-            <p className="text-xs text-gray-400 mt-0.5">
+            <p suppressHydrationWarning className="text-xs text-gray-400 mt-0.5">
               Added {new Date(channel.createdAt).toLocaleDateString()}
             </p>
           </div>
@@ -151,6 +136,16 @@ export function ChannelCard({ channel, onEdit, onDeleted, onToggle }: Props) {
           </button>
         </div>
       </div>
+
+      {!isDeliverable(channel) && (
+        <p className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
+          Nothing can be sent to this channel yet.{' '}
+          {channel.type === 'slack' || channel.type === 'email' || channel.type === 'webhook'
+            ? 'Open Settings and fill in where to send notifications.'
+            : 'Notifications go to Slack, email or a webhook only.'}
+        </p>
+      )}
+      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
       {/* Actions */}
       <div className="flex items-center justify-end gap-2 mt-4">

@@ -1,67 +1,36 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Plus, X, AlertTriangle } from 'lucide-react';
+import { apiRequest } from '@/lib/api-client';
+import {
+  CONTRACT_TYPES,
+  CURRENCIES,
+  STATUS_COLORS,
+  TYPE_COLORS,
+  daysUntil,
+  errorOf,
+  fmtDate,
+  fmtMoney,
+  typeLabel,
+  type Contract,
+} from './_shared';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+const TABS = [
+  'all',
+  'draft',
+  'review',
+  'sent',
+  'signed',
+  'active',
+  'expiring',
+  'expired',
+  'terminated',
+] as const;
 
-export interface Contract {
-  id: string;
-  data: {
-    title?: string;
-    partyName?: string;
-    partyEmail?: string;
-    type?: string;
-    status?: string;
-    value?: number;
-    startDate?: string;
-    endDate?: string;
-    autoRenew?: boolean;
-    notes?: string;
-    signedDate?: string;
-  };
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-600',
-  review: 'bg-yellow-100 text-yellow-700',
-  active: 'bg-green-100 text-green-700',
-  expired: 'bg-red-100 text-red-600',
-  terminated: 'bg-red-100 text-red-700',
-};
-
-const TYPE_COLORS: Record<string, string> = {
-  vendor: 'bg-orange-100 text-orange-700',
-  customer: 'bg-blue-100 text-blue-700',
-  employee: 'bg-violet-100 text-violet-700',
-  nda: 'bg-pink-100 text-pink-700',
-  service: 'bg-sky-100 text-sky-700',
-};
-
-const TABS = ['all', 'draft', 'review', 'active', 'expiring', 'expired', 'terminated'] as const;
-
-function daysUntil(d?: string): number | null {
-  if (!d) return null;
-  return Math.ceil((new Date(d).getTime() - Date.now()) / 86400000);
-}
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function fmtMoney(n?: number) {
-  if (n == null) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function endDateColor(endDate?: string, status?: string): string {
+function endDateColor(endDate: string | null, status: string): string {
   if (!endDate || status !== 'active') return '';
   const days = daysUntil(endDate);
   if (days == null) return '';
@@ -79,29 +48,26 @@ function NewContractSlideOver({ onClose, onSaved }: { onClose: () => void; onSav
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
+    const text = (name: string) => (fd.get(name) as string).trim() || undefined;
     const body = {
       title: fd.get('title') as string,
-      partyName: fd.get('partyName') as string,
-      partyEmail: (fd.get('partyEmail') as string) || undefined,
+      partyA: fd.get('partyA') as string,
+      partyB: fd.get('partyB') as string,
+      partyBEmail: text('partyBEmail'),
       type: fd.get('type') as string,
       value: fd.get('value') ? Number(fd.get('value')) : undefined,
-      startDate: (fd.get('startDate') as string) || undefined,
-      endDate: (fd.get('endDate') as string) || undefined,
+      currency: fd.get('currency') as string,
+      startDate: text('startDate'),
+      endDate: text('endDate'),
       autoRenew: fd.get('autoRenew') === 'on',
-      notes: (fd.get('notes') as string) || undefined,
-      status: 'draft',
+      content: text('content'),
     };
     try {
-      const res = await fetch(`/api/veska/contracts`, {
+      const res = await apiRequest(`/contracts`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({ data: body }),
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       onSaved();
       onClose();
     } catch (err) {
@@ -130,25 +96,35 @@ function NewContractSlideOver({ onClose, onSaved }: { onClose: () => void; onSav
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             />
           </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Your Company *</label>
+            <input
+              name="partyA"
+              required
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+            />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Party Name *</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Other Party *</label>
               <input
-                name="partyName"
+                name="partyB"
                 required
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Party Email</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Other Party Email
+              </label>
               <input
-                name="partyEmail"
+                name="partyBEmail"
                 type="email"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Type *</label>
               <select
@@ -157,11 +133,11 @@ function NewContractSlideOver({ onClose, onSaved }: { onClose: () => void; onSav
                 defaultValue="service"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               >
-                <option value="vendor">Vendor</option>
-                <option value="customer">Customer</option>
-                <option value="employee">Employee</option>
-                <option value="nda">NDA</option>
-                <option value="service">Service</option>
+                {CONTRACT_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
@@ -173,6 +149,18 @@ function NewContractSlideOver({ onClose, onSaved }: { onClose: () => void; onSav
                 min="0"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Currency</label>
+              <select
+                name="currency"
+                defaultValue={'USD'}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -207,7 +195,7 @@ function NewContractSlideOver({ onClose, onSaved }: { onClose: () => void; onSav
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
             <textarea
-              name="notes"
+              name="content"
               rows={3}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 resize-none"
             />
@@ -235,37 +223,41 @@ function NewContractSlideOver({ onClose, onSaved }: { onClose: () => void; onSav
   );
 }
 
-export function ContractsPageClient({ contracts: initialContracts }: { contracts: Contract[] }) {
+export function ContractsPageClient({
+  contracts,
+  loadError,
+}: {
+  contracts: Contract[];
+  loadError: string;
+}) {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
   const [tab, setTab] = useState<(typeof TABS)[number]>('all');
   const [showNew, setShowNew] = useState(false);
-  const [contracts] = useState(initialContracts);
 
   // Stats
   const total = contracts.length;
-  const active = contracts.filter((c) => c.data.status === 'active').length;
+  const active = contracts.filter((c) => c.status === 'active').length;
   const expiringSoon = contracts.filter((c) => {
-    const days = daysUntil(c.data.endDate);
-    return c.data.status === 'active' && days != null && days >= 0 && days <= 30;
+    const days = daysUntil(c.endDate);
+    return c.status === 'active' && days != null && days >= 0 && days <= 30;
   }).length;
-  const expired = contracts.filter((c) => c.data.status === 'expired').length;
+  const expired = contracts.filter((c) => c.status === 'expired').length;
 
   // Filter by tab
   const filtered = contracts.filter((c) => {
     if (tab === 'all') return true;
     if (tab === 'expiring') {
-      const days = daysUntil(c.data.endDate);
-      return c.data.status === 'active' && days != null && days >= 0 && days <= 30;
+      const days = daysUntil(c.endDate);
+      return c.status === 'active' && days != null && days >= 0 && days <= 30;
     }
-    return c.data.status === tab;
+    return c.status === tab;
   });
 
   // Expiring soon banner contracts
   const expiringContracts = contracts.filter((c) => {
-    const days = daysUntil(c.data.endDate);
-    return c.data.status === 'active' && days != null && days >= 0 && days <= 30;
+    const days = daysUntil(c.endDate);
+    return c.status === 'active' && days != null && days >= 0 && days <= 30;
   });
 
   return (
@@ -313,14 +305,14 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
               </p>
               <div className="flex flex-wrap gap-2 mt-2">
                 {expiringContracts.slice(0, 5).map((c) => {
-                  const days = daysUntil(c.data.endDate);
+                  const days = daysUntil(c.endDate);
                   return (
                     <Link
                       key={c.id}
                       href={`/dashboard/contracts/${c.id}`}
                       className="text-xs bg-amber-100 text-amber-800 px-2 py-1 rounded hover:bg-amber-200 transition-colors"
                     >
-                      {c.data.title ?? c.id.slice(0, 8)} ({days}d)
+                      {c.title} ({days}d)
                     </Link>
                   );
                 })}
@@ -347,7 +339,9 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {loadError ? (
+        <p className="text-sm text-red-600">{loadError}</p>
+      ) : filtered.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm px-8 py-16 text-center">
           <p className="text-gray-400 text-sm">No contracts found.</p>
         </div>
@@ -374,8 +368,8 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
             </thead>
             <tbody>
               {filtered.map((c) => {
-                const d = c.data;
-                const status = d.status ?? 'draft';
+                const d = c;
+                const status = d.status;
                 const days = daysUntil(d.endDate);
                 const endColor = endDateColor(d.endDate, status);
                 return (
@@ -385,15 +379,15 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
                   >
                     <td className="px-4 py-3 font-medium text-gray-900">
                       <Link href={`/dashboard/contracts/${c.id}`} className="hover:text-gray-700">
-                        {d.title ?? '—'}
+                        {d.title}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-gray-600 text-xs">{d.partyName ?? '—'}</td>
+                    <td className="px-4 py-3 text-gray-600 text-xs">{d.partyB}</td>
                     <td className="px-4 py-3">
                       <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${TYPE_COLORS[d.type ?? ''] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${TYPE_COLORS[d.type] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {d.type ?? '—'}
+                        {typeLabel(d.type)}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -404,7 +398,7 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right text-gray-700 text-xs font-medium">
-                      {fmtMoney(d.value)}
+                      {fmtMoney(d.value, d.currency)}
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">{fmtDate(d.startDate)}</td>
                     <td className={`px-4 py-3 text-xs ${endColor || 'text-gray-500'}`}>
@@ -416,7 +410,7 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
                           Auto
                         </span>
                       ) : (
-                        <span className="text-xs text-gray-300">—</span>
+                        <span className="text-xs text-gray-300">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -424,10 +418,10 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
                         <span
                           className={`text-xs font-medium ${days < 30 ? 'text-red-600' : days < 90 ? 'text-orange-500' : 'text-gray-500'}`}
                         >
-                          {days > 0 ? `${days}d` : 'Expired'}
+                          {days >= 0 ? `${days}d` : 'Expired'}
                         </span>
                       ) : (
-                        <span className="text-gray-300 text-xs">—</span>
+                        <span className="text-gray-300 text-xs">-</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -458,15 +452,4 @@ export function ContractsPageClient({ contracts: initialContracts }: { contracts
       )}
     </div>
   );
-}
-
-// Legacy export for backward compat with old page.tsx
-export function ContractsClient({
-  contracts,
-  summary,
-}: {
-  contracts: unknown[];
-  summary: unknown;
-}) {
-  return <ContractsPageClient contracts={[]} />;
 }

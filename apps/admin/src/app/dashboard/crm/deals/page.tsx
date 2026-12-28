@@ -1,5 +1,6 @@
 import { apiFetch } from '@/lib/api.js';
-import { DealsTable } from './_components.js';
+import { DealsTable, type DealStage } from './_components.js';
+import { errorText } from '../../settings/_errors.js';
 
 interface DealRecord {
   id: string;
@@ -7,23 +8,26 @@ interface DealRecord {
   createdAt: string;
 }
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
 export default async function DealsPage() {
   let deals: DealRecord[] = [];
+  let stages: DealStage[] = [];
+  let error = '';
   try {
-    const res = await apiFetch<{ data: DealRecord[] } | DealRecord[]>(
-      '/api/v1/crm/deals?limit=50',
-      TENANT_ID,
-    );
-    deals = Array.isArray(res) ? res : ((res as { data: DealRecord[] }).data ?? []);
-  } catch {
-    deals = [];
+    const pipeline = await apiFetch<Record<string, { name: string; deals: DealRecord[] }>>('/api/v1/crm/pipeline', '');
+    stages = Object.entries(pipeline).map(([slug, s]) => ({ slug, name: s.name }));
+    deals = Object.values(pipeline)
+      .flatMap((s) => s.deals)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  } catch (err) {
+    error = errorText(err, 'Could not load deals.');
   }
 
   return (
     <div className="px-4 py-8 max-w-6xl">
-      <DealsTable initialDeals={deals} />
+      {error && (
+        <p className="mb-4 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">{error}</p>
+      )}
+      <DealsTable initialDeals={deals} stages={stages} />
     </div>
   );
 }

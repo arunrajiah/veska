@@ -4,17 +4,10 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { MessageSquare, X, Send, Loader2, Plus, InboxIcon } from 'lucide-react';
 import { TicketRow } from './_ticket-row.js';
+import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
+import { callApi, messageOf } from '../service-desk/_api';
 import type { Ticket } from './page.js';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
 
 const STATUS_TABS = [
   { key: 'all', label: 'All' },
@@ -22,6 +15,7 @@ const STATUS_TABS = [
   { key: 'in_progress', label: 'In Progress' },
   { key: 'waiting_customer', label: 'Waiting' },
   { key: 'resolved', label: 'Resolved' },
+  { key: 'closed', label: 'Closed' },
 ] as const;
 
 type StatusTab = (typeof STATUS_TABS)[number]['key'];
@@ -53,20 +47,16 @@ function NewTicketModal({ open, onClose }: { open: boolean; onClose: () => void 
     const fd = new FormData(e.currentTarget);
     const body = {
       subject: fd.get('subject') as string,
+      contactEmail: (fd.get('contactEmail') as string) || undefined,
       priority: fd.get('priority') as string,
-      channel: (fd.get('channel') as string) || 'web',
+      channel: (fd.get('channel') as string) || 'email',
     };
     try {
-      const res = await fetch(`/api/veska/support/tickets`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await callApi('/support/tickets', 'POST', body);
       onClose();
       startTransition(() => router.refresh());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create ticket');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -99,6 +89,15 @@ function NewTicketModal({ open, onClose }: { open: boolean; onClose: () => void 
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300 focus:border-transparent"
             />
           </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Customer email</label>
+            <input
+              name="contactEmail"
+              type="email"
+              placeholder="Needed to reply to the customer"
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300 focus:border-transparent"
+            />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Priority</label>
@@ -117,14 +116,11 @@ function NewTicketModal({ open, onClose }: { open: boolean; onClose: () => void 
               <label className="block text-sm font-medium text-gray-700 mb-1">Channel</label>
               <select
                 name="channel"
-                defaultValue="web"
+                defaultValue="email"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white"
               >
-                <option value="web">Web</option>
                 <option value="email">Email</option>
-                <option value="slack">Slack</option>
-                <option value="whatsapp">WhatsApp</option>
-                <option value="telegram">Telegram</option>
+                <option value="web">Web</option>
               </select>
             </div>
           </div>
@@ -157,9 +153,11 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
-  const [sentCount, setSentCount] = useState(0);
+  const router = useRouter();
+  const [, startTransition] = useTransition();
 
   const d = ticket.data;
+  const messages = d.messages ?? [];
 
   async function handleSend() {
     const msg = replyText.trim();
@@ -167,20 +165,11 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
     setSending(true);
     setSendError('');
     try {
-      const res = await fetch(`/api/veska/support/tickets/${ticket.id}/reply`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify({ message: msg }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        setSendError(typeof body?.error === 'string' ? body.error : 'Could not send the reply.');
-        return;
-      }
+      await callApi(`/support/tickets/${ticket.id}/reply`, 'POST', { message: msg });
       setReplyText('');
-      setSentCount((n) => n + 1);
-    } catch {
-      setSendError('Could not reach the server.');
+      startTransition(() => router.refresh());
+    } catch (err) {
+      setSendError(messageOf(err));
     } finally {
       setSending(false);
     }
@@ -197,6 +186,12 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
             </h2>
             {d.ticket_number && <p className="text-xs text-gray-400 mt-0.5">{d.ticket_number}</p>}
           </div>
+          <Link
+            href={`/dashboard/support/tickets/${ticket.id}`}
+            className="text-xs text-indigo-600 hover:underline flex-shrink-0"
+          >
+            Open ticket
+          </Link>
         </div>
         {/* Metadata chips */}
         <div className="flex flex-wrap gap-3 mt-3 text-xs text-gray-500">
@@ -233,21 +228,26 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
 
       {/* Thread area */}
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 bg-gray-50">
-        {d.description && (
+        {d.description && messages[0]?.text !== d.description && (
           <div className="bg-white rounded-xl border border-gray-200 p-4">
             <p className="text-sm font-medium text-gray-700 mb-1">Original message</p>
             <p className="text-sm text-gray-600 whitespace-pre-wrap">{d.description}</p>
           </div>
         )}
-        {sentCount > 0 && (
-          <div className="flex justify-end">
-            <div className="max-w-sm bg-indigo-600 text-white rounded-xl rounded-br-sm px-4 py-2.5">
-              <p className="text-xs opacity-80 mb-0.5">You</p>
-              <p className="text-sm">Reply sent</p>
+        {messages.map((m, i) => (
+          <div key={`${m.at}-${i}`} className={`flex ${m.from === 'team' ? 'justify-end' : ''}`}>
+            <div
+              className={`max-w-[85%] rounded-xl px-4 py-2.5 ${m.from === 'team' ? 'bg-indigo-600 text-white rounded-br-sm' : 'bg-white border border-gray-200 text-gray-800 rounded-bl-sm'}`}
+            >
+              <p className="text-sm whitespace-pre-wrap break-words">{m.text}</p>
+              <p className="text-xs opacity-70 mt-1">
+                {m.from === 'team' ? 'Your team' : (m.name ?? d.contactName ?? 'Customer')},{' '}
+                <LocalTime value={m.at} />
+              </p>
             </div>
           </div>
-        )}
-        {!d.description && sentCount === 0 && (
+        ))}
+        {!d.description && messages.length === 0 && (
           <div className="flex items-center justify-center py-12 text-gray-400">
             <p className="text-sm">No messages in this thread yet.</p>
           </div>
@@ -288,9 +288,10 @@ function TicketDetailPanel({ ticket }: { ticket: Ticket }) {
 // ── Main Client Component ─────────────────────────────────────────────────────
 interface SupportClientProps {
   tickets: Ticket[];
+  loadError: string | null;
 }
 
-export function SupportClient({ tickets }: SupportClientProps) {
+export function SupportClient({ tickets, loadError }: SupportClientProps) {
   const [activeTab, setActiveTab] = useState<StatusTab>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showNewModal, setShowNewModal] = useState(false);
@@ -305,7 +306,7 @@ export function SupportClient({ tickets }: SupportClientProps) {
       <NewTicketModal open={showNewModal} onClose={() => setShowNewModal(false)} />
 
       <div className="flex h-[calc(100vh-4rem)] bg-white">
-        {/* Left panel — ticket list */}
+        {/* Left panel: ticket list */}
         <div className="w-80 flex-shrink-0 border-r border-gray-200 flex flex-col">
           {/* Header */}
           <div className="px-4 py-4 border-b border-gray-200">
@@ -351,7 +352,11 @@ export function SupportClient({ tickets }: SupportClientProps) {
 
           {/* Ticket list */}
           <div className="flex-1 overflow-y-auto">
-            {filtered.length === 0 ? (
+            {loadError ? (
+              <p role="alert" className="m-4 text-sm text-red-600">
+                Could not load tickets: {loadError}
+              </p>
+            ) : filtered.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-gray-400">
                 <InboxIcon size={32} className="mb-2 text-gray-300" />
                 <p className="text-sm">No tickets found</p>
@@ -369,10 +374,10 @@ export function SupportClient({ tickets }: SupportClientProps) {
           </div>
         </div>
 
-        {/* Right panel — thread detail */}
+        {/* Right panel: thread detail */}
         <div className="flex-1 overflow-hidden">
           {selectedTicket ? (
-            <TicketDetailPanel ticket={selectedTicket} />
+            <TicketDetailPanel key={selectedTicket.id} ticket={selectedTicket} />
           ) : (
             <div className="flex flex-col items-center justify-center h-full text-gray-400">
               <MessageSquare size={48} className="mb-3 text-gray-200" />

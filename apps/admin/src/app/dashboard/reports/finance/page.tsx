@@ -1,6 +1,7 @@
 import Link from 'next/link';
-import { formatCurrency } from '@/lib/currency.js';
-import { apiFetch } from '@/lib/api.js';
+import { formatCurrency } from '@/lib/currency';
+import { serverFetch } from '@/lib/api';
+import { errorOf } from '../_shared';
 
 interface MonthEntry {
   month: string;
@@ -20,21 +21,10 @@ interface FinanceReport {
 
 export default async function FinanceReportPage({ searchParams }: { searchParams: Promise<{ currency?: string }> }) {
   const { currency: wanted } = await searchParams;
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
 
-  let report: FinanceReport = {
-    totalInvoiced: 0,
-    totalPaid: 0,
-    totalOutstanding: 0,
-    overdueCount: 0,
-    byMonth: [],
-  };
-
-  try {
-    report = await apiFetch<FinanceReport>(`/api/v1/reports/finance${wanted ? `?currency=${encodeURIComponent(wanted)}` : ''}`, tenantId);
-  } catch {
-    // fall through to empty state
-  }
+  const res = await serverFetch(`/reports/finance${wanted ? `?currency=${encodeURIComponent(wanted)}` : ''}`);
+  if (!res.ok) throw new Error(await errorOf(res));
+  const report = (await res.json()) as FinanceReport;
 
   const currency = report.currency ?? 'USD';
   const fmt = (value: number) => formatCurrency(value, currency);

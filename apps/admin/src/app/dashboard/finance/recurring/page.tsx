@@ -1,50 +1,15 @@
-import { apiFetch } from '@/lib/api.js';
-import { RecurringClient } from './_components.js';
-
-export interface RecurringInvoice {
-  id: string;
-  tenantId?: string;
-  entityType?: string;
-  data?: {
-    clientName?: string;
-    clientEmail?: string;
-    frequency?: string;
-    amount?: number;
-    currency?: string;
-    nextDue?: string;
-    status?: string;
-    notes?: string;
-  };
-  // direct fields (alternate shape)
-  name?: string;
-  status?: string;
-  frequency?: string;
-  startDate?: string;
-  nextRunDate?: string;
-  runCount?: number;
-  templateData?: {
-    customerName?: string;
-    amount?: number;
-    currency?: string;
-  };
-  createdAt?: string;
-}
-
-async function fetchRecurring(tenantId: string): Promise<RecurringInvoice[]> {
-  try {
-    const res = await apiFetch<RecurringInvoice[] | { data: RecurringInvoice[] }>(
-      '/api/v1/finance/recurring?limit=20',
-      tenantId,
-    );
-    return Array.isArray(res) ? res : ((res as { data: RecurringInvoice[] }).data ?? []);
-  } catch {
-    return [];
-  }
-}
+import { serverFetch } from '@/lib/api';
+import { RecurringClient } from './_components';
+import { errorOf, type RecurringInvoice } from './_shared';
 
 export default async function RecurringPage() {
-  const tenantId = process.env.VESKA_TENANT_ID ?? 'demo-tenant';
-  const records = await fetchRecurring(tenantId);
+  const res = await serverFetch('/recurring-invoices').catch(() => null);
+  const records = res?.ok ? ((await res.json()) as RecurringInvoice[]) : [];
+  const loadError = res?.ok
+    ? ''
+    : res
+      ? await errorOf(res)
+      : 'Recurring invoices could not be loaded.';
 
-  return <RecurringClient records={records} tenantId={tenantId} />;
+  return <RecurringClient records={records} loadError={loadError} />;
 }

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
 import { sharedDb as db } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import { inventoryTotals } from './inventory.js';
 import { OPEN, OVERDUE, OWED, TOTAL, invoicePayments, usdConverter } from '../lib/invoice-sql.js';
 
 export const dashboardRouter = new Hono<{ Variables: TenantContext }>();
@@ -24,7 +25,7 @@ interface ActivityItem {
 function getVerb(entityType: string, status?: string): string {
   const map: Record<string, string> = {
     Invoice: status === 'paid' ? 'Invoice paid' : 'Invoice updated',
-    Expense: status === 'approved' ? 'Expense approved' : 'Expense submitted',
+    Expense: status && status !== 'draft' ? `Expense ${status}` : 'Expense updated',
     Employee: 'Employee record updated',
     SalesOrder: status === 'delivered' ? 'Order delivered' : 'Order updated',
     PurchaseOrder: status === 'approved' ? 'PO approved' : 'PO updated',
@@ -32,10 +33,15 @@ function getVerb(entityType: string, status?: string): string {
     Deal: status === 'won' ? 'Deal won' : 'Deal updated',
     PayrollRun: status === 'completed' ? 'Payroll completed' : 'Payroll updated',
     TimeEntry: 'Time logged',
-    InventoryItem: 'Inventory updated',
+    Product: 'Product updated',
+    StockMovement: 'Stock moved',
+    LeaveRequest: status === 'approved' ? 'Leave approved' : 'Leave request updated',
     Task: 'Task updated',
+    Warehouse: 'Warehouse updated',
+    GoodsReceivedNote: 'Goods received',
+    Department: 'Department updated',
     Contact: 'Contact updated',
-    SupportTicket: status === 'resolved' ? 'Ticket resolved' : 'Ticket updated',
+    Ticket: status === 'resolved' ? 'Ticket resolved' : 'Ticket updated',
   };
   return map[entityType] ?? 'Record updated';
 }
@@ -89,15 +95,6 @@ function allRows(result: unknown): Record<string, unknown>[] {
 dashboardRouter.get('/stats', async (c) => {
   const { tenantId } = c.get('tenantCtx');
 
-  // Helper to safely run a query and return undefined on error
-  async function safeQuery<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-    try {
-      return await fn();
-    } catch {
-      return fallback;
-    }
-  }
-
   const usd = await usdConverter();
   const payments = await invoicePayments(tenantId);
 
@@ -116,7 +113,7 @@ dashboardRouter.get('/stats', async (c) => {
     timeResult,
   ] = await Promise.all([
     // Finance: invoices + expenses combined
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT
           COALESCE(SUM(${usd(OWED)}) FILTER (WHERE "entityType" = 'Invoice' AND ${OPEN}), 0) AS outstanding,
@@ -129,145 +126,136 @@ dashboardRouter.get('/stats', async (c) => {
           AND "deletedAt" IS NULL
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // HR: active employees
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Employee'
+          AND "deletedAt" IS NULL
           AND data->>'status' = 'active'
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // HR: pending leave requests
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'LeaveRequest'
+          AND "deletedAt" IS NULL
           AND data->>'status' = 'pending'
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // HR: payroll runs this month
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
-        FROM "entityRecords"
+        FROM "payrollRuns"
         WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'PayrollRun'
           AND "createdAt" >= date_trunc('month', now())
           AND "createdAt" <= now()
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
-    // Inventory stats
-    safeQuery(async () => {
-      const res = await db.execute(sql`
-        SELECT
-          COUNT(*) AS total_products,
-          COUNT(CASE WHEN (data->>'stockQuantity')::numeric < (data->>'reorderLevel')::numeric THEN 1 END) AS low_stock,
-          COALESCE(SUM((data->>'stockQuantity')::numeric * (data->>'cost')::numeric), 0) AS total_value
-        FROM "entityRecords"
-        WHERE "tenantId" = ${tenantId}
-          AND "entityType" = 'InventoryItem'
-          AND (data->>'stockQuantity') IS NOT NULL
-          AND (data->>'reorderLevel') IS NOT NULL
-      `);
-      return firstRow(res);
-    }, undefined),
+    // Inventory
+    inventoryTotals(db, tenantId),
 
     // Sales orders
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'SalesOrder'
+          AND "deletedAt" IS NULL
           AND data->>'status' NOT IN ('delivered', 'cancelled')
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // Deals
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT
           COUNT(*) AS count,
-          COALESCE(SUM(value), 0) AS total_value
-        FROM "crmDeals"
+          COALESCE(SUM(${usd(sql`value`)}), 0) AS total_value
+        FROM (SELECT *, jsonb_build_object('currency', currency) AS data FROM "crmDeals") deals
         WHERE "tenantId" = ${tenantId}
           AND status = 'open'
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // Projects
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Project'
+          AND "deletedAt" IS NULL
           AND data->>'status' IN ('active', 'in_progress')
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // Tasks in progress
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Task'
+          AND "deletedAt" IS NULL
           AND data->>'status' = 'in_progress'
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // Purchase orders
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'PurchaseOrder'
+          AND "deletedAt" IS NULL
           AND data->>'status' NOT IN ('received', 'cancelled')
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // Pending approvals
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
-        SELECT COUNT(*) AS count
-        FROM "approvalRequests"
-        WHERE "tenantId" = ${tenantId}
-          AND "status" = 'pending'
+        SELECT
+          (SELECT COUNT(*) FROM "approvalRequests" WHERE "tenantId"::text = ${tenantId} AND "status" = 'pending')
+          + (SELECT COUNT(*) FROM "approvalTriggers" WHERE "tenantId"::text = ${tenantId} AND "status" = 'pending') AS count
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
     // Time entries this week
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COALESCE(SUM((data->>'hours')::numeric), 0) AS total_hours
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'TimeEntry'
-          AND "createdAt" >= date_trunc('week', now())
-          AND "createdAt" <= now()
+          AND "deletedAt" IS NULL
+          AND "veskaDay"(data->>'date', "createdAt"::text) BETWEEN date_trunc('week', now())::date AND current_date
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
   ]);
 
   const n = (v: string | undefined) => Number(v ?? 0);
@@ -284,11 +272,7 @@ dashboardRouter.get('/stats', async (c) => {
       pendingLeaveRequests: n(hrLeaveResult?.['count']),
       payrollRunsThisMonth: n(hrPayrollResult?.['count']),
     },
-    inventory: {
-      totalProducts: n(inventoryResult?.['total_products']),
-      lowStockItems: n(inventoryResult?.['low_stock']),
-      totalInventoryValue: n(inventoryResult?.['total_value']),
-    },
+    inventory: inventoryResult,
     sales: {
       openOrdersCount: n(salesOrdersResult?.['count']),
       openDealsCount: n(dealsResult?.['count']),
@@ -333,6 +317,8 @@ dashboardRouter.get('/activity', async (c) => {
         "updatedAt"
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
+        AND "deletedAt" IS NULL
+        AND "entityType" NOT IN ('Notification', 'TenantConfig')
       ORDER BY "updatedAt" DESC
       LIMIT ${limit}
     `);
@@ -356,8 +342,9 @@ dashboardRouter.get('/activity', async (c) => {
     });
 
     return c.json({ activities, generatedAt: new Date().toISOString() });
-  } catch {
-    return c.json({ activities: [], generatedAt: new Date().toISOString() });
+  } catch (err) {
+    console.error('[dashboard/activity]', err);
+    return c.json({ error: 'Could not load recent activity' }, 500);
   }
 });
 
@@ -366,17 +353,9 @@ dashboardRouter.get('/activity', async (c) => {
 dashboardRouter.get('/quick-stats', async (c) => {
   const { tenantId } = c.get('tenantCtx');
 
-  async function safeQuery<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-    try {
-      return await fn();
-    } catch {
-      return fallback;
-    }
-  }
-
   const usd = await usdConverter();
   const [invoicesResult, employeesResult, ordersResult, approvalsResult] = await Promise.all([
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COALESCE(SUM(${usd(OWED)}), 0) AS outstanding
         FROM "entityRecords"
@@ -386,39 +365,40 @@ dashboardRouter.get('/quick-stats', async (c) => {
           AND "deletedAt" IS NULL
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'Employee'
+          AND "deletedAt" IS NULL
           AND data->>'status' = 'active'
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
         SELECT COUNT(*) AS count
         FROM "entityRecords"
         WHERE "tenantId" = ${tenantId}
           AND "entityType" = 'SalesOrder'
+          AND "deletedAt" IS NULL
           AND data->>'status' NOT IN ('delivered', 'cancelled')
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
 
-    safeQuery(async () => {
+    (async () => {
       const res = await db.execute(sql`
-        SELECT COUNT(*) AS count
-        FROM "approvalRequests"
-        WHERE "tenantId" = ${tenantId}
-          AND "status" = 'pending'
+        SELECT
+          (SELECT COUNT(*) FROM "approvalRequests" WHERE "tenantId"::text = ${tenantId} AND "status" = 'pending')
+          + (SELECT COUNT(*) FROM "approvalTriggers" WHERE "tenantId"::text = ${tenantId} AND "status" = 'pending') AS count
       `);
       return firstRow(res);
-    }, undefined),
+    })(),
   ]);
 
   const n = (v: string | undefined) => Number(v ?? 0);

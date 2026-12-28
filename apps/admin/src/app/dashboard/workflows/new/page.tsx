@@ -1,10 +1,6 @@
-import WorkflowBuilder from './workflow-builder.js';
+import { redirect } from 'next/navigation';
 
-export default function NewWorkflowPage() {
-  return (
-    <div className="px-8 py-8 max-w-3xl">
-      <h1 className="text-2xl font-semibold text-gray-900 mb-6">New workflow</h1>
-      <WorkflowBuilder />
-    </div>
-  );
+/** Workflows are created and edited on the main screen. */
+export default function Page() {
+  redirect('/dashboard/workflows');
 }

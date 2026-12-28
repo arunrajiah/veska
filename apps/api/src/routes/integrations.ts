@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
+import { isSafeWebhookUrl } from './webhooks.js';
 
 export const integrationsRouter = new Hono<{ Variables: TenantContext }>();
 
@@ -17,6 +18,23 @@ function maskConfig(config: Record<string, unknown>): Record<string, unknown> {
     masked['clientSecret'] = '****' + masked['clientSecret'].slice(-4);
   }
   return masked;
+}
+
+/** The masked form of a secret comes back when a form is saved untouched: keep the stored value. */
+function mergeConfig(stored: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> {
+  const masked = maskConfig(stored);
+  const merged: Record<string, unknown> = { ...stored, ...next };
+  for (const key of ['apiKey', 'clientSecret']) {
+    if (key in stored && next[key] === masked[key]) merged[key] = stored[key];
+  }
+  return merged;
+}
+
+const UNSAFE_URL = 'The webhook URL must be a public HTTPS address.';
+
+function badWebhookUrl(config: Record<string, unknown> | undefined): boolean {
+  const url = config?.['webhookUrl'];
+  return url !== undefined && url !== null && url !== '' && !(typeof url === 'string' && isSafeWebhookUrl(url));
 }
 
 // ── Integration Config CRUD ────────────────────────────────────
@@ -59,6 +77,7 @@ integrationsRouter.post('/', async (c) => {
     }
 
     const config = body.config ?? {};
+    if (badWebhookUrl(config)) return c.json({ error: UNSAFE_URL }, 400);
 
     const result = await sharedDb.execute(sql`
       INSERT INTO "integrationConfigs" ("tenantId", provider, name, config, enabled)
@@ -98,16 +117,18 @@ integrationsRouter.get('/events', async (c) => {
     const limit = Math.min(parseInt(limitParam ?? '50', 10), 200);
 
     const integrationClause = integrationId
-      ? sql` AND "integrationId" = ${integrationId}`
+      ? sql` AND e."integrationId" = ${integrationId}`
       : sql``;
-    const statusClause = status ? sql` AND status = ${status}` : sql``;
+    const statusClause = status ? sql` AND e.status = ${status}` : sql``;
 
     const result = await sharedDb.execute(sql`
-      SELECT * FROM "integrationEvents"
-      WHERE "tenantId" = ${tenantId}
+      SELECT e.*, ic.name AS "integrationName"
+      FROM "integrationEvents" e
+      LEFT JOIN "integrationConfigs" ic ON ic.id = e."integrationId" AND ic."tenantId" = e."tenantId"
+      WHERE e."tenantId" = ${tenantId}
       ${integrationClause}
       ${statusClause}
-      ORDER BY "createdAt" DESC
+      ORDER BY e."createdAt" DESC
       LIMIT ${limit}
     `);
 
@@ -190,7 +211,9 @@ integrationsRouter.post('/trigger', async (c) => {
           let responseBody: string | null = null;
           let status = 'failed';
           try {
+            if (!isSafeWebhookUrl(webhookUrl)) throw new Error(UNSAFE_URL);
             const resp = await fetch(webhookUrl, {
+              redirect: 'manual',
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -214,7 +237,7 @@ integrationsRouter.post('/trigger', async (c) => {
               SET status = ${status},
                   "statusCode" = ${statusCode},
                   "responseBody" = ${responseBody},
-                  "deliveredAt" = ${status === 'delivered' ? new Date() : null}
+                  "deliveredAt" = ${status === 'delivered' ? new Date().toISOString() : null}
               WHERE id = ${eventId}
             `);
           } catch {
@@ -280,19 +303,22 @@ integrationsRouter.put('/:id', async (c) => {
 
     // Check ownership
     const existing = await sharedDb.execute(sql`
-      SELECT id FROM "integrationConfigs"
+      SELECT id, config FROM "integrationConfigs"
       WHERE id = ${id} AND "tenantId" = ${tenantId}
     `);
     if (!existing.rows.length) {
       return c.json({ error: 'Integration not found' }, 404);
     }
 
+    if (badWebhookUrl(body.config)) return c.json({ error: UNSAFE_URL }, 400);
+    const stored = ((existing.rows[0] as Record<string, unknown>)['config'] ?? {}) as Record<string, unknown>;
+
     const providerClause =
       body.provider !== undefined ? sql`, provider = ${body.provider}` : sql``;
     const nameClause = body.name !== undefined ? sql`, name = ${body.name}` : sql``;
     const configClause =
       body.config !== undefined
-        ? sql`, config = ${JSON.stringify(body.config)}::jsonb`
+        ? sql`, config = ${JSON.stringify(mergeConfig(stored, body.config))}::jsonb`
         : sql``;
     const enabledClause =
       body.enabled !== undefined ? sql`, enabled = ${body.enabled}` : sql``;
@@ -368,6 +394,8 @@ integrationsRouter.post('/:id/test', async (c) => {
       return c.json({ error: 'Integration has no webhookUrl configured' }, 400);
     }
 
+    if (!isSafeWebhookUrl(webhookUrl)) return c.json({ error: UNSAFE_URL }, 400);
+
     const start = Date.now();
     let success = false;
     let statusCode: number | null = null;
@@ -375,6 +403,7 @@ integrationsRouter.post('/:id/test', async (c) => {
 
     try {
       const resp = await fetch(webhookUrl, {
+        redirect: 'manual',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

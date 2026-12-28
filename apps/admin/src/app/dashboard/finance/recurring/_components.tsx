@@ -2,45 +2,11 @@
 
 import { useState } from 'react';
 import { RefreshCw, Plus, Pause, Play, X } from 'lucide-react';
-import type { RecurringInvoice } from './page.js';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, type RecurringInvoice } from './_shared';
 
-function authHeaders(tenantId: string): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': tenantId,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
-
-function fmt(value: unknown, currency = 'USD'): string {
-  const num = typeof value === 'number' ? value : parseFloat(String(value ?? '0'));
-  if (isNaN(num)) return '$0.00';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(num);
-}
-
-function getClientName(r: RecurringInvoice): string {
-  return r.templateData?.customerName ?? r.data?.clientName ?? r.name ?? '—';
-}
-
-function getFrequency(r: RecurringInvoice): string {
-  return r.frequency ?? r.data?.frequency ?? '—';
-}
-
-function getAmount(r: RecurringInvoice): unknown {
-  return r.templateData?.amount ?? r.data?.amount ?? 0;
-}
-
-function getCurrency(r: RecurringInvoice): string {
-  return r.templateData?.currency ?? r.data?.currency ?? 'USD';
-}
-
-function getNextDue(r: RecurringInvoice): string {
-  const d = r.nextRunDate ?? r.data?.nextDue ?? '';
-  return d ? d.slice(0, 10) : '—';
-}
-
-function getStatus(r: RecurringInvoice): string {
-  return r.status ?? r.data?.status ?? 'active';
+function fmt(value: number | undefined, currency = 'USD'): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(value ?? 0));
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -55,19 +21,17 @@ const FREQUENCY_LABELS: Record<string, string> = {
   monthly: 'Monthly',
   quarterly: 'Quarterly',
   annually: 'Annually',
-  annual: 'Annually',
 };
 
 // ---------------------------------------------------------------------------
 // New Recurring Invoice Slide-over
 // ---------------------------------------------------------------------------
 interface NewRecurringSlideoverProps {
-  tenantId: string;
   onClose: () => void;
   onCreated: (r: RecurringInvoice) => void;
 }
 
-function NewRecurringSlideover({ tenantId, onClose, onCreated }: NewRecurringSlideoverProps) {
+function NewRecurringSlideover({ onClose, onCreated }: NewRecurringSlideoverProps) {
   const today = new Date().toISOString().slice(0, 10);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -94,29 +58,30 @@ function NewRecurringSlideover({ tenantId, onClose, onCreated }: NewRecurringSli
       setError('Client name is required');
       return;
     }
-    if (!form.amount || isNaN(parseFloat(form.amount))) {
-      setError('Valid amount is required');
+    if (!(parseFloat(form.amount) > 0)) {
+      setError('Enter an amount above 0');
       return;
     }
     setSaving(true);
     setError('');
     try {
-      const body = {
-        clientName: form.clientName,
-        clientEmail: form.clientEmail || undefined,
-        frequency: form.frequency,
-        amount: parseFloat(form.amount),
-        currency: form.currency,
-        startDate: form.startDate,
-        notes: form.notes || undefined,
-        status: 'active',
-      };
-      const res = await fetch(`/api/veska/finance/recurring`, {
+      const customerName = form.clientName.trim();
+      const res = await apiRequest('/recurring-invoices', {
         method: 'POST',
-        headers: authHeaders(tenantId),
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          name: `${FREQUENCY_LABELS[form.frequency]} invoice for ${customerName}`,
+          frequency: form.frequency,
+          startDate: form.startDate,
+          templateData: {
+            customerName,
+            customerEmail: form.clientEmail || undefined,
+            amount: parseFloat(form.amount),
+            currency: form.currency,
+            notes: form.notes || undefined,
+          },
+        }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       const created = (await res.json()) as RecurringInvoice;
       onCreated(created);
     } catch (err) {
@@ -269,10 +234,10 @@ function NewRecurringSlideover({ tenantId, onClose, onCreated }: NewRecurringSli
 // ---------------------------------------------------------------------------
 export function RecurringClient({
   records: initialRecords,
-  tenantId,
+  loadError,
 }: {
   records: RecurringInvoice[];
-  tenantId: string;
+  loadError: string;
 }) {
   const [records, setRecords] = useState(initialRecords);
   const [showNew, setShowNew] = useState(false);
@@ -285,26 +250,19 @@ export function RecurringClient({
   };
 
   const handleToggle = async (rec: RecurringInvoice) => {
-    const current = getStatus(rec);
-    const next = current === 'paused' ? 'active' : 'paused';
+    const next = rec.status === 'paused' ? 'active' : 'paused';
     setTogglingId(rec.id);
     try {
-      const res = await fetch(`/api/veska/finance/recurring/${rec.id}`, {
+      const res = await apiRequest(`/recurring-invoices/${rec.id}`, {
         method: 'PATCH',
-        headers: authHeaders(tenantId),
         body: JSON.stringify({ status: next }),
       });
-      if (!res.ok) throw new Error(await res.text());
-      setRecords((prev) =>
-        prev.map((r) => {
-          if (r.id !== rec.id) return r;
-          if (r.data) return { ...r, data: { ...r.data, status: next } };
-          return { ...r, status: next };
-        }),
-      );
-      showToastMsg(`Recurring invoice ${next}`);
-    } catch {
-      showToastMsg('Failed to update status');
+      if (!res.ok) throw new Error(await errorOf(res));
+      const updated = (await res.json()) as RecurringInvoice;
+      setRecords((prev) => prev.map((r) => (r.id === rec.id ? updated : r)));
+      showToastMsg(next === 'active' ? 'Recurring invoice resumed' : 'Recurring invoice paused');
+    } catch (err) {
+      showToastMsg(err instanceof Error ? err.message : 'Failed to update status');
     } finally {
       setTogglingId(null);
     }
@@ -320,7 +278,6 @@ export function RecurringClient({
 
       {showNew && (
         <NewRecurringSlideover
-          tenantId={tenantId}
           onClose={() => setShowNew(false)}
           onCreated={(r) => {
             setRecords((prev) => [r, ...prev]);
@@ -337,7 +294,7 @@ export function RecurringClient({
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">Recurring Invoices</h1>
             <p className="text-sm text-gray-500 mt-0.5">
-              Automatically generate invoices on a schedule.
+              Creates a draft invoice on each date, ready for you to check and send.
             </p>
           </div>
         </div>
@@ -350,7 +307,11 @@ export function RecurringClient({
         </button>
       </div>
 
-      {records.length === 0 ? (
+      {loadError ? (
+        <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          {loadError}
+        </div>
+      ) : records.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-20 text-center">
           <RefreshCw size={36} className="mx-auto mb-3 text-gray-300" />
           <p className="text-gray-600 font-medium mb-1">No recurring invoices yet</p>
@@ -373,29 +334,34 @@ export function RecurringClient({
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Client</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Frequency</th>
                 <th className="text-right px-4 py-3 text-xs font-medium text-gray-500">Amount</th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Next Due</th>
+                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
+                  Next Invoice
+                </th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Status</th>
                 <th className="px-4 py-3 text-xs font-medium text-gray-500 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {records.map((rec) => {
-                const status = getStatus(rec);
-                const currency = getCurrency(rec);
+                const status = rec.status;
                 const isPaused = status === 'paused';
                 return (
                   <tr
                     key={rec.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-4 py-3 font-medium text-gray-900">{getClientName(rec)}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">
+                      {rec.templateData.customerName ?? rec.name}
+                    </td>
                     <td className="px-4 py-3 text-gray-600 capitalize">
-                      {FREQUENCY_LABELS[getFrequency(rec)] ?? getFrequency(rec)}
+                      {FREQUENCY_LABELS[rec.frequency] ?? rec.frequency}
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-gray-900">
-                      {fmt(getAmount(rec), currency)}
+                      {fmt(rec.templateData.amount, rec.templateData.currency)}
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{getNextDue(rec)}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">
+                      {status === 'completed' ? '-' : rec.nextRunDate.slice(0, 10)}
+                    </td>
                     <td className="px-4 py-3">
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
@@ -404,15 +370,17 @@ export function RecurringClient({
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => void handleToggle(rec)}
-                        disabled={togglingId === rec.id}
-                        className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-900 border border-gray-200 px-2 py-1 rounded-lg transition-colors disabled:opacity-50"
-                        title={isPaused ? 'Resume' : 'Pause'}
-                      >
-                        {isPaused ? <Play size={11} /> : <Pause size={11} />}
-                        {togglingId === rec.id ? '…' : isPaused ? 'Resume' : 'Pause'}
-                      </button>
+                      {(status === 'active' || status === 'paused') && (
+                        <button
+                          onClick={() => void handleToggle(rec)}
+                          disabled={togglingId === rec.id}
+                          className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-900 border border-gray-200 px-2 py-1 rounded-lg transition-colors disabled:opacity-50"
+                          title={isPaused ? 'Resume' : 'Pause'}
+                        >
+                          {isPaused ? <Play size={11} /> : <Pause size={11} />}
+                          {togglingId === rec.id ? '…' : isPaused ? 'Resume' : 'Pause'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );

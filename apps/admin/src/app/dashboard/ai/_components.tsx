@@ -129,7 +129,6 @@ export function AIChatClient() {
     async function loadConversations() {
       try {
         const res = await fetch(`/api/veska/ai/conversations`, {
-          headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
         });
         if (!res.ok) return;
         const data = await res.json();
@@ -149,7 +148,6 @@ export function AIChatClient() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
         },
         body: JSON.stringify({
           title: firstMessage
@@ -177,7 +175,6 @@ export function AIChatClient() {
   const loadMessages = useCallback(async (convId: string) => {
     try {
       const res = await fetch(`/api/veska/ai/conversations/${convId}/messages`, {
-        headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -230,7 +227,6 @@ export function AIChatClient() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
           },
           body: JSON.stringify({ message: trimmed }),
         });
@@ -345,7 +341,7 @@ export function AIChatClient() {
       <div className="flex-1 flex flex-col min-w-0 bg-gray-50">
         {convCreateError && (
           <div className="px-4 py-2 bg-red-50 border-b border-red-100 text-xs text-red-600 text-center">
-            Failed to create conversation — check your connection and try again.
+            Failed to create conversation. Check your connection and try again.
           </div>
         )}
 

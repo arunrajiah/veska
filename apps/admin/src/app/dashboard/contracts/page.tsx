@@ -1,37 +1,18 @@
-import { apiFetch } from '@/lib/api.js';
-import { ContractsPageClient } from './_components.js';
-
-export interface Contract {
-  id: string;
-  data: {
-    title?: string;
-    partyName?: string;
-    partyEmail?: string;
-    type?: 'vendor' | 'customer' | 'employee' | 'nda' | 'service';
-    status?: 'draft' | 'review' | 'active' | 'expired' | 'terminated';
-    value?: number;
-    startDate?: string;
-    endDate?: string;
-    autoRenew?: boolean;
-    notes?: string;
-    signedDate?: string;
-  };
-}
+import { serverFetch } from '@/lib/api';
+import { ContractsPageClient } from './_components';
+import { errorOf, type Contract } from './_shared';
 
 export default async function ContractsPage() {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-  let contracts: Contract[] = [];
-
-  try {
-    const res = await apiFetch<{ data: Contract[] } | Contract[]>(
-      '/api/v1/contracts?limit=50',
-      tenantId,
+  const res = await serverFetch('/contracts').catch(() => null);
+  if (!res?.ok) {
+    return (
+      <ContractsPageClient
+        contracts={[]}
+        loadError={res ? await errorOf(res) : 'Contracts could not be loaded.'}
+      />
     );
-    contracts = Array.isArray(res) ? res : (res.data ?? []);
-  } catch {
-    contracts = [];
   }
+  const contracts = (await res.json()) as Contract[];
 
-  return <ContractsPageClient contracts={contracts} />;
+  return <ContractsPageClient contracts={contracts} loadError="" />;
 }

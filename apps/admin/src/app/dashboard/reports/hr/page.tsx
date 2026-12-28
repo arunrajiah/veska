@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api.js';
+import { employeeName, field, load } from '../../hr/_data';
 
 interface DeptEntry {
   department: string;
@@ -32,22 +32,16 @@ interface HrReport {
 }
 
 export default async function HrReportPage() {
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
-
-  let report: HrReport = {
-    totalEmployees: 0,
-    activeCount: 0,
-    onLeaveCount: 0,
-    inactiveCount: 0,
-    byDepartment: [],
-    recentHires: [],
-    leaveStats: { pending: 0, approved: 0, rejected: 0, byType: [] },
-  };
-
-  try {
-    report = await apiFetch<HrReport>('/api/v1/reports/hr', tenantId);
-  } catch {
-    // fall through to empty state
+  const { data: report, error } = await load<HrReport>('/reports/hr');
+  if (!report) {
+    return (
+      <div className="px-8 py-8 max-w-5xl">
+        <h1 className="text-2xl font-semibold text-gray-900">HR &amp; Headcount</h1>
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {error}
+        </p>
+      </div>
+    );
   }
 
   const headcountStats = [
@@ -159,11 +153,11 @@ export default async function HrReportPage() {
       {/* Recent hires */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100">
-          <h2 className="text-sm font-medium text-gray-900">Recent hires (last 30 days)</h2>
+          <h2 className="text-sm font-medium text-gray-900">Employees added in the last 30 days</h2>
         </div>
         {report.recentHires.length === 0 ? (
           <p className="px-5 py-8 text-sm text-gray-400 text-center">
-            No new hires in the last 30 days.
+            No employees were added in the last 30 days.
           </p>
         ) : (
           <table className="w-full text-sm">
@@ -174,28 +168,27 @@ export default async function HrReportPage() {
                   Department
                 </th>
                 <th className="text-left px-5 py-3 text-xs font-medium text-gray-500">Title</th>
-                <th className="text-left px-5 py-3 text-xs font-medium text-gray-500">Joined</th>
+                <th className="text-left px-5 py-3 text-xs font-medium text-gray-500">Hire date</th>
               </tr>
             </thead>
             <tbody>
               {report.recentHires.map((emp) => {
-                const d = emp.data as Record<string, unknown>;
-                const name = [d['first_name'], d['last_name']].filter(Boolean).join(' ');
-                const joinedAt =
-                  typeof emp.createdAt === 'string'
-                    ? emp.createdAt.slice(0, 10)
-                    : new Date(emp.createdAt).toISOString().slice(0, 10);
+                const d = emp.data;
                 return (
                   <tr
                     key={emp.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-5 py-3 font-medium text-gray-900">{name}</td>
-                    <td className="px-5 py-3 text-gray-600">
-                      {(d['department'] as string) ?? '—'}
+                    <td className="px-5 py-3 font-medium text-gray-900">
+                      {employeeName(d) || '-'}
                     </td>
-                    <td className="px-5 py-3 text-gray-600">{(d['title'] as string) ?? '—'}</td>
-                    <td className="px-5 py-3 text-xs text-gray-500">{joinedAt}</td>
+                    <td className="px-5 py-3 text-gray-600">{field(d, 'department') || '-'}</td>
+                    <td className="px-5 py-3 text-gray-600">
+                      {field(d, 'title', 'position') || '-'}
+                    </td>
+                    <td className="px-5 py-3 text-xs text-gray-500">
+                      {field(d, 'hire_date', 'startDate', 'start_date').slice(0, 10) || '-'}
+                    </td>
                   </tr>
                 );
               })}

@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../../_errors';
 import { Mail, Hash, Globe, ChevronLeft, CheckCircle2 } from 'lucide-react';
 
 type ChannelType = 'email' | 'slack' | 'webhook';
@@ -16,7 +18,7 @@ const TYPE_OPTIONS: Array<{
     type: 'email',
     icon: <Mail size={22} className="text-blue-500" />,
     title: 'Email',
-    description: 'Send alerts to an email address via Resend.',
+    description: 'Send alerts to an email address.',
   },
   {
     type: 'slack',
@@ -32,8 +34,6 @@ const TYPE_OPTIONS: Array<{
   },
 ];
 
-const TENANT_ID = 'demo';
-
 export default function AddChannelForm() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
@@ -44,8 +44,6 @@ export default function AddChannelForm() {
   // Form fields
   const [name, setName] = useState('');
   const [toEmail, setToEmail] = useState('');
-  const [resendApiKey, setResendApiKey] = useState('');
-  const [fromEmail, setFromEmail] = useState('');
   const [slackWebhookUrl, setSlackWebhookUrl] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
@@ -57,14 +55,10 @@ export default function AddChannelForm() {
 
   function buildConfig() {
     if (selectedType === 'email') {
-      return {
-        toEmail,
-        resendApiKey,
-        ...(fromEmail ? { fromEmail } : {}),
-      };
+      return { recipients: [toEmail] };
     }
     if (selectedType === 'slack') {
-      return { slackWebhookUrl };
+      return { webhookUrl: slackWebhookUrl };
     }
     return {
       webhookUrl,
@@ -78,29 +72,14 @@ export default function AddChannelForm() {
     setSubmitting(true);
 
     try {
-      const res = await fetch(
-        '/api/veska/notification-channels/channels',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            tenantId: TENANT_ID,
-            type: selectedType,
-            name,
-            config: buildConfig(),
-            enabled: true,
-          }),
-        },
-      );
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message ?? `Request failed (${res.status})`);
-      }
-
+      await apiFetch('/notification-channels/channels', {
+        method: 'POST',
+        body: JSON.stringify({ type: selectedType, name, config: buildConfig(), enabled: true }),
+      });
       router.push('/dashboard/settings/notifications');
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      router.refresh();
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -186,33 +165,6 @@ export default function AddChannelForm() {
               value={toEmail}
               onChange={(e) => setToEmail(e.target.value)}
               placeholder="alerts@example.com"
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label htmlFor="resendApiKey" className="block text-sm font-medium text-gray-700 mb-1">
-              Resend API Key <span className="text-red-500">*</span>
-            </label>
-            <input
-              id="resendApiKey"
-              type="password"
-              required
-              value={resendApiKey}
-              onChange={(e) => setResendApiKey(e.target.value)}
-              placeholder="re_••••••••••••••••"
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label htmlFor="fromEmail" className="block text-sm font-medium text-gray-700 mb-1">
-              From Email <span className="text-gray-400 font-normal">(optional)</span>
-            </label>
-            <input
-              id="fromEmail"
-              type="email"
-              value={fromEmail}
-              onChange={(e) => setFromEmail(e.target.value)}
-              placeholder="Veska <noreply@example.com>"
               className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>

@@ -4,17 +4,8 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, Info, AlertTriangle, AlertCircle, CheckCircle, Sparkles } from 'lucide-react';
 import { useRealtimeEvents } from '@/hooks/useRealtimeEvents.js';
+import { callApi, messageOf } from '../service-desk/_api';
 import type { Notification } from './page.js';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
 
 function timeAgo(dateStr?: string): string {
   if (!dateStr) return '';
@@ -83,15 +74,19 @@ const FILTER_TABS: { key: FilterTab; label: string }[] = [
 ];
 
 export function NotificationsClient({
-  initialNotifications,
+  notifications,
+  userId,
+  loadError,
 }: {
-  initialNotifications: Notification[];
+  notifications: Notification[];
+  userId: string;
+  loadError: string | null;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [notifications, setNotifications] = useState(initialNotifications);
   const [filter, setFilter] = useState<FilterTab>('all');
   const [markingAll, setMarkingAll] = useState(false);
+  const [error, setError] = useState('');
 
   useRealtimeEvents((event) => {
     if (event.type === 'notification') {
@@ -101,65 +96,44 @@ export function NotificationsClient({
   });
 
   const total = notifications.length;
-  const unreadCount = notifications.filter((n) => !n.data.read).length;
-  const aiInsights = notifications.filter((n) => n.data.type === 'ai_insight').length;
-  const anomalies = notifications.filter((n) => n.data.type === 'anomaly').length;
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const aiInsights = notifications.filter((n) => n.type === 'ai_insight').length;
+  const anomalies = notifications.filter((n) => n.type === 'anomaly').length;
 
   const filtered = notifications.filter((n) => {
-    if (filter === 'unread') return !n.data.read;
-    if (filter === 'ai_insights') return n.data.type === 'ai_insight';
-    if (filter === 'approvals') return n.data.type === 'approval';
-    if (filter === 'anomalies') return n.data.type === 'anomaly';
+    if (filter === 'unread') return !n.isRead;
+    if (filter === 'ai_insights') return n.type === 'ai_insight';
+    if (filter === 'approvals') return n.type === 'approval';
+    if (filter === 'anomalies') return n.type === 'anomaly';
     return true;
   });
 
   async function markAllRead() {
     setMarkingAll(true);
+    setError('');
     try {
-      await fetch(`/api/veska/notifications/read-all`, {
-        method: 'PATCH',
-        headers: apiHeaders(),
-      });
-      setNotifications((prev) => prev.map((n) => ({ ...n, data: { ...n.data, read: true } })));
+      await callApi(`/notifications/read-all?userId=${encodeURIComponent(userId)}`, 'POST');
       startTransition(() => router.refresh());
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setMarkingAll(false);
     }
   }
 
-  async function markRead(n: Notification) {
-    if (n.data.read) {
-      if (n.data.link) window.location.href = n.data.link;
-      return;
+  async function openNotification(n: Notification) {
+    setError('');
+    const target = n.actionUrl ?? n.link;
+    if (!n.isRead) {
+      try {
+        await callApi(`/notifications/${n.id}/read`, 'POST');
+        startTransition(() => router.refresh());
+      } catch (err) {
+        setError(messageOf(err));
+        return;
+      }
     }
-    try {
-      await fetch(`/api/veska/notifications/${n.id}/read`, {
-        method: 'PATCH',
-        headers: apiHeaders(),
-      });
-      setNotifications((prev) =>
-        prev.map((item) => {
-          if (item.id !== n.id) return item;
-          const d = item.data;
-          return {
-            ...item,
-            data: {
-              ...(d.title !== undefined ? { title: d.title } : {}),
-              ...(d.message !== undefined ? { message: d.message } : {}),
-              ...(d.type !== undefined ? { type: d.type } : {}),
-              ...(d.link !== undefined ? { link: d.link } : {}),
-              ...(d.createdAt !== undefined ? { createdAt: d.createdAt } : {}),
-              read: true,
-            },
-          };
-        }),
-      );
-    } catch {
-      // ignore
-    }
-    if (n.data.link) window.location.href = n.data.link;
+    if (target) window.location.href = target;
   }
 
   return (
@@ -171,7 +145,7 @@ export function NotificationsClient({
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">Notifications</h1>
             <p className="text-sm text-gray-500 mt-0.5">
-              {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+              {loadError ? '' : unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
             </p>
           </div>
         </div>
@@ -185,6 +159,12 @@ export function NotificationsClient({
           </button>
         )}
       </div>
+
+      {(error || loadError) && (
+        <p role="alert" className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          {error || `Could not load notifications: ${loadError}`}
+        </p>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-4 gap-3 mb-6">
@@ -230,31 +210,31 @@ export function NotificationsClient({
       ) : (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm divide-y divide-gray-50">
           {filtered.map((n) => {
-            const d = n.data;
+            const d = n;
             return (
               <button
                 key={n.id}
-                onClick={() => void markRead(n)}
+                onClick={() => void openNotification(n)}
                 className={`w-full text-left flex items-start gap-3 px-5 py-4 hover:bg-gray-50 transition-colors ${
-                  !d.read ? 'bg-indigo-50/40' : ''
+                  !d.isRead ? 'bg-indigo-50/40' : ''
                 }`}
               >
-                <NotifTypeIcon {...(d.type !== undefined ? { type: d.type } : {})} />
+                <NotifTypeIcon type={d.type} />
                 <div className="flex-1 min-w-0">
                   <p
-                    className={`text-sm text-gray-900 ${!d.read ? 'font-semibold' : 'font-medium'}`}
+                    className={`text-sm text-gray-900 ${!d.isRead ? 'font-semibold' : 'font-medium'}`}
                   >
-                    {d.title ?? '—'}
+                    {d.title}
                   </p>
-                  {d.message && (
-                    <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{d.message}</p>
+                  {d.body && (
+                    <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{d.body}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
-                  <span className="text-xs text-gray-400 whitespace-nowrap">
+                  <span suppressHydrationWarning className="text-xs text-gray-400 whitespace-nowrap">
                     {timeAgo(d.createdAt)}
                   </span>
-                  {!d.read && <span className="w-2 h-2 rounded-full bg-indigo-500 flex-shrink-0" />}
+                  {!d.isRead && <span className="w-2 h-2 rounded-full bg-indigo-500 flex-shrink-0" />}
                 </div>
               </button>
             );

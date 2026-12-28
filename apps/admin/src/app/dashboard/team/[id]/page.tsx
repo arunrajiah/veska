@@ -15,7 +15,7 @@ interface User {
   email: string;
   status: 'active' | 'invited' | 'deactivated';
   roles: Role[];
-  lastLogin?: string;
+  lastLoginAt?: string | null;
 }
 
 async function getUser(id: string): Promise<User | null> {
@@ -48,8 +48,8 @@ async function getRoles(): Promise<Role[]> {
   }
 }
 
-function getInitials(name: string) {
-  return name
+function getInitials(name: string | null) {
+  return (name || '?')
     .split(' ')
     .map((n) => n[0])
     .join('')
@@ -99,7 +99,7 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
               <div>
                 <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Last Login</p>
                 <p className="text-sm text-gray-700">
-                  {user.lastLogin ? new Date(user.lastLogin).toLocaleString() : '—'}
+                  {user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : '-'}
                 </p>
               </div>
               <div>

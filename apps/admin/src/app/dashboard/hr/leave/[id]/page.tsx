@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
-import { ApproveButton, RejectButton } from './_components.js';
+import { field, load } from '../../_data';
+import { LeaveDecision } from './_components.js';
 
 interface LeaveRecord {
   id: string;
@@ -33,20 +33,16 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default async function LeaveDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
   const { id } = await params;
 
-  let record: LeaveRecord | null = null;
-  try {
-    record = await apiFetch<LeaveRecord>(`/api/v1/hr/leave/${id}`, tenantId);
-  } catch {
-    record = null;
-  }
+  const { data: record, error, status: httpStatus } = await load<LeaveRecord>(`/hr/leave/${id}`);
 
   if (!record) {
     return (
       <div className="px-8 py-8 max-w-3xl">
-        <p className="text-gray-500 text-sm">Leave request not found.</p>
+        <p className="text-gray-500 text-sm">
+          {httpStatus === 404 ? 'Leave request not found.' : error}
+        </p>
         <Link
           href="/dashboard/hr/leave"
           className="mt-4 inline-block text-sm text-gray-600 hover:text-gray-900"
@@ -59,16 +55,18 @@ export default async function LeaveDetailPage({ params }: { params: Promise<{ id
 
   const d = record.data;
   const status = String(d['status'] ?? 'pending');
-  const employee = String(d['employee_name'] ?? d['employee_id'] ?? 'Unknown employee');
+  const type = field(d, 'leave_type', 'type');
+  const notes = field(d, 'notes', 'reason');
+  const employee = field(d, 'employee_name', 'employeeName', 'employee_id') || 'Unknown employee';
 
   const fields: Array<{ label: string; value: React.ReactNode }> = [
     { label: 'Employee', value: employee },
     {
       label: 'Leave type',
-      value: <span className="capitalize">{String(d['leave_type'] ?? '—')}</span>,
+      value: <span className="capitalize">{type || '-'}</span>,
     },
-    { label: 'Start date', value: d['start_date'] ? String(d['start_date']).slice(0, 10) : '—' },
-    { label: 'End date', value: d['end_date'] ? String(d['end_date']).slice(0, 10) : '—' },
+    { label: 'Start date', value: field(d, 'start_date', 'startDate').slice(0, 10) },
+    { label: 'End date', value: field(d, 'end_date', 'endDate').slice(0, 10) },
     { label: 'Status', value: <StatusBadge status={status} /> },
   ];
 
@@ -84,13 +82,10 @@ export default async function LeaveDetailPage({ params }: { params: Promise<{ id
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">{employee}</h1>
           <p className="text-sm text-gray-500 mt-0.5 capitalize">
-            {String(d['leave_type'] ?? '')} leave
+            {type.replace(/ leave$/i, '')} leave
           </p>
         </div>
-        <div className="flex gap-2">
-          <ApproveButton leaveId={id} tenantId={tenantId} currentStatus={status} />
-          <RejectButton leaveId={id} tenantId={tenantId} currentStatus={status} />
-        </div>
+        <LeaveDecision leaveId={id} currentStatus={status} />
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-6">
@@ -102,21 +97,19 @@ export default async function LeaveDetailPage({ params }: { params: Promise<{ id
             <div key={label} className="px-5 py-3 flex items-center gap-4">
               <dt className="text-xs text-gray-500 w-28 shrink-0">{label}</dt>
               <dd className="text-sm text-gray-900">
-                {value || <span className="text-gray-300">—</span>}
+                {value || <span className="text-gray-300">-</span>}
               </dd>
             </div>
           ))}
         </dl>
       </div>
 
-      {d['notes'] != null && d['notes'] !== '' && (
+      {notes && (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3 border-b border-gray-100 bg-gray-50">
             <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Notes</h2>
           </div>
-          <p className="px-5 py-4 text-sm text-gray-700 whitespace-pre-wrap">
-            {String(d['notes'])}
-          </p>
+          <p className="px-5 py-4 text-sm text-gray-700 whitespace-pre-wrap">{notes}</p>
         </div>
       )}
     </div>

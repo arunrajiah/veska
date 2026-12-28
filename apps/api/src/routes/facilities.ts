@@ -107,13 +107,15 @@ facilitiesRouter.get('/requests', async (c) => {
     const { status, type, priority, roomId } = c.req.query();
 
     const rows = await sharedDb.execute(sql`
-      SELECT * FROM "facilityRequests"
-      WHERE "tenantId" = ${tenantId}
-        AND (${status ? sql`status = ${status}` : sql`TRUE`})
-        AND (${type ? sql`type = ${type}` : sql`TRUE`})
-        AND (${priority ? sql`priority = ${priority}` : sql`TRUE`})
-        AND (${roomId ? sql`"roomId" = ${roomId}` : sql`TRUE`})
-      ORDER BY "createdAt" DESC
+      SELECT f.*, r.name AS "roomName"
+      FROM "facilityRequests" f
+      LEFT JOIN "rooms" r ON r.id = f."roomId" AND r."tenantId" = f."tenantId"
+      WHERE f."tenantId" = ${tenantId}
+        AND (${status ? sql`f.status = ${status}` : sql`TRUE`})
+        AND (${type ? sql`f.type = ${type}` : sql`TRUE`})
+        AND (${priority ? sql`f.priority = ${priority}` : sql`TRUE`})
+        AND (${roomId ? sql`f."roomId" = ${roomId}` : sql`TRUE`})
+      ORDER BY f."createdAt" DESC
     `);
 
     return c.json(rows);

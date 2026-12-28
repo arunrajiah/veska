@@ -25,7 +25,8 @@ export async function getCustomFieldDefs(db: any, tenantId: string, entityType: 
 const SNAKE_CASE = /^[a-z][a-z0-9_]*$/;
 
 const createDefSchema = z.object({
-  tenantId: z.string().min(1),
+  // Older clients send this; the tenant always comes from the session.
+  tenantId: z.string().optional(),
   entityType: z.string().min(1),
   name: z.string().regex(SNAKE_CASE, 'name must be snake_case (lowercase letters, digits, underscores)'),
   label: z.string().min(1),
@@ -47,8 +48,7 @@ const patchDefSchema = z.object({
 
 customFieldsRouter.get('/defs', async (c) => {
   try {
-    const { db } = c.get('tenantCtx');
-    const { tenantId } = c.get('tenantCtx');
+    const { db, tenantId } = c.get('tenantCtx');
     const entityType = c.req.query('entityType');
 
     if (!tenantId) {
@@ -59,7 +59,7 @@ customFieldsRouter.get('/defs', async (c) => {
       SELECT * FROM "customFieldDefs"
       WHERE "tenantId" = ${tenantId}
         ${entityType ? sql`AND "entityType" = ${entityType}` : sql``}
-        AND "enabled" = true
+        ${c.req.query('all') === 'true' ? sql`` : sql`AND "enabled" = true`}
       ORDER BY "entityType" ASC, "sortOrder" ASC
     `);
 
@@ -73,15 +73,15 @@ customFieldsRouter.get('/defs', async (c) => {
 
 customFieldsRouter.post('/defs', zValidator('json', createDefSchema), async (c) => {
   try {
-    const { db } = c.get('tenantCtx');
+    const { db, tenantId } = c.get('tenantCtx');
     const body = c.req.valid('json');
 
     const result = await db.execute(sql`
       INSERT INTO "customFieldDefs"
         ("tenantId", "entityType", "name", "label", "type", "options", "required", "sortOrder")
       VALUES
-        (${body.tenantId}, ${body.entityType}, ${body.name}, ${body.label}, ${body.type},
-         ${body.options ?? null}, ${body.required}, ${body.sortOrder})
+        (${tenantId}, ${body.entityType}, ${body.name}, ${body.label}, ${body.type},
+         ${sql.param(body.options ?? null)}::text[], ${body.required}, ${body.sortOrder})
       RETURNING *
     `);
 
@@ -97,11 +97,11 @@ customFieldsRouter.post('/defs', zValidator('json', createDefSchema), async (c) 
 
 customFieldsRouter.get('/defs/:id', async (c) => {
   try {
-    const { db } = c.get('tenantCtx');
+    const { db, tenantId } = c.get('tenantCtx');
     const id = c.req.param('id');
 
     const result = await db.execute(sql`
-      SELECT * FROM "customFieldDefs" WHERE "id" = ${id}
+      SELECT * FROM "customFieldDefs" WHERE "id" = ${id} AND "tenantId" = ${tenantId}
     `);
 
     const row = result.rows?.[0];
@@ -116,14 +116,14 @@ customFieldsRouter.get('/defs/:id', async (c) => {
 
 customFieldsRouter.patch('/defs/:id', zValidator('json', patchDefSchema), async (c) => {
   try {
-    const { db } = c.get('tenantCtx');
+    const { db, tenantId } = c.get('tenantCtx');
     const id = c.req.param('id');
     const body = c.req.valid('json');
 
     // Build dynamic SET clause only for provided fields
     const setClauses: any[] = [];
     if (body.label !== undefined) setClauses.push(sql`"label" = ${body.label}`);
-    if (body.options !== undefined) setClauses.push(sql`"options" = ${body.options}`);
+    if (body.options !== undefined) setClauses.push(sql`"options" = ${sql.param(body.options)}::text[]`);
     if (body.required !== undefined) setClauses.push(sql`"required" = ${body.required}`);
     if (body.sortOrder !== undefined) setClauses.push(sql`"sortOrder" = ${body.sortOrder}`);
     if (body.enabled !== undefined) setClauses.push(sql`"enabled" = ${body.enabled}`);
@@ -141,7 +141,7 @@ customFieldsRouter.patch('/defs/:id', zValidator('json', patchDefSchema), async 
     const result = await db.execute(sql`
       UPDATE "customFieldDefs"
       SET ${setFragment}
-      WHERE "id" = ${id}
+      WHERE "id" = ${id} AND "tenantId" = ${tenantId}
       RETURNING *
     `);
 
@@ -157,11 +157,11 @@ customFieldsRouter.patch('/defs/:id', zValidator('json', patchDefSchema), async 
 
 customFieldsRouter.delete('/defs/:id', async (c) => {
   try {
-    const { db } = c.get('tenantCtx');
+    const { db, tenantId } = c.get('tenantCtx');
     const id = c.req.param('id');
 
     const result = await db.execute(sql`
-      DELETE FROM "customFieldDefs" WHERE "id" = ${id} RETURNING "id"
+      DELETE FROM "customFieldDefs" WHERE "id" = ${id} AND "tenantId" = ${tenantId} RETURNING "id"
     `);
 
     if (!result.rows?.[0]) return c.json({ error: 'Not found' }, 404);

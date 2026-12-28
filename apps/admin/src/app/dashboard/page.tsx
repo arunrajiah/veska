@@ -117,6 +117,7 @@ export default async function DashboardOverviewPage() {
       <DashboardBody
         stats={stats}
         statsError={statsError}
+        activityError={activityResult.status === 'rejected'}
         activity={activity}
         todayLabel={new Date().toLocaleDateString('en-US', {
           weekday: 'long',

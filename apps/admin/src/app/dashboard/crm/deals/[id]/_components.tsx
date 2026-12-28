@@ -2,25 +2,23 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sparkles, X, Clock } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { X, Clock } from 'lucide-react';
+import { ContactSelect } from '../_contact-select';
+import { errorText } from '../../../settings/_errors';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
-function formatCurrency(value: unknown): string {
-  if (value == null || value === '') return '—';
+function formatCurrency(value: unknown, currency: unknown): string {
+  if (value == null || value === '') return '-';
   const num = Number(value);
-  if (isNaN(num)) return '—';
+  if (isNaN(num)) return '-';
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'USD',
+    currency: String(currency || 'USD'),
     maximumFractionDigits: 0,
   }).format(num);
 }
@@ -34,23 +32,10 @@ const STAGE_BADGE: Record<string, string> = {
   closed_lost: 'bg-red-100 text-red-600',
 };
 
-const STAGE_LABEL: Record<string, string> = {
-  prospecting: 'Prospecting',
-  qualification: 'Qualification',
-  proposal: 'Proposal',
-  negotiation: 'Negotiation',
-  closed_won: 'Won',
-  closed_lost: 'Lost',
-};
-
-const ALL_STAGES = [
-  'prospecting',
-  'qualification',
-  'proposal',
-  'negotiation',
-  'closed_won',
-  'closed_lost',
-];
+export interface DealStage {
+  slug: string;
+  name: string;
+}
 
 interface Toast {
   message: string;
@@ -70,13 +55,14 @@ function ToastBubble({ toast }: { toast: Toast }) {
 // ─── Edit Deal Slide-Over ─────────────────────────────────────────────────────
 
 interface EditDealProps {
+  stages: DealStage[];
   dealId: string;
   initial: Record<string, unknown>;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function EditDealSlideOver({ dealId, initial, onClose, onSaved }: EditDealProps) {
+export function EditDealSlideOver({ stages, dealId, initial, onClose, onSaved }: EditDealProps) {
   const [name, setName] = useState(String(initial['name'] ?? ''));
   const [contactId, setContactId] = useState(
     String(initial['contactId'] ?? initial['contact_id'] ?? ''),
@@ -104,20 +90,18 @@ export function EditDealSlideOver({ dealId, initial, onClose, onSaved }: EditDea
         headers: apiHeaders(),
         body: JSON.stringify({
           name,
-          contactId: contactId || undefined,
+          contactId: contactId || null,
           value: value ? Number(value) : undefined,
           probability: probability ? Number(probability) : undefined,
           stage,
-          stageId: stage,
-          close_date: closeDate || undefined,
-          closeDate: closeDate || undefined,
+          close_date: closeDate || null,
           notes,
         }),
       });
-      if (!res.ok) throw new Error('Failed');
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       onSaved();
-    } catch {
-      setError('Failed to save. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to save. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -145,19 +129,15 @@ export function EditDealSlideOver({ dealId, initial, onClose, onSaved }: EditDea
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Contact ID</label>
-            <input
-              type="text"
-              value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
-            />
-          </div>
+          <ContactSelect
+            value={contactId}
+            currentName={String(initial['contact_name'] ?? '')}
+            onChange={setContactId}
+          />
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Value ($)</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Value</label>
               <input
                 type="number"
                 value={value}
@@ -187,9 +167,9 @@ export function EditDealSlideOver({ dealId, initial, onClose, onSaved }: EditDea
               onChange={(e) => setStage(e.target.value)}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
             >
-              {ALL_STAGES.map((s) => (
-                <option key={s} value={s}>
-                  {STAGE_LABEL[s] ?? s}
+              {stages.map((s) => (
+                <option key={s.slug} value={s.slug}>
+                  {s.name}
                 </option>
               ))}
             </select>
@@ -240,14 +220,13 @@ export function EditDealSlideOver({ dealId, initial, onClose, onSaved }: EditDea
 
 // ─── Deal Detail Client ───────────────────────────────────────────────────────
 
-// Mock stage history for visual completeness
-function StageHistory({ currentStage }: { currentStage: string }) {
-  const allStages = ALL_STAGES.filter((s) => s !== 'closed_lost');
-  const currentIdx = allStages.indexOf(currentStage);
+function StageProgress({ stages, currentStage }: { stages: DealStage[]; currentStage: string }) {
+  const allStages = stages.filter((s) => s.slug !== 'closed_lost' || currentStage === 'closed_lost');
+  const currentIdx = allStages.findIndex((s) => s.slug === currentStage);
 
   return (
     <div className="space-y-3">
-      {allStages.map((stage, idx) => {
+      {allStages.map(({ slug: stage, name }, idx) => {
         const isPast = idx < currentIdx;
         const isCurrent = stage === currentStage;
         return (
@@ -258,7 +237,7 @@ function StageHistory({ currentStage }: { currentStage: string }) {
             <span
               className={`text-xs ${isCurrent ? 'font-medium text-gray-900' : isPast ? 'text-gray-400 line-through' : 'text-gray-400'}`}
             >
-              {STAGE_LABEL[stage] ?? stage}
+              {name}
             </span>
             {isCurrent && <Clock size={10} className="text-indigo-400 ml-auto" />}
           </div>
@@ -269,17 +248,16 @@ function StageHistory({ currentStage }: { currentStage: string }) {
 }
 
 interface DealDetailClientProps {
+  stages: DealStage[];
   dealId: string;
   data: Record<string, unknown>;
   stage: string;
-  aiSummary: string | undefined;
 }
 
-export function DealDetailClient({ dealId, data: d, stage, aiSummary }: DealDetailClientProps) {
+export function DealDetailClient({ stages, dealId, data: d, stage }: DealDetailClientProps) {
   const router = useRouter();
   const [showEdit, setShowEdit] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [aiLoading, setAiLoading] = useState(false);
   const [, startTransition] = useTransition();
 
   const showToast = (message: string, type: 'success' | 'error') => {
@@ -293,26 +271,10 @@ export function DealDetailClient({ dealId, data: d, stage, aiSummary }: DealDeta
     startTransition(() => router.refresh());
   };
 
-  const handleAiAnalysis = async () => {
-    setAiLoading(true);
-    try {
-      const res = await fetch(`/api/veska/ai/enrich/${dealId}`, {
-        method: 'POST',
-        headers: apiHeaders(),
-      });
-      if (!res.ok) throw new Error('Failed');
-      showToast('AI analysis queued', 'success');
-      startTransition(() => router.refresh());
-    } catch {
-      showToast('AI analysis failed', 'error');
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
   const fields = [
-    { label: 'Contact', value: String(d['contactId'] ?? d['contact_id'] ?? '') },
-    { label: 'Value', value: formatCurrency(d['value']) },
+    { label: 'Contact', value: String(d['contact_name'] ?? '') },
+    { label: 'Company', value: String(d['company_name'] ?? '') },
+    { label: 'Value', value: formatCurrency(d['value'], d['currency']) },
     { label: 'Probability', value: d['probability'] != null ? `${d['probability']}%` : '' },
     {
       label: 'Close Date',
@@ -333,11 +295,11 @@ export function DealDetailClient({ dealId, data: d, stage, aiSummary }: DealDeta
               <span
                 className={`text-xs px-2 py-0.5 rounded-full font-medium ${stageInfo ?? 'bg-gray-100 text-gray-600'}`}
               >
-                {STAGE_LABEL[stage] ?? stage}
+                {String(d['stage_name'] ?? '') || stage}
               </span>
             )}
             <span className="text-sm font-semibold text-gray-900">
-              {formatCurrency(d['value'])}
+              {formatCurrency(d['value'], d['currency'])}
             </span>
           </div>
         </div>
@@ -363,7 +325,7 @@ export function DealDetailClient({ dealId, data: d, stage, aiSummary }: DealDeta
                 <div key={label} className="px-5 py-3 flex items-baseline gap-4">
                   <dt className="text-xs text-gray-500 w-24 shrink-0">{label}</dt>
                   <dd className="text-sm text-gray-900 whitespace-pre-wrap">
-                    {value || <span className="text-gray-300">—</span>}
+                    {value || <span className="text-gray-300">-</span>}
                   </dd>
                 </div>
               ))}
@@ -376,43 +338,20 @@ export function DealDetailClient({ dealId, data: d, stage, aiSummary }: DealDeta
           <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
             <div className="px-5 py-3 border-b border-gray-100 bg-gray-50">
               <h2 className="text-xs font-medium uppercase tracking-widest text-gray-400">
-                Stage History
+                Stage
               </h2>
             </div>
             <div className="px-5 py-4">
-              <StageHistory currentStage={stage} />
+              <StageProgress stages={stages} currentStage={stage} />
             </div>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles size={13} className="text-indigo-500" />
-                <h2 className="text-xs font-medium uppercase tracking-widest text-gray-400">
-                  AI Analysis
-                </h2>
-              </div>
-              <button
-                onClick={() => void handleAiAnalysis()}
-                disabled={aiLoading}
-                className="text-xs text-indigo-600 hover:text-indigo-800 transition-colors disabled:opacity-50"
-              >
-                {aiLoading ? 'Running…' : 'Run'}
-              </button>
-            </div>
-            <div className="px-5 py-4">
-              {aiSummary ? (
-                <p className="text-sm text-gray-700 whitespace-pre-wrap">{aiSummary}</p>
-              ) : (
-                <p className="text-sm text-gray-400 italic">Click Run to generate AI analysis</p>
-              )}
-            </div>
-          </div>
         </div>
       </div>
 
       {showEdit && (
         <EditDealSlideOver
+          stages={stages}
           dealId={dealId}
           initial={d}
           onClose={() => setShowEdit(false)}

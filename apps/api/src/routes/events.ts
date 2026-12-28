@@ -40,7 +40,7 @@ const RsvpSchema = z.object({
 
 // ── Static routes first (before /:id) ────────────────────────
 
-// GET /events/calendar?year=<>&month=<>
+// GET /events/calendar?year=<>&month=<>, or ?from=<ISO>&to=<ISO> for an exact range
 eventsRouter.get('/calendar', async (c) => {
   try {
     const { tenantId } = c.get('tenantCtx');
@@ -49,8 +49,10 @@ eventsRouter.get('/calendar', async (c) => {
     const month = parseInt(c.req.query('month') ?? String(now.getMonth() + 1), 10);
 
     // Build month range
-    const monthStart = new Date(Date.UTC(year, month - 1, 1)).toISOString();
-    const monthEnd = new Date(Date.UTC(year, month, 1)).toISOString();
+    const { from, to } = c.req.query();
+    if ([from, to].some((v) => v && Number.isNaN(Date.parse(v)))) return c.json({ error: 'from and to must be dates' }, 400);
+    const monthStart = from ? new Date(from).toISOString() : new Date(Date.UTC(year, month - 1, 1)).toISOString();
+    const monthEnd = to ? new Date(to).toISOString() : new Date(Date.UTC(year, month, 1)).toISOString();
 
     const rows = await sharedDb.execute(sql`
       SELECT
@@ -154,6 +156,9 @@ eventsRouter.post('/', zValidator('json', EventCreateSchema), async (c) => {
   try {
     const { tenantId } = c.get('tenantCtx');
     const body = c.req.valid('json');
+    if (!(Date.parse(body.endAt) >= Date.parse(body.startAt))) {
+      return c.json({ error: 'The event must end after it starts' }, 400);
+    }
 
     const rows = await sharedDb.execute(sql`
       INSERT INTO "events" (
@@ -246,9 +251,13 @@ eventsRouter.put('/:id', zValidator('json', EventUpdateSchema), async (c) => {
     const body = c.req.valid('json');
 
     const check = await sharedDb.execute(sql`
-      SELECT id FROM "events" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
+      SELECT id, "startAt", "endAt" FROM "events" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
     `);
-    if ((check as unknown as unknown[]).length === 0) return c.json({ error: 'Not found' }, 404);
+    const current = (check as unknown as { startAt: string; endAt: string }[])[0];
+    if (!current) return c.json({ error: 'Not found' }, 404);
+    if (!(Date.parse(body.endAt ?? current.endAt) >= Date.parse(body.startAt ?? current.startAt))) {
+      return c.json({ error: 'The event must end after it starts' }, 400);
+    }
 
     const parts: ReturnType<typeof sql>[] = [sql`"updatedAt" = now()`];
 

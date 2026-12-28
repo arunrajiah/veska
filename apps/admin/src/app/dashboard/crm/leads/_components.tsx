@@ -2,15 +2,12 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Sparkles, X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { Plus, X } from 'lucide-react';
+import { errorText } from '../../settings/_errors';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
@@ -51,45 +48,6 @@ export function ToastList({ toasts }: ToastListProps) {
   );
 }
 
-// ─── AI Enrich Row Button ─────────────────────────────────────────────────────
-
-interface AIEnrichButtonProps {
-  entityId: string;
-  onToast: (msg: string, type: 'success' | 'error') => void;
-}
-
-export function AIEnrichButton({ entityId, onToast }: AIEnrichButtonProps) {
-  const [loading, setLoading] = useState(false);
-
-  const handleEnrich = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/veska/ai/enrich/${entityId}`, {
-        method: 'POST',
-        headers: apiHeaders(),
-      });
-      if (!res.ok) throw new Error('Enrich failed');
-      onToast('AI enrichment queued', 'success');
-    } catch {
-      onToast('Enrichment failed', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <button
-      onClick={(e) => void handleEnrich(e)}
-      disabled={loading}
-      title="AI Enrich"
-      className="p-1.5 rounded-lg text-indigo-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors disabled:opacity-40"
-    >
-      <Sparkles size={13} className={loading ? 'animate-pulse' : ''} />
-    </button>
-  );
-}
-
 // ─── New Lead Slide-Over ──────────────────────────────────────────────────────
 
 interface LeadFormProps {
@@ -120,10 +78,10 @@ export function NewLeadSlideOver({ onClose, onSaved }: LeadFormProps) {
         headers: apiHeaders(),
         body: JSON.stringify({ name, email, phone, company, source, notes }),
       });
-      if (!res.ok) throw new Error('Failed to create lead');
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       onSaved();
-    } catch {
-      setError('Failed to save. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to save. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -323,7 +281,7 @@ export function LeadsTable({ initialLeads }: LeadsTableProps) {
                       <p className="font-medium text-gray-900">{String(d['name'] ?? '')}</p>
                       <p className="text-xs text-gray-400">{String(d['email'] ?? '')}</p>
                     </td>
-                    <td className="px-4 py-3 text-gray-600">{String(d['company'] ?? '—')}</td>
+                    <td className="px-4 py-3 text-gray-600">{String(d['company'] ?? '-')}</td>
                     <td className="px-4 py-3">
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
@@ -332,11 +290,10 @@ export function LeadsTable({ initialLeads }: LeadsTableProps) {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-gray-600 text-xs">
-                      {d['score'] != null ? String(d['score']) : '—'}
+                      {d['score'] != null ? String(d['score']) : '-'}
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs">{created}</td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <AIEnrichButton entityId={record.id} onToast={addToast} />
                     </td>
                   </tr>
                 );

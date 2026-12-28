@@ -4,105 +4,59 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-export interface ContractDetail {
-  id: string;
-  data: {
-    title?: string;
-    partyName?: string;
-    partyEmail?: string;
-    type?: string;
-    status?: string;
-    value?: number;
-    startDate?: string;
-    endDate?: string;
-    autoRenew?: boolean;
-    notes?: string;
-    signedDate?: string;
-  };
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-600',
-  review: 'bg-yellow-100 text-yellow-700',
-  active: 'bg-green-100 text-green-700',
-  expired: 'bg-red-100 text-red-600',
-  terminated: 'bg-red-100 text-red-700',
-};
-
-const TYPE_COLORS: Record<string, string> = {
-  vendor: 'bg-orange-100 text-orange-700',
-  customer: 'bg-blue-100 text-blue-700',
-  employee: 'bg-violet-100 text-violet-700',
-  nda: 'bg-pink-100 text-pink-700',
-  service: 'bg-sky-100 text-sky-700',
-};
-
-function daysUntil(d?: string): number | null {
-  if (!d) return null;
-  return Math.ceil((new Date(d).getTime() - Date.now()) / 86400000);
-}
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function fmtMoney(n?: number) {
-  if (n == null) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function reqHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
+import { apiRequest } from '@/lib/api-client';
+import {
+  CONTRACT_TYPES,
+  CURRENCIES,
+  STATUS_COLORS,
+  TYPE_COLORS,
+  daysUntil,
+  errorOf,
+  fmtDate,
+  fmtMoney,
+  typeLabel,
+  type Contract,
+  type ContractEvent,
+} from '../_shared';
 
 function EditContractSlideOver({
   contract,
   onClose,
   onSaved,
 }: {
-  contract: ContractDetail;
+  contract: Contract;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const d = contract.data;
+  const d = contract;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
+    const text = (name: string) => (fd.get(name) as string).trim() || null;
     const body = {
       title: fd.get('title') as string,
-      partyName: fd.get('partyName') as string,
-      partyEmail: (fd.get('partyEmail') as string) || undefined,
+      partyA: fd.get('partyA') as string,
+      partyB: fd.get('partyB') as string,
+      partyBEmail: text('partyBEmail'),
       type: fd.get('type') as string,
-      value: fd.get('value') ? Number(fd.get('value')) : undefined,
-      startDate: (fd.get('startDate') as string) || undefined,
-      endDate: (fd.get('endDate') as string) || undefined,
+      value: fd.get('value') ? Number(fd.get('value')) : null,
+      currency: fd.get('currency') as string,
+      startDate: text('startDate'),
+      endDate: text('endDate'),
       autoRenew: fd.get('autoRenew') === 'on',
-      notes: (fd.get('notes') as string) || undefined,
+      content: text('content'),
     };
     try {
-      const res = await fetch(`/api/veska/contracts/${contract.id}`, {
-        method: 'PATCH',
-        headers: reqHeaders(),
-        body: JSON.stringify({ data: body }),
+      const res = await apiRequest(`/contracts/${contract.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       onSaved();
       onClose();
     } catch (err) {
@@ -132,26 +86,38 @@ function EditContractSlideOver({
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             />
           </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Your Company *</label>
+            <input
+              name="partyA"
+              required
+              defaultValue={contract.partyA}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+            />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Party Name</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Other Party *</label>
               <input
-                name="partyName"
-                defaultValue={d.partyName}
+                name="partyB"
+                required
+                defaultValue={d.partyB}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Party Email</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Other Party Email
+              </label>
               <input
-                name="partyEmail"
+                name="partyBEmail"
                 type="email"
-                defaultValue={d.partyEmail}
+                defaultValue={d.partyBEmail ?? ''}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Type</label>
               <select
@@ -159,9 +125,9 @@ function EditContractSlideOver({
                 defaultValue={d.type ?? 'service'}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               >
-                {['vendor', 'customer', 'employee', 'nda', 'service'].map((t) => (
-                  <option key={t} value={t}>
-                    {t.charAt(0).toUpperCase() + t.slice(1)}
+                {CONTRACT_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
                   </option>
                 ))}
               </select>
@@ -173,9 +139,21 @@ function EditContractSlideOver({
                 type="number"
                 step="0.01"
                 min="0"
-                defaultValue={d.value}
+                defaultValue={d.value ?? ''}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Currency</label>
+              <select
+                name="currency"
+                defaultValue={contract.currency ?? 'USD'}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -213,9 +191,9 @@ function EditContractSlideOver({
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
             <textarea
-              name="notes"
+              name="content"
               rows={3}
-              defaultValue={d.notes}
+              defaultValue={d.content ?? ''}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 resize-none"
             />
           </div>
@@ -242,29 +220,71 @@ function EditContractSlideOver({
   );
 }
 
-export function ContractDetailPageClient({ contract }: { contract: ContractDetail }) {
+/** The changes the server allows from each status. Signing moves a contract to signed. */
+const NEXT_STATUS: Record<string, { status: string; label: string }[]> = {
+  draft: [
+    { status: 'review', label: 'Start review' },
+    { status: 'sent', label: 'Mark as sent' },
+    { status: 'terminated', label: 'Terminate' },
+  ],
+  review: [
+    { status: 'draft', label: 'Back to draft' },
+    { status: 'sent', label: 'Mark as sent' },
+    { status: 'terminated', label: 'Terminate' },
+  ],
+  sent: [{ status: 'terminated', label: 'Terminate' }],
+  signed: [{ status: 'active', label: 'Activate' }],
+  active: [
+    { status: 'expired', label: 'Mark as expired' },
+    { status: 'terminated', label: 'Terminate' },
+  ],
+};
+
+export function ContractDetailPageClient({
+  contract,
+  events,
+}: {
+  contract: Contract;
+  events: ContractEvent[];
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [error, setError] = useState('');
   const [showEdit, setShowEdit] = useState(false);
 
-  const d = contract.data;
-  const status = d.status ?? 'draft';
+  const d = contract;
+  const status = d.status;
+  const canSign = ['draft', 'review', 'sent'].includes(status);
   const days = daysUntil(d.endDate);
 
-  async function patchStatus(newStatus: string) {
-    if (newStatus === 'terminated' && !confirm('Terminate this contract?')) return;
-    setActionLoading(newStatus);
+  async function run(action: string, path: string, method: string, body?: unknown) {
+    setActionLoading(action);
+    setError('');
     try {
-      await fetch(`/api/veska/contracts/${contract.id}`, {
-        method: 'PATCH',
-        headers: reqHeaders(),
-        body: JSON.stringify({ data: { status: newStatus } }),
+      const res = await apiRequest(`/contracts/${contract.id}${path}`, {
+        method,
+        ...(body !== undefined && { body: JSON.stringify(body) }),
       });
+      if (!res.ok) throw new Error(await errorOf(res));
+      if (method === 'DELETE') router.push('/dashboard/contracts');
       startTransition(() => router.refresh());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The contract could not be changed.');
     } finally {
       setActionLoading(null);
     }
+  }
+
+  function setStatus(next: string) {
+    if (next === 'terminated' && !confirm('Terminate this contract?')) return;
+    void run(next, '/status', 'PUT', { status: next });
+  }
+
+  function sign(party: 'a' | 'b') {
+    const name = prompt(`Name of the person who signed for ${party === 'a' ? d.partyA : d.partyB}`);
+    if (name?.trim())
+      void run(`sign-${party}`, '/sign', 'POST', { party, signatureName: name.trim() });
   }
 
   // Expiry countdown color
@@ -292,23 +312,21 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
       <div className="flex items-start justify-between mb-6">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-semibold text-gray-900">
-              {d.title ?? 'Untitled Contract'}
-            </h1>
+            <h1 className="text-2xl font-semibold text-gray-900">{d.title}</h1>
             <span
               className={`text-xs px-2.5 py-1 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
             >
               {status}
             </span>
-            {d.type && (
+            {
               <span
                 className={`text-xs px-2.5 py-1 rounded-full font-medium capitalize ${TYPE_COLORS[d.type] ?? 'bg-gray-100 text-gray-600'}`}
               >
-                {d.type}
+                {typeLabel(d.type)}
               </span>
-            )}
+            }
           </div>
-          {d.partyName && <p className="text-sm text-gray-500 mt-1">{d.partyName}</p>}
+          {d.partyB && <p className="text-sm text-gray-500 mt-1">{d.partyB}</p>}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -317,17 +335,35 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
           >
             Edit
           </button>
-          {status !== 'terminated' && status !== 'expired' && (
+          {(NEXT_STATUS[status] ?? []).map((n) => (
             <button
-              onClick={() => void patchStatus('terminated')}
+              key={n.status}
+              onClick={() => setStatus(n.status)}
+              disabled={actionLoading !== null}
+              className={`border text-sm px-4 py-2 rounded-lg disabled:opacity-50 transition-colors ${
+                n.status === 'terminated'
+                  ? 'border-red-200 text-red-600 hover:bg-red-50'
+                  : 'border-gray-200 text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {actionLoading === n.status ? 'Saving…' : n.label}
+            </button>
+          ))}
+          {status === 'draft' && (
+            <button
+              onClick={() => {
+                if (confirm('Delete this draft?')) void run('delete', '', 'DELETE');
+              }}
               disabled={actionLoading !== null}
               className="border border-red-200 text-red-600 text-sm px-4 py-2 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors"
             >
-              {actionLoading === 'terminated' ? 'Terminating…' : 'Terminate'}
+              Delete
             </button>
           )}
         </div>
       </div>
+
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       <div className="grid grid-cols-3 gap-6">
         {/* Left: details */}
@@ -336,17 +372,18 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
             <h2 className="text-sm font-semibold text-gray-900 mb-4">Contract Details</h2>
             <div className="grid grid-cols-2 gap-x-8 gap-y-4 text-sm">
               {[
-                { label: 'Party Name', value: d.partyName ?? '—' },
-                { label: 'Party Email', value: d.partyEmail ?? '—' },
+                { label: 'Your Company', value: d.partyA },
+                { label: 'Other Party', value: d.partyB },
+                { label: 'Other Party Email', value: d.partyBEmail ?? '-' },
                 {
                   label: 'Type',
-                  value: d.type ? d.type.charAt(0).toUpperCase() + d.type.slice(1) : '—',
+                  value: typeLabel(d.type),
                 },
-                { label: 'Value', value: fmtMoney(d.value) },
+                { label: 'Value', value: fmtMoney(d.value, d.currency) },
                 { label: 'Start Date', value: fmtDate(d.startDate) },
                 { label: 'End Date', value: fmtDate(d.endDate) },
                 { label: 'Auto-Renew', value: d.autoRenew ? 'Yes' : 'No' },
-                { label: 'Signed Date', value: fmtDate(d.signedDate) },
+                { label: 'Signed Date', value: fmtDate(d.signedAt) },
               ].map(({ label, value }) => (
                 <div key={label}>
                   <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
@@ -355,12 +392,12 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
                   <p className="text-gray-800">{value}</p>
                 </div>
               ))}
-              {d.notes && (
+              {d.content && (
                 <div className="col-span-2">
                   <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
                     Notes
                   </p>
-                  <p className="text-gray-600">{d.notes}</p>
+                  <p className="text-gray-600">{d.content}</p>
                 </div>
               )}
             </div>
@@ -377,7 +414,7 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
             {d.endDate ? (
               <div className="text-center">
                 <p className={`text-4xl font-bold ${expiryColor}`}>
-                  {days == null ? '—' : days < 0 ? 'Expired' : `${days}`}
+                  {days == null ? '-' : days < 0 ? 'Expired' : `${days}`}
                 </p>
                 {days != null && days >= 0 && (
                   <p className="text-xs text-gray-400 mt-1">days remaining</p>
@@ -392,14 +429,44 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
             )}
           </div>
 
-          {/* AI Insights placeholder */}
           <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-5">
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-              AI Insights
+              Signatures
             </p>
-            <p className="text-xs text-gray-400 text-center py-4">
-              AI analysis not configured for this contract.
+            {(
+              [
+                ['a', d.partyA, d.signatureA],
+                ['b', d.partyB, d.signatureB],
+              ] as const
+            ).map(([party, company, signature]) => (
+              <div key={party} className="flex items-center justify-between py-1.5 text-sm">
+                <div>
+                  <p className="text-xs text-gray-400">{company}</p>
+                  <p className="text-gray-800">{signature ?? 'Not signed'}</p>
+                </div>
+                {!signature && canSign && (
+                  <button
+                    onClick={() => sign(party)}
+                    disabled={actionLoading !== null}
+                    className="text-xs text-gray-600 hover:text-gray-900 underline disabled:opacity-50"
+                  >
+                    Record signature
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-5">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
+              History
             </p>
+            {events.map((ev) => (
+              <div key={ev.id} className="py-1.5">
+                <p className="text-sm text-gray-800">{ev.description}</p>
+                <p className="text-xs text-gray-400">{fmtDate(ev.createdAt)}</p>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -417,17 +484,4 @@ export function ContractDetailPageClient({ contract }: { contract: ContractDetai
       )}
     </div>
   );
-}
-
-// Legacy export for backward compat
-export function ContractDetailClient({
-  contract,
-  events,
-  tenantId,
-}: {
-  contract: unknown;
-  events: unknown[];
-  tenantId: string;
-}) {
-  return null;
 }

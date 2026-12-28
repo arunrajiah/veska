@@ -8,7 +8,7 @@ export const webhooksRouter = new Hono<{ Variables: TenantContext }>();
 
 // ── URL safety validation (SSRF protection) ────────────────────
 
-function isSafeWebhookUrl(rawUrl: string): boolean {
+export function isSafeWebhookUrl(rawUrl: string): boolean {
   let parsed: URL;
   try { parsed = new URL(rawUrl); } catch { return false; }
   if (parsed.protocol !== 'https:') return false;
@@ -45,7 +45,7 @@ webhooksRouter.get('/endpoints', async (c) => {
 // POST /endpoints — create endpoint with auto-generated secret
 webhooksRouter.post('/endpoints', async (c) => {
   const { tenantId } = c.get('tenantCtx');
-  const body = await c.req.json<{ url: string; description?: string; events?: string[] }>();
+  const body = await c.req.json<{ url: string; description?: string; events?: string[]; enabled?: boolean }>();
 
   if (!body.url) return c.json({ error: 'url is required' }, 400);
 
@@ -60,8 +60,8 @@ webhooksRouter.post('/endpoints', async (c) => {
   const events: string[] = body.events ?? [];
 
   const result = await sharedDb.execute(sql`
-    INSERT INTO "webhookEndpoints" ("tenantId", "url", "description", "events", "secret")
-    VALUES (${tenantId}, ${body.url}, ${body.description ?? null}, ${events}, ${secret})
+    INSERT INTO "webhookEndpoints" ("tenantId", "url", "description", "events", "secret", "enabled")
+    VALUES (${tenantId}, ${body.url}, ${body.description ?? null}, ${sql.param(events)}::text[], ${secret}, ${body.enabled ?? true})
     RETURNING *
   `);
 
@@ -106,7 +106,7 @@ webhooksRouter.patch('/endpoints/:id', async (c) => {
     SET
       "url"         = COALESCE(${body.url ?? null}, "url"),
       "description" = COALESCE(${body.description ?? null}, "description"),
-      "events"      = COALESCE(${body.events ?? null}, "events"),
+      "events"      = COALESCE(${sql.param(body.events ?? null)}::text[], "events"),
       "enabled"     = COALESCE(${body.enabled ?? null}, "enabled"),
       "updatedAt"   = now()
     WHERE "id" = ${id}::uuid
@@ -202,7 +202,7 @@ webhooksRouter.post('/test/:endpointId', async (c) => {
   // Insert delivery record (pending)
   const deliveryResult = await sharedDb.execute(sql`
     INSERT INTO "webhookDeliveries" ("endpointId", "event", "payload", "status")
-    VALUES (${endpointId}::uuid, 'test', ${payload}::jsonb, 'pending')
+    VALUES (${endpointId}::uuid, 'test', ${body}::jsonb, 'pending')
     RETURNING "id"
   `);
   const deliveryId = (deliveryResult.rows[0] as Record<string, unknown>)['id'] as string;
@@ -215,6 +215,9 @@ webhooksRouter.post('/test/:endpointId', async (c) => {
         'X-Veska-Signature': `sha256=${sig}`,
       },
       body,
+      // A redirect could lead to a private address that the check above refused.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
     });
 
     statusCode = response.status;

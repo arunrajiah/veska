@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
+import { load, loadPeople } from '../../../service-desk/_load';
 import { TicketDetailClient } from './_components.js';
 
 export interface TicketDetail {
@@ -20,21 +20,17 @@ export interface TicketDetail {
     category?: string;
     contactName?: string;
     contactEmail?: string;
-    assignedTo?: string;
+    assignee_id?: string;
     resolution?: string;
   };
 }
 
 export default async function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-  let ticket: TicketDetail | null = null;
-  try {
-    ticket = await apiFetch<TicketDetail>(`/api/v1/support/tickets/${id}`, tenantId);
-  } catch {
-    ticket = null;
-  }
+  const [{ data: ticket, error, status }, people] = await Promise.all([
+    load<TicketDetail>(`/support/tickets/${encodeURIComponent(id)}`),
+    loadPeople(),
+  ]);
 
   if (!ticket) {
     return (
@@ -45,10 +41,10 @@ export default async function TicketDetailPage({ params }: { params: Promise<{ i
         >
           ← Tickets
         </Link>
-        <p className="text-gray-500 text-sm mt-4">Ticket not found.</p>
+        <p className="text-gray-500 text-sm mt-4">{status === 404 ? 'Ticket not found.' : error}</p>
       </div>
     );
   }
 
-  return <TicketDetailClient ticket={ticket} />;
+  return <TicketDetailClient ticket={ticket} people={people} />;
 }

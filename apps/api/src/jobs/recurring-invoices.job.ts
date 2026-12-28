@@ -1,4 +1,5 @@
 import { processAllDue } from '../services/recurring-invoice.service.js';
+import { runDueRecurringInvoices } from '../routes/recurring-invoices.js';
 import type { Database } from '@veska/core';
 
 export function startRecurringInvoiceJob(db: Database): void {
@@ -12,6 +13,14 @@ export function startRecurringInvoiceJob(db: Database): void {
       }
     } catch (err) {
       console.error('[recurring-invoices] Error:', err);
+    }
+    try {
+      const { invoicesCreated } = await runDueRecurringInvoices(db);
+      if (invoicesCreated > 0) {
+        console.log(`[recurring-invoices] Created ${invoicesCreated} invoices from templates`);
+      }
+    } catch (err) {
+      console.error('[recurring-invoices] Template error:', err);
     }
   };
 

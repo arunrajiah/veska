@@ -5,22 +5,14 @@ import { useState, useTransition, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, X, AlertTriangle } from 'lucide-react';
 import { useRealtimeEvents } from '@/hooks/useRealtimeEvents.js';
+import { callApi, messageOf, nameFor, type Person } from '../../service-desk/_api';
 import type { Ticket } from './page.js';
 import { useTranslations } from 'next-intl';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
 
 const STATUS_COLORS: Record<string, string> = {
   open: 'bg-blue-100 text-blue-700',
   in_progress: 'bg-yellow-100 text-yellow-700',
+  waiting_customer: 'bg-violet-100 text-violet-700',
   resolved: 'bg-green-100 text-green-700',
   closed: 'bg-gray-100 text-gray-500',
 };
@@ -29,6 +21,7 @@ const PRIORITY_COLORS: Record<string, string> = {
   low: 'bg-gray-100 text-gray-500',
   medium: 'bg-blue-100 text-blue-600',
   high: 'bg-orange-100 text-orange-700',
+  urgent: 'bg-red-100 text-red-700',
   critical: 'bg-red-100 text-red-700',
 };
 
@@ -60,19 +53,13 @@ function NewTicketSlideOver({ open, onClose }: { open: boolean; onClose: () => v
       contactEmail: (fd.get('contactEmail') as string) || undefined,
       priority: fd.get('priority') as string,
       category: (fd.get('category') as string) || undefined,
-      status: 'open',
     };
     try {
-      const res = await fetch(`/api/veska/support/tickets`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await callApi('/support/tickets', 'POST', body);
       onClose();
       startTransition(() => router.refresh());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create ticket');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -135,7 +122,7 @@ function NewTicketSlideOver({ open, onClose }: { open: boolean; onClose: () => v
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High</option>
-                <option value="critical">Critical</option>
+                <option value="urgent">Urgent</option>
               </select>
             </div>
             <div>
@@ -176,7 +163,15 @@ function NewTicketSlideOver({ open, onClose }: { open: boolean; onClose: () => v
 }
 
 // ─── Main Client ──────────────────────────────────────────────────────────────
-export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }) {
+export function TicketsClient({
+  tickets: initialTickets,
+  people,
+  loadError,
+}: {
+  tickets: Ticket[];
+  people: Person[];
+  loadError: string | null;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
@@ -213,7 +208,7 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
     return new Date(upd).toDateString() === new Date().toDateString();
   }).length;
 
-  const STATUS_TABS = ['all', 'open', 'in_progress', 'resolved', 'closed'] as const;
+  const STATUS_TABS = ['all', 'open', 'in_progress', 'waiting_customer', 'resolved', 'closed'] as const;
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -236,13 +231,19 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
         </button>
       </div>
 
+      {loadError && (
+        <p role="alert" className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Could not load tickets: {loadError}
+        </p>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
         {[
           { label: t('tickets'), value: total, color: 'text-gray-900' },
           { label: t('status.open'), value: openCount, color: 'text-blue-600' },
           { label: t('status.in_progress'), value: inProgressCount, color: 'text-yellow-600' },
-          { label: t('status.resolved'), value: resolvedToday, color: 'text-green-600' },
+          { label: `${t('status.resolved')} (today)`, value: resolvedToday, color: 'text-green-600' },
         ].map((s) => (
           <div
             key={s.label}
@@ -281,12 +282,13 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
           <option value="low">Low</option>
           <option value="medium">Medium</option>
           <option value="high">High</option>
+          <option value="urgent">Urgent</option>
           <option value="critical">Critical</option>
         </select>
       </div>
 
       {/* Table */}
-      {filtered.length === 0 ? (
+      {loadError ? null : filtered.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-16 text-center shadow-sm">
           <p className="text-gray-400 text-sm">No tickets found.</p>
         </div>
@@ -317,7 +319,7 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
                   Created
                 </th>
                 <th scope="col" className="text-left px-4 py-3 text-xs font-medium text-gray-500">
-                  SLA
+                  Age
                 </th>
               </tr>
             </thead>
@@ -345,14 +347,14 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
                     </td>
                     <td className="px-4 py-3 max-w-xs">
                       <span className="font-medium text-gray-900 truncate block">
-                        {d.subject ?? '—'}
+                        {d.subject ?? '-'}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">
                       <div>{d.contactName ?? ''}</div>
                       <div className="text-gray-400">{d.contactEmail ?? ''}</div>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{d.assignedTo ?? '—'}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">{nameFor(people, d.assignee_id) ?? '-'}</td>
                     <td className="px-4 py-3">
                       <span
                         aria-label={`Priority: ${d.priority ?? 'medium'}`}
@@ -374,10 +376,10 @@ export function TicketsClient({ tickets: initialTickets }: { tickets: Ticket[] }
                     <td className="px-4 py-3">
                       {overdue ? (
                         <span className="inline-flex items-center gap-1 text-xs text-red-600 font-medium">
-                          <AlertTriangle size={11} /> Overdue
+                          <AlertTriangle size={11} /> Over 48h
                         </span>
                       ) : (
-                        <span className="text-xs text-gray-300">OK</span>
+                        <span className="text-xs text-gray-300">-</span>
                       )}
                     </td>
                   </tr>

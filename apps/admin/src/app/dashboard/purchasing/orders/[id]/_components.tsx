@@ -4,90 +4,23 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-interface LineItem {
-  description: string;
-  quantity: number;
-  unitPrice: number;
-  total: number;
-}
-
-interface GRN {
-  id: string;
-  data: {
-    grnNumber?: string;
-    status?: string;
-    receivedDate?: string;
-    items?: Array<{ description: string; orderedQty: number; receivedQty: number }>;
-  };
-}
-
-export interface PurchaseOrder {
-  id: string;
-  data: {
-    poNumber?: string;
-    vendorId?: string;
-    vendorName?: string;
-    status?: string;
-    items?: LineItem[];
-    subtotal?: number;
-    tax?: number;
-    total?: number;
-    orderDate?: string;
-    expectedDate?: string;
-    notes?: string;
-  };
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-600',
-  sent: 'bg-blue-100 text-blue-700',
-  acknowledged: 'bg-indigo-100 text-indigo-700',
-  partial: 'bg-orange-100 text-orange-700',
-  received: 'bg-green-100 text-green-700',
-  cancelled: 'bg-red-100 text-red-600',
-};
-
-const GRN_STATUS_COLORS: Record<string, string> = {
-  pending: 'bg-yellow-100 text-yellow-700',
-  partial: 'bg-orange-100 text-orange-700',
-  complete: 'bg-green-100 text-green-700',
-};
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function fmtMoney(n?: number) {
-  if (n == null) return '$0.00';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function reqHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
+import { PO_STATUS_COLORS, fmtDate, label, money, send } from '../../../inventory/_shared.js';
+import type { PurchaseOrder } from '../_components.js';
+import type { GRN } from '../../grn/_components.js';
 
 export function OrderDetailClient({
   order,
-  grns: initialGRNs,
+  grns,
+  currency,
 }: {
   order: PurchaseOrder;
   grns: GRN[];
+  currency: string;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [grns] = useState(initialGRNs);
+  const [error, setError] = useState('');
 
   const d = order.data;
   const status = d.status ?? 'draft';
@@ -95,46 +28,38 @@ export function OrderDetailClient({
 
   async function patchStatus(newStatus: string) {
     setActionLoading(newStatus);
+    setError('');
     try {
-      await fetch(`/api/veska/purchasing/orders/${order.id}`, {
-        method: 'PATCH',
-        headers: reqHeaders(),
-        body: JSON.stringify({ data: { status: newStatus } }),
-      });
+      await send('PATCH', `/purchasing/orders/${order.id}`, { status: newStatus });
       startTransition(() => router.refresh());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update the order');
     } finally {
       setActionLoading(null);
     }
   }
 
-  async function createGRN() {
-    setActionLoading('grn');
-    try {
-      const res = await fetch(`/api/veska/grn`, {
-        method: 'POST',
-        headers: reqHeaders(),
-        body: JSON.stringify({
-          data: {
-            poId: order.id,
-            poNumber: d.poNumber ?? order.id.slice(0, 8).toUpperCase(),
-            vendorName: d.vendorName ?? '',
-            status: 'pending',
-            receivedDate: new Date().toISOString().slice(0, 10),
-            items: items.map((item) => ({
-              description: item.description,
-              orderedQty: item.quantity,
-              receivedQty: 0,
-            })),
-          },
-        }),
-      });
-      if (res.ok) {
-        router.push('/dashboard/purchasing/grn');
-      }
-    } finally {
-      setActionLoading(null);
-    }
-  }
+  // The steps the API allows from each status. Goods arrive through a goods receipt, which
+  // also updates stock; an order without line items has nothing to receive, so it is closed by hand.
+  const receivable = ['approved', 'ordered', 'partial_received'].includes(status);
+  const steps: Array<{ to: string; text: string; busy: string }> = [
+    ...(status === 'draft'
+      ? [{ to: 'pending_approval', text: 'Submit for Approval', busy: 'Submitting…' }]
+      : []),
+    ...(status === 'pending_approval'
+      ? [
+          { to: 'approved', text: 'Approve', busy: 'Approving…' },
+          { to: 'draft', text: 'Back to Draft', busy: 'Updating…' },
+        ]
+      : []),
+    ...(status === 'approved'
+      ? [{ to: 'ordered', text: 'Mark as Ordered', busy: 'Updating…' }]
+      : []),
+    ...(status === 'ordered' && items.length === 0
+      ? [{ to: 'received', text: 'Mark as Received', busy: 'Updating…' }]
+      : []),
+  ];
+  const canCancel = ['draft', 'pending_approval', 'approved', 'partial_received'].includes(status);
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -150,38 +75,42 @@ export function OrderDetailClient({
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-semibold text-gray-900 font-mono">
-              {d.poNumber ?? order.id.slice(0, 8).toUpperCase()}
+              {d.number ?? order.id.slice(0, 8).toUpperCase()}
             </h1>
             <span
-              className={`text-xs px-2.5 py-1 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
+              className={`text-xs px-2.5 py-1 rounded-full font-medium capitalize ${PO_STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
             >
-              {status}
+              {label(status)}
             </span>
           </div>
-          {d.vendorName && <p className="text-sm text-gray-500 mt-1">{d.vendorName}</p>}
+          {d.vendor_name && <p className="text-sm text-gray-500 mt-1">{d.vendor_name}</p>}
         </div>
 
         {/* Action bar */}
         <div className="flex items-center gap-2">
-          {status === 'draft' && (
+          {steps.map((step) => (
             <button
-              onClick={() => void patchStatus('sent')}
+              key={step.to}
+              onClick={() => void patchStatus(step.to)}
               disabled={actionLoading !== null}
-              className="bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              className={
+                step.to === 'draft'
+                  ? 'border border-gray-200 text-gray-700 text-sm px-4 py-2 rounded-lg hover:bg-gray-50 disabled:opacity-50 transition-colors'
+                  : 'bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors'
+              }
             >
-              {actionLoading === 'sent' ? 'Sending…' : 'Send PO'}
+              {actionLoading === step.to ? step.busy : step.text}
             </button>
-          )}
-          {['sent', 'acknowledged', 'partial'].includes(status) && (
-            <button
-              onClick={() => void createGRN()}
-              disabled={actionLoading !== null}
-              className="bg-green-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-green-700 disabled:opacity-50 transition-colors"
+          ))}
+          {receivable && items.length > 0 && (
+            <Link
+              href={`/dashboard/purchasing/grn?new=true&poId=${order.id}`}
+              className="bg-green-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-green-700 transition-colors"
             >
-              {actionLoading === 'grn' ? 'Creating…' : 'Receive Goods'}
-            </button>
+              Receive Goods
+            </Link>
           )}
-          {!['received', 'cancelled'].includes(status) && (
+          {canCancel && (
             <button
               onClick={() => void patchStatus('cancelled')}
               disabled={actionLoading !== null}
@@ -193,6 +122,8 @@ export function OrderDetailClient({
         </div>
       </div>
 
+      {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+
       <div className="grid grid-cols-3 gap-6">
         {/* Left: PO body */}
         <div className="col-span-2 space-y-6">
@@ -202,19 +133,19 @@ export function OrderDetailClient({
                 <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
                   Vendor
                 </p>
-                <p className="text-gray-800">{d.vendorName ?? '—'}</p>
+                <p className="text-gray-800">{d.vendor_name ?? '-'}</p>
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
                   Order Date
                 </p>
-                <p className="text-gray-800">{fmtDate(d.orderDate)}</p>
+                <p className="text-gray-800">{fmtDate(d.order_date)}</p>
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
                   Expected Date
                 </p>
-                <p className="text-gray-800">{fmtDate(d.expectedDate)}</p>
+                <p className="text-gray-800">{fmtDate(d.expected_date)}</p>
               </div>
               {d.notes && (
                 <div className="col-span-2">
@@ -255,44 +186,24 @@ export function OrderDetailClient({
                           <td className="px-4 py-2.5 text-gray-700">{item.description}</td>
                           <td className="px-4 py-2.5 text-gray-600 text-right">{item.quantity}</td>
                           <td className="px-4 py-2.5 text-gray-600 text-right">
-                            {fmtMoney(item.unitPrice)}
+                            {money(item.unit_price, currency)}
                           </td>
                           <td className="px-4 py-2.5 text-gray-800 text-right font-medium">
-                            {fmtMoney(item.total ?? item.quantity * item.unitPrice)}
+                            {money(item.quantity * item.unit_price, currency)}
                           </td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot>
-                      {d.subtotal != null && (
-                        <tr className="border-t border-gray-100">
-                          <td colSpan={3} className="px-4 py-2 text-xs text-gray-500 text-right">
-                            Subtotal
-                          </td>
-                          <td className="px-4 py-2 text-sm text-gray-700 text-right">
-                            {fmtMoney(d.subtotal)}
-                          </td>
-                        </tr>
-                      )}
-                      {d.tax != null && d.tax > 0 && (
-                        <tr className="border-t border-gray-100">
-                          <td colSpan={3} className="px-4 py-2 text-xs text-gray-500 text-right">
-                            Tax
-                          </td>
-                          <td className="px-4 py-2 text-sm text-gray-700 text-right">
-                            {fmtMoney(d.tax)}
-                          </td>
-                        </tr>
-                      )}
                       <tr className="border-t border-gray-200 bg-gray-50">
                         <td
                           colSpan={3}
                           className="px-4 py-2.5 text-sm font-semibold text-gray-700 text-right"
                         >
-                          Grand Total
+                          Total
                         </td>
                         <td className="px-4 py-2.5 text-sm font-bold text-gray-900 text-right">
-                          {fmtMoney(d.total)}
+                          {money(d.total, currency)}
                         </td>
                       </tr>
                     </tfoot>
@@ -314,7 +225,6 @@ export function OrderDetailClient({
             ) : (
               <div className="space-y-2">
                 {grns.map((grn) => {
-                  const gs = grn.data.status ?? 'pending';
                   return (
                     <div
                       key={grn.id}
@@ -322,14 +232,16 @@ export function OrderDetailClient({
                     >
                       <div>
                         <p className="text-xs font-mono text-gray-700">
-                          {grn.data.grnNumber ?? grn.id.slice(0, 8).toUpperCase()}
+                          {grn.data.number ?? grn.id.slice(0, 8).toUpperCase()}
                         </p>
-                        <p className="text-xs text-gray-400">{fmtDate(grn.data.receivedDate)}</p>
+                        <p className="text-xs text-gray-400">{fmtDate(grn.data.received_date)}</p>
                       </div>
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${GRN_STATUS_COLORS[gs] ?? 'bg-gray-100 text-gray-600'}`}
-                      >
-                        {gs}
+                      <span className="text-xs text-gray-500">
+                        {(grn.data.items ?? []).reduce(
+                          (s, i) => s + Number(i.received_qty ?? 0),
+                          0,
+                        )}{' '}
+                        received
                       </span>
                     </div>
                   );
@@ -351,21 +263,21 @@ export function OrderDetailClient({
             </p>
             <ol className="relative border-l border-gray-200 space-y-4 ml-2">
               {[
-                { label: 'Order created', date: d.orderDate, active: true },
+                { label: 'Order created', date: order.createdAt.slice(0, 10), active: true },
                 {
-                  label: 'PO sent',
+                  label: 'Approved',
                   date: undefined,
-                  active: ['sent', 'acknowledged', 'partial', 'received'].includes(status),
+                  active: ['approved', 'ordered', 'partial_received', 'received'].includes(status),
                 },
                 {
-                  label: 'Acknowledged',
+                  label: 'Ordered from vendor',
                   date: undefined,
-                  active: ['acknowledged', 'partial', 'received'].includes(status),
+                  active: ['ordered', 'partial_received', 'received'].includes(status),
                 },
                 {
-                  label: 'Goods received',
-                  date: undefined,
-                  active: ['partial', 'received'].includes(status),
+                  label: status === 'partial_received' ? 'Goods partly received' : 'Goods received',
+                  date: grns[0]?.data.received_date,
+                  active: ['partial_received', 'received'].includes(status),
                 },
               ].map((ev, i) => (
                 <li key={i} className="ml-4">
@@ -386,59 +298,6 @@ export function OrderDetailClient({
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-// Legacy export for backward compat
-export default function StatusButtons({
-  orderId,
-  currentStatus,
-  tenantId,
-  poNumber,
-}: {
-  orderId: string;
-  currentStatus: string;
-  tenantId: string;
-  poNumber: string;
-}) {
-  const router = useRouter();
-  const [loading, setLoading] = useState<string | null>(null);
-
-  async function updateStatus(status: string) {
-    setLoading(status);
-    try {
-      await fetch(`/api/veska/purchasing/orders/${orderId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'X-Veska-Tenant-Id': tenantId },
-        body: JSON.stringify({ data: { status } }),
-      });
-      router.refresh();
-    } finally {
-      setLoading(null);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-2">
-      {currentStatus === 'draft' && (
-        <button
-          onClick={() => void updateStatus('sent')}
-          disabled={loading !== null}
-          className="bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
-        >
-          {loading === 'sent' ? 'Updating…' : 'Mark as Sent'}
-        </button>
-      )}
-      {!['received', 'cancelled'].includes(currentStatus) && (
-        <button
-          onClick={() => void updateStatus('cancelled')}
-          disabled={loading !== null}
-          className="border border-red-200 text-red-600 text-sm px-4 py-2 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors"
-        >
-          {loading === 'cancelled' ? 'Updating…' : 'Cancel'}
-        </button>
-      )}
     </div>
   );
 }

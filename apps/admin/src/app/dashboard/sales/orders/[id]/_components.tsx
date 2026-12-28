@@ -3,23 +3,12 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
+import { SO_STATUSES, send } from '../../../inventory/_shared.js';
 
 interface StatusDropdownProps {
   orderId: string;
   currentStatus: string;
 }
-
-const STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const;
 
 export function StatusDropdown({ orderId, currentStatus }: StatusDropdownProps) {
   const router = useRouter();
@@ -32,12 +21,7 @@ export function StatusDropdown({ orderId, currentStatus }: StatusDropdownProps) 
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/veska/sales/orders/${orderId}`, {
-        method: 'PATCH',
-        headers: fmtHeaders(),
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await send('PATCH', `/sales/orders/${orderId}`, { status: newStatus });
       setStatus(newStatus);
       router.refresh();
     } catch (err) {
@@ -56,7 +40,7 @@ export function StatusDropdown({ orderId, currentStatus }: StatusDropdownProps) 
         disabled={loading}
         className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 disabled:opacity-50 capitalize"
       >
-        {STATUSES.map((s) => (
+        {SO_STATUSES.map((s) => (
           <option key={s} value={s} className="capitalize">
             {s.charAt(0).toUpperCase() + s.slice(1)}
           </option>

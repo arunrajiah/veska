@@ -2,19 +2,18 @@
 
 import { useState } from 'react';
 import { X, Plus } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
+/** The events the server sends to channels. */
 const EVENTS = [
-  { key: 'invoice.created', label: 'Invoice created' },
-  { key: 'invoice.paid', label: 'Invoice paid' },
-  { key: 'po.approved', label: 'PO approved' },
-  { key: 'po.received', label: 'PO received (GRN posted)' },
-  { key: 'expense.approved', label: 'Expense approved' },
-  { key: 'payroll.completed', label: 'Payroll run completed' },
-  { key: 'so.won', label: 'Deal won → Sales Order created' },
-  { key: 'grn.posted', label: 'GRN posted' },
-  { key: 'user.invited', label: 'User invited' },
+  { key: 'workflow.approval', label: 'Workflow is waiting for approval' },
+  { key: 'workflow.notification', label: 'Workflow sends a notification' },
+  { key: 'crm.hot_lead', label: 'Lead becomes hot' },
   { key: 'crm.missed_call', label: 'Missed call' },
   { key: 'crm.chat_waiting', label: 'Website visitor wants a person' },
+  { key: 'crm.daily_digest', label: 'Daily pipeline digest' },
+  { key: '*', label: 'All events' },
 ];
 
 type Channel = {
@@ -33,17 +32,16 @@ type Route = {
 interface RoutingTableProps {
   routes: Route[];
   channels: Channel[];
-  tenantId: string;
 }
 
 export default function RoutingTable({
   routes: initialRoutes,
   channels,
-  tenantId,
 }: RoutingTableProps) {
   const [routes, setRoutes] = useState<Route[]>(initialRoutes);
   const [selectedChannel, setSelectedChannel] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
   function getRoutesForEvent(eventKey: string): Route[] {
     return routes.filter((r) => r.event === eventKey);
@@ -57,6 +55,7 @@ export default function RoutingTable({
     const channelId = selectedChannel[eventKey];
     if (!channelId) return;
 
+    setError('');
     const optimisticId = `optimistic-${Date.now()}`;
     const optimistic: Route = { id: optimisticId, event: eventKey, channelId };
 
@@ -65,20 +64,13 @@ export default function RoutingTable({
     setLoading(optimisticId);
 
     try {
-      const res = await fetch(
-        '/api/veska/notification-channels/routes',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tenantId, event: eventKey, channelId }),
-        },
-      );
-
-      if (!res.ok) throw new Error('Failed to add route');
-      const created: Route = await res.json();
-
+      const created = await apiFetch<Route>('/notification-channels/routes', {
+        method: 'POST',
+        body: JSON.stringify({ event: eventKey, channelId }),
+      });
       setRoutes((prev) => prev.map((r) => (r.id === optimisticId ? created : r)));
-    } catch {
+    } catch (err) {
+      setError(errorText(err));
       setRoutes((prev) => prev.filter((r) => r.id !== optimisticId));
     } finally {
       setLoading(null);
@@ -86,22 +78,12 @@ export default function RoutingTable({
   }
 
   async function removeRoute(routeId: string) {
-    setRoutes((prev) => prev.filter((r) => r.id !== routeId));
-
+    setError('');
     try {
-      const res = await fetch(
-        `/api/veska/notification-channels/routes/${routeId}`,
-        {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tenantId }),
-        },
-      );
-
-      if (!res.ok) throw new Error('Failed to remove route');
-    } catch {
-      // Re-fetch routes on error — for now just log
-      console.error('Failed to remove route', routeId);
+      await apiFetch(`/notification-channels/routes/${routeId}`, { method: 'DELETE' });
+      setRoutes((prev) => prev.filter((r) => r.id !== routeId));
+    } catch (err) {
+      setError(errorText(err));
     }
   }
 
@@ -109,6 +91,7 @@ export default function RoutingTable({
 
   return (
     <div className="overflow-x-auto rounded-xl border border-gray-200">
+      {error && <p className="px-4 py-3 text-sm text-red-700 bg-red-50">{error}</p>}
       <table className="min-w-full divide-y divide-gray-100">
         <thead className="bg-gray-50">
           <tr>
@@ -167,7 +150,9 @@ export default function RoutingTable({
                 </td>
                 <td className="px-4 py-3">
                   {availableChannels.length === 0 ? (
-                    <span className="text-xs text-gray-400">All channels routed</span>
+                    <span className="text-xs text-gray-400">
+                      {activeChannels.length === 0 ? 'No enabled channels' : 'All channels routed'}
+                    </span>
                   ) : (
                     <div className="flex items-center gap-2">
                       <select

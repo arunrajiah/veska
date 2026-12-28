@@ -1,4 +1,4 @@
-import NewRecurringForm from './_form.js';
+import NewRecurringForm from './_form';
 
 export default function NewRecurringPage() {
   return (

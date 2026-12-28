@@ -1,9 +1,8 @@
-import { serverFetch } from '@/lib/api.js';
+import { apiFetch } from '@/lib/api.js';
 import { Globe } from 'lucide-react';
+import { errorText } from '../_errors.js';
 import CurrencySettings from './_currency-settings.js';
 import RatesTable from './_rates-table.js';
-
-const TENANT_ID = 'demo';
 
 interface CurrencyOption {
   code: string;
@@ -12,7 +11,6 @@ interface CurrencyOption {
 }
 
 interface TenantSettings {
-  tenantId: string;
   baseCurrency: string;
   supportedCurrencies: string[];
 }
@@ -26,52 +24,32 @@ interface ExchangeRate {
   source: string;
 }
 
-async function fetchSettings(): Promise<TenantSettings> {
-  try {
-    const res = await serverFetch('/currencies/settings', {
-      cache: 'no-store',
-    });
-    if (!res.ok) throw new Error('Failed');
-    return res.json();
-  } catch {
-    return {
-      tenantId: TENANT_ID,
-      baseCurrency: 'USD',
-      supportedCurrencies: ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'SGD', 'AED'],
-    };
-  }
-}
-
-async function fetchRates(): Promise<ExchangeRate[]> {
-  try {
-    const res = await serverFetch('/currencies/rates', {
-      cache: 'no-store',
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.rates ?? [];
-  } catch {
-    return [];
-  }
-}
-
-async function fetchSupported(): Promise<CurrencyOption[]> {
-  try {
-    const res = await serverFetch('/currencies/supported', { cache: 'force-cache' });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.currencies ?? [];
-  } catch {
-    return [];
-  }
-}
-
 export default async function CurrencySettingsPage() {
-  const [settings, rates, supported] = await Promise.all([
-    fetchSettings(),
-    fetchRates(),
-    fetchSupported(),
-  ]);
+  let settings: TenantSettings;
+  let supported: CurrencyOption[];
+  let rates: ExchangeRate[];
+  try {
+    const [saved, options] = await Promise.all([
+      apiFetch<TenantSettings>('/api/v1/currencies/settings', ''),
+      apiFetch<{ currencies: CurrencyOption[] }>('/api/v1/currencies/supported', ''),
+    ]);
+    settings = saved;
+    supported = options.currencies;
+    const stored = await apiFetch<{ rates: ExchangeRate[] }>(
+      `/api/v1/currencies/rates?live=false&base=${settings.baseCurrency}`,
+      '',
+    );
+    rates = stored.rates;
+  } catch (err) {
+    return (
+      <div className="p-8 max-w-4xl">
+        <h1 className="text-xl font-semibold text-gray-900 mb-4">Currency Settings</h1>
+        <p className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+          {errorText(err, 'Could not load currency settings.')}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="p-8 max-w-4xl">
@@ -95,7 +73,6 @@ export default async function CurrencySettingsPage() {
         </h2>
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <CurrencySettings
-            tenantId={TENANT_ID}
             baseCurrency={settings.baseCurrency}
             supportedCurrencies={settings.supportedCurrencies}
             availableCurrencies={supported}
@@ -108,7 +85,7 @@ export default async function CurrencySettingsPage() {
         <h2 className="text-base font-medium text-gray-900 mb-4">Exchange Rates</h2>
         <div className="rounded-xl border border-gray-200 bg-white p-6">
           <RatesTable
-            tenantId={TENANT_ID}
+            key={settings.baseCurrency}
             baseCurrency={settings.baseCurrency}
             supportedCurrencies={settings.supportedCurrencies}
             initialRates={rates}

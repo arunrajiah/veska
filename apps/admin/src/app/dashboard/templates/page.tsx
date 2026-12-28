@@ -1,38 +1,18 @@
-import { serverFetch } from '@/lib/api.js';
-import { TemplatesClient } from './_components.js';
-
-
-interface DocumentTemplate {
-  id: string;
-  name: string;
-  type: string;
-  description?: string;
-  variables?: string[];
-  htmlBody?: string;
-  createdAt?: string;
-}
+import { serverFetch } from '@/lib/api';
+import { TemplatesClient } from './_components';
+import { errorOf, type DocumentTemplate } from './_shared';
 
 export default async function TemplatesPage() {
-  let templates: DocumentTemplate[] = [];
-
-  try {
-    const res = await serverFetch(`/api/v1/document-templates`, {
-      cache: 'no-store',
-      headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-    });
-    if (res.ok) {
-      const json = (await res.json()) as
-        | DocumentTemplate[]
-        | { results?: DocumentTemplate[]; data?: DocumentTemplate[] };
-      templates = Array.isArray(json)
-        ? json
-        : ((json as { results?: DocumentTemplate[] }).results ??
-          (json as { data?: DocumentTemplate[] }).data ??
-          []);
-    }
-  } catch {
-    // fall through
+  const res = await serverFetch('/document-templates').catch(() => null);
+  if (!res?.ok) {
+    return (
+      <TemplatesClient
+        templates={[]}
+        loadError={res ? await errorOf(res) : 'Templates could not be loaded.'}
+      />
+    );
   }
+  const { templates } = (await res.json()) as { templates: DocumentTemplate[] };
 
-  return <TemplatesClient templates={templates} />;
+  return <TemplatesClient templates={templates} loadError="" />;
 }

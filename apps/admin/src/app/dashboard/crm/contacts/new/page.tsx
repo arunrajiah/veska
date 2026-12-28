@@ -1,5 +1,5 @@
-import ContactForm from './contact-form.js';
+import { redirect } from 'next/navigation';
 
-export default function NewContactPage() {
-  return <ContactForm />;
+export default function Page() {
+  redirect('/dashboard/crm/contacts');
 }

@@ -2,15 +2,12 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sparkles, X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { X } from 'lucide-react';
+import { errorText } from '../../../settings/_errors';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
@@ -26,47 +23,6 @@ function ToastBubble({ toast }: { toast: Toast }) {
     >
       {toast.message}
     </div>
-  );
-}
-
-// ─── AI Enrich Button ─────────────────────────────────────────────────────────
-
-interface AIEnrichButtonProps {
-  entityId: string;
-  onToast: (msg: string, type: 'success' | 'error') => void;
-}
-
-export function AIEnrichButton({ entityId, onToast }: AIEnrichButtonProps) {
-  const [loading, setLoading] = useState(false);
-  const [, startTransition] = useTransition();
-  const router = useRouter();
-
-  const handleEnrich = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/veska/ai/enrich/${entityId}`, {
-        method: 'POST',
-        headers: apiHeaders(),
-      });
-      if (!res.ok) throw new Error('Failed');
-      onToast('AI enrichment queued', 'success');
-      startTransition(() => router.refresh());
-    } catch {
-      onToast('Enrichment failed', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <button
-      onClick={() => void handleEnrich()}
-      disabled={loading}
-      className="flex items-center gap-1.5 text-sm px-4 py-2 rounded-lg border border-indigo-200 text-indigo-600 hover:bg-indigo-50 transition-colors disabled:opacity-50"
-    >
-      <Sparkles size={14} className={loading ? 'animate-pulse' : ''} />
-      {loading ? 'Enriching…' : 'AI Enrich'}
-    </button>
   );
 }
 
@@ -88,7 +44,6 @@ export function EditContactSlideOver({ contactId, initial, onClose, onSaved }: E
   const [phone, setPhone] = useState(String(initial['phone'] ?? ''));
   const [company, setCompany] = useState(String(initial['company'] ?? initial['company_id'] ?? ''));
   const [title, setTitle] = useState(String(initial['title'] ?? ''));
-  const [address, setAddress] = useState(String(initial['address'] ?? ''));
   const [notes, setNotes] = useState(String(initial['notes'] ?? ''));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -109,14 +64,13 @@ export function EditContactSlideOver({ contactId, initial, onClose, onSaved }: E
           phone,
           company,
           title,
-          address,
           notes,
         }),
       });
-      if (!res.ok) throw new Error('Failed');
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       onSaved();
-    } catch {
-      setError('Failed to save. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to save. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -160,7 +114,6 @@ export function EditContactSlideOver({ contactId, initial, onClose, onSaved }: E
             { label: 'Phone', value: phone, setter: setPhone, type: 'tel' },
             { label: 'Company', value: company, setter: setCompany, type: 'text' },
             { label: 'Title', value: title, setter: setTitle, type: 'text' },
-            { label: 'Address', value: address, setter: setAddress, type: 'text' },
           ].map(({ label, value, setter, type }) => (
             <div key={label}>
               <label className="block text-xs font-medium text-gray-500 mb-1">{label}</label>
@@ -216,14 +169,12 @@ interface Deal {
 interface ContactDetailClientProps {
   contactId: string;
   data: Record<string, unknown>;
-  aiSummary: string | undefined;
   deals: Deal[];
 }
 
 export function ContactDetailClient({
   contactId,
   data: d,
-  aiSummary,
   deals,
 }: ContactDetailClientProps) {
   const router = useRouter();
@@ -247,7 +198,6 @@ export function ContactDetailClient({
     { label: 'Phone', value: String(d['phone'] ?? '') },
     { label: 'Company', value: String(d['company'] ?? d['company_id'] ?? '') },
     { label: 'Title', value: String(d['title'] ?? '') },
-    { label: 'Address', value: String(d['address'] ?? '') },
     { label: 'Notes', value: String(d['notes'] ?? '') },
   ];
 
@@ -277,7 +227,6 @@ export function ContactDetailClient({
           )}
         </div>
         <div className="flex gap-2">
-          <AIEnrichButton entityId={contactId} onToast={showToast} />
           <button
             onClick={() => setShowEdit(true)}
             className="text-sm px-4 py-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 transition-colors"
@@ -301,7 +250,7 @@ export function ContactDetailClient({
                 <div key={label} className="px-5 py-3 flex items-baseline gap-4">
                   <dt className="text-xs text-gray-500 w-24 shrink-0">{label}</dt>
                   <dd className="text-sm text-gray-900 whitespace-pre-wrap">
-                    {value || <span className="text-gray-300">—</span>}
+                    {value || <span className="text-gray-300">-</span>}
                   </dd>
                 </div>
               ))}
@@ -333,7 +282,7 @@ export function ContactDetailClient({
                             currency: 'USD',
                             maximumFractionDigits: 0,
                           }).format(Number(dd['value']))
-                        : '—';
+                        : '-';
                     return (
                       <div key={deal.id} className="flex items-center justify-between py-1.5">
                         <div>
@@ -355,22 +304,6 @@ export function ContactDetailClient({
             </div>
           </div>
 
-          {/* AI Insights */}
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-100 bg-gray-50 flex items-center gap-2">
-              <Sparkles size={13} className="text-indigo-500" />
-              <h2 className="text-xs font-medium uppercase tracking-widest text-gray-400">
-                AI Insights
-              </h2>
-            </div>
-            <div className="px-5 py-4">
-              {aiSummary ? (
-                <p className="text-sm text-gray-700 whitespace-pre-wrap">{aiSummary}</p>
-              ) : (
-                <p className="text-sm text-gray-400 italic">Run AI Enrich to generate insights</p>
-              )}
-            </div>
-          </div>
         </div>
       </div>
 

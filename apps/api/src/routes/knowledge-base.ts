@@ -401,6 +401,7 @@ knowledgeBaseRouter.put('/articles/:id', zValidator('json', ArticleUpdateSchema)
     if (body.excerpt !== undefined) parts.push(sql`excerpt = ${body.excerpt}`);
     if (body.categoryId !== undefined) parts.push(sql`"categoryId" = ${body.categoryId}`);
     if (body.status !== undefined) parts.push(sql`status = ${body.status}`);
+    if (body.status === 'published') parts.push(sql`"publishedAt" = COALESCE("publishedAt", now())`);
     if (body.tags !== undefined) parts.push(sql`tags = ${JSON.stringify(body.tags)}::jsonb`);
     if (body.authorId !== undefined) parts.push(sql`"authorId" = ${body.authorId}`);
 

@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf } from '../_shared';
 
 export default function ProjectForm() {
   const router = useRouter();
@@ -29,15 +29,11 @@ export default function ProjectForm() {
     if (fd.get('notes')) body['notes'] = fd.get('notes');
 
     try {
-      const res = await fetch(`/api/veska/projects`, {
+      const res = await apiRequest('/projects', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-        },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       const created = (await res.json()) as { id: string };
       router.push(`/dashboard/projects/${created.id}`);
       router.refresh();

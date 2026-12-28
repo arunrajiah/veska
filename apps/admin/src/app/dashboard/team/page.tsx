@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api.js';
+import { errorText } from '../settings/_errors.js';
 import Link from 'next/link';
 import { UserPlus } from 'lucide-react';
 
@@ -8,20 +9,11 @@ interface User {
   email: string;
   status: 'active' | 'invited' | 'deactivated';
   roles: { id: string; name: string }[];
-  lastLogin?: string;
+  lastLoginAt?: string | null;
 }
 
-async function getUsers(): Promise<User[]> {
-  try {
-    const data = await apiFetch<User[] | { users?: User[]; data?: User[] }>('/api/v1/users', '');
-    return Array.isArray(data) ? data : (data.users ?? data.data ?? []);
-  } catch {
-    return [];
-  }
-}
-
-function getInitials(name: string) {
-  return name
+function getInitials(name: string | null) {
+  return (name || '?')
     .split(' ')
     .map((n) => n[0])
     .join('')
@@ -45,7 +37,13 @@ function StatusBadge({ status }: { status: User['status'] }) {
 }
 
 export default async function TeamPage() {
-  const users = await getUsers();
+  let users: User[] = [];
+  let error = '';
+  try {
+    users = (await apiFetch<{ users: User[] }>('/api/v1/users', '')).users;
+  } catch (err) {
+    error = errorText(err, 'Could not load the team.');
+  }
 
   return (
     <div className="p-8">
@@ -64,7 +62,9 @@ export default async function TeamPage() {
         </Link>
       </div>
 
-      {users.length === 0 ? (
+      {error ? (
+        <p className="mb-6 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">{error}</p>
+      ) : users.length === 0 ? (
         <div className="text-center py-20 bg-white rounded-xl border border-gray-200">
           <p className="text-gray-500 mb-4">No users yet. Invite someone to get started.</p>
           <Link
@@ -130,7 +130,7 @@ export default async function TeamPage() {
                     </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-500">
-                    {user.lastLogin ? new Date(user.lastLogin).toLocaleDateString() : '—'}
+                    {user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : '-'}
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-3">

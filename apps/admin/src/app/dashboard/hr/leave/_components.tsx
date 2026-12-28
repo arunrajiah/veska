@@ -2,37 +2,15 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, X, Check, XCircle } from 'lucide-react';
+import Link from 'next/link';
+import { callApi, messageOf } from '../../service-desk/_api';
+import { Plus, Check, XCircle } from 'lucide-react';
 import { BulkActionBar } from '@/components/bulk-action-bar.js';
 import { useTranslations } from 'next-intl';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
-
 export interface LeaveRecord {
   id: string;
-  data: {
-    employeeId?: string;
-    employeeName?: string;
-    employee_name?: string;
-    type?: string;
-    leave_type?: string;
-    startDate?: string;
-    start_date?: string;
-    endDate?: string;
-    end_date?: string;
-    days?: number;
-    status?: string;
-    reason?: string;
-  };
+  data: Record<string, unknown> & { status?: string };
   createdAt: string;
 }
 
@@ -69,9 +47,7 @@ function LeaveTypeBadge({ type }: { type?: string }) {
   const colors: Record<string, string> = {
     annual: 'bg-blue-50 text-blue-700',
     sick: 'bg-orange-50 text-orange-700',
-    personal: 'bg-purple-50 text-purple-700',
-    maternity: 'bg-pink-50 text-pink-700',
-    paternity: 'bg-teal-50 text-teal-700',
+    parental: 'bg-pink-50 text-pink-700',
   };
   const t = type ?? 'annual';
   return (
@@ -83,154 +59,37 @@ function LeaveTypeBadge({ type }: { type?: string }) {
   );
 }
 
-function RequestLeaveSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setSaving(true);
-    setError('');
-    const fd = new FormData(e.currentTarget);
-    const startDate = fd.get('startDate') as string;
-    const endDate = fd.get('endDate') as string;
-    let days = 1;
-    if (startDate && endDate) {
-      const diff =
-        (new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24);
-      days = Math.max(1, Math.round(diff) + 1);
-    }
-    const body = {
-      employeeName: fd.get('employeeName') as string,
-      type: fd.get('type') as string,
-      startDate,
-      endDate,
-      days,
-      reason: (fd.get('reason') as string) || undefined,
-      status: 'pending',
-    };
-    try {
-      const res = await fetch(`/api/veska/hr/leave`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      onSaved();
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-black/30" onClick={onClose} />
-      <div className="relative bg-white w-full max-w-md h-full overflow-y-auto shadow-xl flex flex-col">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-          <h2 className="text-base font-semibold text-gray-900">Request Leave</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
-            <X size={18} />
-          </button>
-        </div>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Employee Name *</label>
-            <input
-              name="employeeName"
-              required
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Leave Type *</label>
-            <select
-              name="type"
-              required
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            >
-              <option value="annual">Annual</option>
-              <option value="sick">Sick</option>
-              <option value="personal">Personal</option>
-              <option value="maternity">Maternity</option>
-              <option value="paternity">Paternity</option>
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Start Date *</label>
-              <input
-                name="startDate"
-                type="date"
-                required
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">End Date *</label>
-              <input
-                name="endDate"
-                type="date"
-                required
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Reason</label>
-            <textarea
-              name="reason"
-              rows={3}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 resize-none"
-            />
-          </div>
-          {error && <p className="text-xs text-red-500">{error}</p>}
-          <div className="flex gap-3 pt-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="bg-gray-900 text-white text-sm px-5 py-2 rounded-lg hover:bg-gray-700 disabled:opacity-50 transition-colors"
-            >
-              {saving ? 'Submitting…' : 'Submit Request'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="border border-gray-200 text-gray-600 text-sm px-5 py-2 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
+/** Calendar days from the first to the last day, both included. */
+function leaveDays(d: Record<string, unknown>): number {
+  const start = Date.parse(getField(d, 'start_date', 'startDate').slice(0, 10));
+  const end = Date.parse(getField(d, 'end_date', 'endDate').slice(0, 10));
+  return Number.isNaN(end - start) ? 0 : Math.round((end - start) / 86400000) + 1;
 }
 
 function LeaveActionButtons({
   leaveId,
   status,
   onRefresh,
+  onError,
 }: {
   leaveId: string;
   status: string;
   onRefresh: () => void;
+  onError: (message: string) => void;
 }) {
   const [loading, setLoading] = useState<string | null>(null);
 
   async function doAction(action: 'approve' | 'reject') {
     setLoading(action);
     try {
-      await fetch(`/api/veska/hr/leave/${leaveId}/${action}`, {
-        method: 'PATCH',
-        headers: fmtHeaders(),
-        body: JSON.stringify({}),
+      await callApi(`/hr/leave/${leaveId}`, 'PATCH', {
+        status: action === 'approve' ? 'approved' : 'rejected',
       });
-      onRefresh();
+    } catch (err) {
+      onError(messageOf(err));
     } finally {
       setLoading(null);
+      onRefresh();
     }
   }
 
@@ -258,11 +117,16 @@ function LeaveActionButtons({
 
 type FilterTab = 'all' | 'pending' | 'approved' | 'rejected';
 
-export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
+export function LeaveClient({
+  records: initial,
+  error,
+}: {
+  records: LeaveRecord[];
+  error: string | null;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [filter, setFilter] = useState<FilterTab>('all');
-  const [showAdd, setShowAdd] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkLoading, setBulkLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -270,15 +134,7 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
 
   const pending = initial.filter((r) => (r.data.status ?? 'pending') === 'pending');
   const approved = initial.filter((r) => r.data.status === 'approved');
-  const totalDays = approved.reduce((sum, r) => sum + (r.data.days ?? 0), 0);
-
-  const thisMonth = approved.filter((r) => {
-    const d = r.createdAt;
-    if (!d) return false;
-    const dt = new Date(d);
-    const now = new Date();
-    return dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth();
-  }).length;
+  const totalDays = approved.reduce((sum, r) => sum + leaveDays(r.data), 0);
 
   const filtered = initial.filter((r) => {
     if (filter === 'all') return true;
@@ -316,29 +172,24 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
     if (selected.size === 0) return;
     setBulkLoading(true);
     try {
-      const res = await fetch(`/api/veska/hr/leave/bulk`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify({ ids: Array.from(selected), action }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const result = (await res.json()) as {
-        processed: number;
-        failed: { id: string; error: string }[];
-      };
+      const result = await callApi<{ processed: number; failed: { id: string; error: string }[] }>(
+        '/hr/leave/bulk',
+        'POST',
+        { ids: Array.from(selected), action },
+      );
       const failCount = result.failed.length;
       setToast({
         message:
           failCount > 0
-            ? `${result.processed} processed, ${failCount} failed`
-            : `${result.processed} request${result.processed !== 1 ? 's' : ''} ${action}d`,
+            ? `${result.processed} processed, ${failCount} not: ${result.failed[0]!.error}`
+            : `${result.processed} request${result.processed !== 1 ? 's' : ''} ${action === 'approve' ? 'approved' : 'rejected'}`,
         type: failCount > 0 ? 'error' : 'success',
       });
       setSelected(new Set());
       startTransition(() => router.refresh());
     } catch (err) {
       setToast({
-        message: err instanceof Error ? err.message : 'Bulk action failed',
+        message: messageOf(err),
         type: 'error',
       });
     } finally {
@@ -371,11 +222,11 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
       )}
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className={error ? 'hidden' : 'grid grid-cols-3 gap-4 mb-6'}>
         {[
           { label: t('leaveStatus.pending'), value: pending.length },
-          { label: t('leaveStatus.approved'), value: thisMonth },
-          { label: 'Total Days Taken', value: totalDays },
+          { label: t('leaveStatus.approved'), value: approved.length },
+          { label: 'Approved days', value: totalDays },
         ].map((s) => (
           <div key={s.label} className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
             <p className="text-xs text-gray-500 mb-1">{s.label}</p>
@@ -387,12 +238,12 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-xl font-semibold text-gray-900">{t('leaveRequests')}</h1>
-        <button
-          onClick={() => setShowAdd(true)}
+        <Link
+          href="/dashboard/hr/leave/new"
           className="flex items-center gap-1.5 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors"
         >
           <Plus size={15} /> {t('newLeaveRequest')}
-        </button>
+        </Link>
       </div>
 
       {/* Filter Tabs */}
@@ -412,8 +263,14 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
         ))}
       </div>
 
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
       {/* Table */}
-      {filtered.length === 0 ? (
+      {error ? null : filtered.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm px-8 py-16 text-center">
           <p className="text-gray-400 text-sm">No leave requests found.</p>
         </div>
@@ -444,11 +301,11 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
             <tbody>
               {filtered.map((record) => {
                 const d = record.data as Record<string, unknown>;
-                const empName = getField(d, 'employeeName', 'employee_name', 'employeeId') || '—';
-                const type = getField(d, 'type', 'leave_type') || 'annual';
-                const startDate = getField(d, 'startDate', 'start_date');
-                const endDate = getField(d, 'endDate', 'end_date');
-                const days = record.data.days ?? '—';
+                const empName = getField(d, 'employee_name', 'employeeName', 'employee_id') || '-';
+                const type = getField(d, 'leave_type', 'type') || 'annual';
+                const startDate = getField(d, 'start_date', 'startDate');
+                const endDate = getField(d, 'end_date', 'endDate');
+                const days = leaveDays(d) || '-';
                 const status = getField(d, 'status') || 'pending';
                 const isChecked = selected.has(record.id);
                 return (
@@ -470,15 +327,19 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
                         className="rounded border-gray-300 text-gray-900 focus:ring-gray-900"
                       />
                     </td>
-                    <td className="px-4 py-3 font-medium text-gray-900">{empName}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">
+                      <Link href={`/dashboard/hr/leave/${record.id}`} className="hover:underline">
+                        {empName}
+                      </Link>
+                    </td>
                     <td className="px-4 py-3">
                       <LeaveTypeBadge type={type} />
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs">
-                      {startDate ? startDate.slice(0, 10) : '—'}
+                      {startDate ? startDate.slice(0, 10) : '-'}
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs">
-                      {endDate ? endDate.slice(0, 10) : '—'}
+                      {endDate ? endDate.slice(0, 10) : '-'}
                     </td>
                     <td className="px-4 py-3 text-gray-600">{days}</td>
                     <td className="px-4 py-3">
@@ -489,6 +350,7 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
                         leaveId={record.id}
                         status={status}
                         onRefresh={() => startTransition(() => router.refresh())}
+                        onError={(message) => setToast({ message, type: 'error' })}
                       />
                     </td>
                   </tr>
@@ -497,13 +359,6 @@ export function LeaveClient({ records: initial }: { records: LeaveRecord[] }) {
             </tbody>
           </table>
         </div>
-      )}
-
-      {showAdd && (
-        <RequestLeaveSlideOver
-          onClose={() => setShowAdd(false)}
-          onSaved={() => startTransition(() => router.refresh())}
-        />
       )}
 
       <BulkActionBar

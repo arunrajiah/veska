@@ -1,6 +1,9 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../_errors';
 
 interface CurrencyOption {
   code: string;
@@ -9,18 +12,17 @@ interface CurrencyOption {
 }
 
 interface CurrencySettingsProps {
-  tenantId: string;
   baseCurrency: string;
   supportedCurrencies: string[];
   availableCurrencies: CurrencyOption[];
 }
 
 export default function CurrencySettings({
-  tenantId,
   baseCurrency: initialBase,
   supportedCurrencies: initialSupported,
   availableCurrencies,
 }: CurrencySettingsProps) {
+  const router = useRouter();
   const [baseCurrency, setBaseCurrency] = useState(initialBase);
   const [supported, setSupported] = useState<string[]>(initialSupported);
   const [isPending, startTransition] = useTransition();
@@ -35,18 +37,14 @@ export default function CurrencySettings({
   function handleSave() {
     startTransition(async () => {
       try {
-        const res = await fetch(
-          '/api/veska/currencies/settings',
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenantId, baseCurrency, supportedCurrencies: supported }),
-          },
-        );
-        if (!res.ok) throw new Error('Failed to save');
+        await apiFetch('/currencies/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({ baseCurrency, supportedCurrencies: supported }),
+        });
         setMessage({ type: 'success', text: 'Currency settings saved.' });
-      } catch {
-        setMessage({ type: 'error', text: 'Failed to save settings.' });
+        router.refresh();
+      } catch (err) {
+        setMessage({ type: 'error', text: errorText(err) });
       }
     });
   }
@@ -75,7 +73,7 @@ export default function CurrencySettings({
         >
           {availableCurrencies.map((c) => (
             <option key={c.code} value={c.code}>
-              {c.code} — {c.name}
+              {c.code}: {c.name}
             </option>
           ))}
         </select>

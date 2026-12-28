@@ -3,14 +3,9 @@
 import { useState, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileText, Plus, Eye, Printer, Edit2, Trash2, ChevronRight, X } from 'lucide-react';
-
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
+import Link from 'next/link';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, printHtml, type DocumentTemplate } from './_shared';
 
 const TEMPLATE_TYPES = [
   'invoice',
@@ -45,23 +40,13 @@ function typeBadge(type: string) {
 }
 
 function extractVariables(html: string): string[] {
-  const matches = html.matchAll(/\{\{(\s*[\w.]+\s*)\}}/g);
+  const matches = html.matchAll(/\{\{(\w+)\}\}/g);
   const vars = new Set<string>();
   for (const m of matches) {
     const group = m[1];
-    if (group !== undefined) vars.add(group.trim());
+    if (group !== undefined) vars.add(group);
   }
   return Array.from(vars);
-}
-
-interface DocumentTemplate {
-  id: string;
-  name: string;
-  type: string;
-  description?: string;
-  variables?: string[];
-  htmlBody?: string;
-  createdAt?: string;
 }
 
 // ─────────────────────────────────────────
@@ -114,17 +99,13 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
     setError('');
     try {
       const method = initial?.id ? 'PUT' : 'POST';
-      const url = initial?.id
-        ? `/api/veska/document-templates/${initial.id}`
-        : `/api/veska/document-templates`;
-      const res = await fetch(url, {
+      const url = initial?.id ? `/document-templates/${initial.id}` : `/document-templates`;
+      const res = await apiRequest(url, {
         method,
-        headers: tenantHeaders(),
-        body: JSON.stringify({ name, type, description, htmlBody, variables: detectedVars }),
+        body: JSON.stringify({ name, type, description, htmlBody }),
       });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Failed to save');
+        setError(await errorOf(res));
         return;
       }
       onSaved();
@@ -139,41 +120,20 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
     setPreviewing(true);
     setError('');
     try {
-      if (initial?.id) {
-        const res = await fetch(`/api/veska/document-templates/${initial.id}/render`, {
-          method: 'POST',
-          headers: tenantHeaders(),
-          body: JSON.stringify({ variables: varValues }),
-        });
-        if (res.ok) {
-          const d = (await res.json()) as { html?: string; content?: string };
-          setPreviewHtml(d.html ?? d.content ?? '');
-          return;
-        }
+      const res = await apiRequest('/document-templates/preview', {
+        method: 'POST',
+        body: JSON.stringify({ name, htmlBody, variables: varValues }),
+      });
+      if (!res.ok) {
+        setError(await errorOf(res));
+        return;
       }
-      // Client-side substitution fallback
-      let html = htmlBody;
-      for (const [k, v] of Object.entries(varValues)) {
-        html = html.replaceAll(`{{${k}}}`, v);
-      }
-      setPreviewHtml(html);
+      setPreviewHtml(((await res.json()) as { htmlOutput: string }).htmlOutput);
     } catch {
-      let html = htmlBody;
-      for (const [k, v] of Object.entries(varValues)) {
-        html = html.replaceAll(`{{${k}}}`, v);
-      }
-      setPreviewHtml(html);
+      setError('Failed to preview template');
     } finally {
       setPreviewing(false);
     }
-  }
-
-  function handlePrint() {
-    const win = window.open('', '_blank');
-    if (!win) return;
-    win.document.write(previewHtml || htmlBody);
-    win.document.close();
-    win.print();
   }
 
   return (
@@ -192,7 +152,7 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
       </div>
 
       <div className="flex gap-6">
-        {/* Left — Editor (60%) */}
+        {/* Left: editor (60%) */}
         <div className="flex-[3] min-w-0">
           <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
             {/* Name + Type */}
@@ -254,7 +214,7 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
               {detectedVars.length > 0 && (
                 <div>
                   <p className="text-xs text-gray-400 mb-2">
-                    Detected variables — click to insert at cursor:
+                    Detected variables, click to insert at cursor:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {detectedVars.map((v) => (
@@ -286,7 +246,7 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
           </form>
         </div>
 
-        {/* Right — Preview (40%) */}
+        {/* Right: preview (40%) */}
         <div className="flex-[2] min-w-0 space-y-4">
           <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
             <h2 className="text-sm font-semibold text-gray-900">Fill variables</h2>
@@ -322,7 +282,7 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
               {previewHtml && (
                 <button
                   type="button"
-                  onClick={handlePrint}
+                  onClick={() => printHtml(previewHtml)}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
                 >
                   <Printer size={14} />
@@ -342,6 +302,7 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
                 className="w-full"
                 style={{ height: 600, border: 'none' }}
                 title="Template preview"
+                sandbox=""
               />
             </div>
           ) : (
@@ -366,16 +327,16 @@ function TemplateEditor({ initial, onBack, onSaved }: EditorProps) {
 // ─────────────────────────────────────────
 interface TemplatesClientProps {
   templates: DocumentTemplate[];
+  loadError: string;
 }
 
-export function TemplatesClient({ templates: initialTemplates }: TemplatesClientProps) {
+export function TemplatesClient({ templates, loadError }: TemplatesClientProps) {
   const router = useRouter();
-  const [templates, setTemplates] = useState<DocumentTemplate[]>(initialTemplates);
   const [view, setView] = useState<'list' | 'editor'>('list');
   const [editing, setEditing] = useState<DocumentTemplate | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(loadError);
 
   if (view === 'editor') {
     return (
@@ -399,11 +360,14 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
     setDeletingId(id);
     setError('');
     try {
-      await fetch(`/api/veska/document-templates/${id}`, {
+      const res = await apiRequest(`/document-templates/${id}`, {
         method: 'DELETE',
-        headers: tenantHeaders(),
       });
-      setTemplates((prev) => prev.filter((t) => t.id !== id));
+      if (!res.ok) {
+        setError(await errorOf(res));
+        return;
+      }
+      router.refresh();
     } catch {
       setError('Failed to delete template');
     } finally {
@@ -415,26 +379,21 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
     setSeeding(true);
     setError('');
     try {
-      const res = await fetch(`/api/veska/document-templates/seed`, {
+      const res = await apiRequest(`/document-templates/seed`, {
         method: 'POST',
-        headers: tenantHeaders(),
       });
       if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Seed failed');
+        setError(await errorOf(res));
         return;
       }
+      const d = (await res.json()) as { seeded: boolean; message?: string };
+      if (!d.seeded) setError(d.message ?? 'The default templates already exist.');
       router.refresh();
     } catch {
-      setError('Failed to seed default templates');
+      setError('Failed to add the default templates');
     } finally {
       setSeeding(false);
     }
-  }
-
-  function handlePreviewCard(template: DocumentTemplate) {
-    setEditing(template);
-    setView('editor');
   }
 
   return (
@@ -452,7 +411,7 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
             disabled={seeding}
             className="flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors disabled:opacity-50"
           >
-            {seeding ? 'Seeding…' : 'Seed defaults'}
+            {seeding ? 'Adding…' : 'Add default templates'}
           </button>
           <button
             onClick={() => {
@@ -475,12 +434,12 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
         </div>
       )}
 
-      {templates.length === 0 ? (
+      {loadError ? null : templates.length === 0 ? (
         <div className="flex flex-col items-center py-20 text-center">
           <FileText size={40} className="text-gray-300 mb-4" />
           <p className="text-sm font-medium text-gray-500">No templates yet</p>
           <p className="text-xs text-gray-400 mt-1">
-            Create a template or seed the defaults to get started.
+            Create a template or add the default ones to get started.
           </p>
           <div className="flex gap-2 mt-4">
             <button
@@ -488,7 +447,7 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
               disabled={seeding}
               className="px-4 py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors disabled:opacity-50"
             >
-              {seeding ? 'Seeding…' : 'Seed defaults'}
+              {seeding ? 'Adding…' : 'Add default templates'}
             </button>
             <button
               onClick={() => {
@@ -504,7 +463,7 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {templates.map((t) => {
-            const vars = t.variables ?? extractVariables(t.htmlBody ?? '');
+            const vars = t.variables;
             return (
               <div
                 key={t.id}
@@ -512,7 +471,12 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
-                    <p className="font-medium text-gray-900 truncate">{t.name}</p>
+                    <Link
+                      href={`/dashboard/templates/${t.id}`}
+                      className="block font-medium text-gray-900 truncate hover:underline"
+                    >
+                      {t.name}
+                    </Link>
                     {t.description && (
                       <p className="text-xs text-gray-400 mt-0.5 line-clamp-2">{t.description}</p>
                     )}
@@ -545,12 +509,12 @@ export function TemplatesClient({ templates: initialTemplates }: TemplatesClient
                   >
                     <Edit2 size={12} /> Edit
                   </button>
-                  <button
-                    onClick={() => handlePreviewCard(t)}
+                  <Link
+                    href={`/dashboard/templates/${t.id}`}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
                   >
-                    <Eye size={12} /> Preview
-                  </button>
+                    <Eye size={12} /> Create document
+                  </Link>
                   <button
                     onClick={() => void handleDelete(t.id)}
                     disabled={deletingId === t.id}

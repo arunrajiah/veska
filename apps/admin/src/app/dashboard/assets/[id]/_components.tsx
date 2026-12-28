@@ -4,64 +4,20 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-export interface Asset {
-  id: string;
-  data: {
-    name?: string;
-    assetTag?: string;
-    category?: string;
-    status?: string;
-    assignedTo?: string;
-    location?: string;
-    purchaseDate?: string;
-    purchasePrice?: number;
-    currentValue?: number;
-    warranty?: string;
-    serialNumber?: string;
-    notes?: string;
-  };
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  active: 'bg-green-100 text-green-700',
-  maintenance: 'bg-amber-100 text-amber-700',
-  retired: 'bg-gray-100 text-gray-500',
-  lost: 'bg-red-100 text-red-600',
-};
-
-const CATEGORY_COLORS: Record<string, string> = {
-  hardware: 'bg-blue-100 text-blue-700',
-  software: 'bg-violet-100 text-violet-700',
-  vehicle: 'bg-sky-100 text-sky-700',
-  furniture: 'bg-amber-100 text-amber-700',
-  equipment: 'bg-orange-100 text-orange-700',
-  other: 'bg-gray-100 text-gray-600',
-};
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function fmtMoney(n?: number) {
-  if (n == null) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function reqHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
+import { apiRequest } from '@/lib/api-client';
+import {
+  CATEGORIES,
+  CATEGORY_COLORS,
+  CURRENCIES,
+  DEPRECIATION_METHODS,
+  STATUS_COLORS,
+  STATUSES,
+  assetBody,
+  errorOf,
+  fmtDate,
+  fmtMoney,
+  type Asset,
+} from '../_shared';
 
 function EditAssetSlideOver({
   asset,
@@ -74,34 +30,20 @@ function EditAssetSlideOver({
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const d = asset.data;
+  const d = asset;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const body = {
-      name: fd.get('name') as string,
-      assetTag: (fd.get('assetTag') as string) || undefined,
-      category: fd.get('category') as string,
-      status: fd.get('status') as string,
-      assignedTo: (fd.get('assignedTo') as string) || undefined,
-      location: (fd.get('location') as string) || undefined,
-      purchaseDate: (fd.get('purchaseDate') as string) || undefined,
-      purchasePrice: fd.get('purchasePrice') ? Number(fd.get('purchasePrice')) : undefined,
-      currentValue: fd.get('currentValue') ? Number(fd.get('currentValue')) : undefined,
-      serialNumber: (fd.get('serialNumber') as string) || undefined,
-      warranty: (fd.get('warranty') as string) || undefined,
-      notes: (fd.get('notes') as string) || undefined,
-    };
+    const body = { ...assetBody(fd), status: fd.get('status') as string };
     try {
-      const res = await fetch(`/api/veska/assets/${asset.id}`, {
-        method: 'PATCH',
-        headers: reqHeaders(),
-        body: JSON.stringify({ data: body }),
+      const res = await apiRequest(`/assets/${asset.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       onSaved();
       onClose();
     } catch (err) {
@@ -133,21 +75,13 @@ function EditAssetSlideOver({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Asset Tag</label>
-              <input
-                name="assetTag"
-                defaultValue={d.assetTag}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
-            <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
               <select
                 name="category"
-                defaultValue={d.category ?? 'hardware'}
+                defaultValue={d.category}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               >
-                {['hardware', 'software', 'vehicle', 'furniture', 'equipment', 'other'].map((c) => (
+                {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c.charAt(0).toUpperCase() + c.slice(1)}
                   </option>
@@ -160,10 +94,10 @@ function EditAssetSlideOver({
               <label className="block text-xs font-medium text-gray-700 mb-1">Status</label>
               <select
                 name="status"
-                defaultValue={d.status ?? 'active'}
+                defaultValue={d.status}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               >
-                {['active', 'maintenance', 'retired', 'lost'].map((s) => (
+                {STATUSES.map((s) => (
                   <option key={s} value={s}>
                     {s.charAt(0).toUpperCase() + s.slice(1)}
                   </option>
@@ -174,7 +108,7 @@ function EditAssetSlideOver({
               <label className="block text-xs font-medium text-gray-700 mb-1">Assigned To</label>
               <input
                 name="assignedTo"
-                defaultValue={d.assignedTo}
+                defaultValue={d.assignedTo ?? ''}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
@@ -183,7 +117,7 @@ function EditAssetSlideOver({
             <label className="block text-xs font-medium text-gray-700 mb-1">Location</label>
             <input
               name="location"
-              defaultValue={d.location}
+              defaultValue={d.location ?? ''}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             />
           </div>
@@ -211,40 +145,78 @@ function EditAssetSlideOver({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Current Value</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Currency</label>
+              <select
+                name="currency"
+                defaultValue={asset.currency}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Depreciation</label>
+              <select
+                name="depreciationMethod"
+                defaultValue={asset.depreciationMethod}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              >
+                {DEPRECIATION_METHODS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Useful Life (years)
+              </label>
               <input
-                name="currentValue"
+                name="usefulLifeYears"
                 type="number"
-                step="0.01"
-                min="0"
-                defaultValue={d.currentValue}
+                min="1"
+                step="1"
+                required
+                defaultValue={asset.usefulLifeYears}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
             <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Value at End of Life
+              </label>
+              <input
+                name="salvageValue"
+                type="number"
+                min="0"
+                step="0.01"
+                defaultValue={asset.salvageValue}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Serial Number</label>
               <input
                 name="serialNumber"
-                defaultValue={d.serialNumber}
+                defaultValue={d.serialNumber ?? ''}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-mono outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Warranty Expiry</label>
-            <input
-              name="warranty"
-              type="date"
-              defaultValue={d.warranty?.slice(0, 10)}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
+
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
             <textarea
               name="notes"
               rows={3}
-              defaultValue={d.notes}
+              defaultValue={d.notes ?? ''}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 resize-none"
             />
           </div>
@@ -275,28 +247,32 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [error, setError] = useState('');
   const [showEdit, setShowEdit] = useState(false);
 
-  const d = asset.data;
-  const status = d.status ?? 'active';
-  const cat = d.category ?? 'other';
+  const d = asset;
+  const status = d.status;
+  const cat = d.category;
 
   // Depreciation calc
-  const purchasePrice = d.purchasePrice ?? 0;
-  const currentValue = d.currentValue ?? 0;
+  const purchasePrice = Number(d.purchasePrice);
+  const currentValue = d.currentBookValue;
   const depreciated = purchasePrice > 0 ? purchasePrice - currentValue : 0;
   const depreciationPct = purchasePrice > 0 ? Math.round((depreciated / purchasePrice) * 100) : 0;
 
   async function patchStatus(newStatus: string) {
-    if (!confirm(`Mark asset as ${newStatus}?`)) return;
+    if (!confirm(`Mark this asset as ${newStatus}?`)) return;
     setActionLoading(newStatus);
+    setError('');
     try {
-      await fetch(`/api/veska/assets/${asset.id}`, {
-        method: 'PATCH',
-        headers: reqHeaders(),
-        body: JSON.stringify({ data: { status: newStatus } }),
+      const res = await apiRequest(`/assets/${asset.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: newStatus }),
       });
+      if (!res.ok) throw new Error(await errorOf(res));
       startTransition(() => router.refresh());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The asset could not be changed.');
     } finally {
       setActionLoading(null);
     }
@@ -315,12 +291,7 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
       <div className="flex items-start justify-between mb-6">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-semibold text-gray-900">{d.name ?? 'Unnamed Asset'}</h1>
-            {d.assetTag && (
-              <span className="font-mono text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-                {d.assetTag}
-              </span>
-            )}
+            <h1 className="text-2xl font-semibold text-gray-900">{d.name}</h1>
             <span
               className={`text-xs px-2.5 py-1 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
             >
@@ -342,7 +313,7 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
           >
             Edit
           </button>
-          {status !== 'retired' && status !== 'lost' && (
+          {status !== 'retired' && status !== 'disposed' && (
             <button
               onClick={() => void patchStatus('retired')}
               disabled={actionLoading !== null}
@@ -351,8 +322,19 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
               {actionLoading === 'retired' ? 'Retiring…' : 'Retire'}
             </button>
           )}
+          {status !== 'disposed' && (
+            <button
+              onClick={() => void patchStatus('disposed')}
+              disabled={actionLoading !== null}
+              className="border border-red-200 text-red-600 text-sm px-4 py-2 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors"
+            >
+              {actionLoading === 'disposed' ? 'Saving…' : 'Dispose'}
+            </button>
+          )}
         </div>
       </div>
+
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       <div className="grid grid-cols-3 gap-6">
         {/* Left: all fields */}
@@ -361,24 +343,29 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
             <h2 className="text-sm font-semibold text-gray-900 mb-4">Asset Details</h2>
             <div className="grid grid-cols-2 gap-x-8 gap-y-4 text-sm">
               {[
-                { label: 'Asset Tag', value: d.assetTag ?? '—' },
-                { label: 'Serial Number', value: d.serialNumber ?? '—' },
+                { label: 'Serial Number', value: d.serialNumber || '-' },
                 {
                   label: 'Category',
                   value: d.category
                     ? d.category.charAt(0).toUpperCase() + d.category.slice(1)
-                    : '—',
+                    : '-',
                 },
                 {
                   label: 'Status',
-                  value: d.status ? d.status.charAt(0).toUpperCase() + d.status.slice(1) : '—',
+                  value: d.status ? d.status.charAt(0).toUpperCase() + d.status.slice(1) : '-',
                 },
-                { label: 'Assigned To', value: d.assignedTo ?? '—' },
-                { label: 'Location', value: d.location ?? '—' },
+                { label: 'Assigned To', value: d.assignedTo || '-' },
+                { label: 'Location', value: d.location || '-' },
                 { label: 'Purchase Date', value: fmtDate(d.purchaseDate) },
-                { label: 'Purchase Price', value: fmtMoney(d.purchasePrice) },
-                { label: 'Current Value', value: fmtMoney(d.currentValue) },
-                { label: 'Warranty Expiry', value: fmtDate(d.warranty) },
+                { label: 'Purchase Price', value: fmtMoney(d.purchasePrice, d.currency) },
+                { label: 'Current Value', value: fmtMoney(currentValue, d.currency) },
+                {
+                  label: 'Depreciation',
+                  value:
+                    DEPRECIATION_METHODS.find((m) => m.value === d.depreciationMethod)?.label ??
+                    '-',
+                },
+                { label: 'Useful Life', value: `${d.usefulLifeYears} years` },
               ].map(({ label, value }) => (
                 <div key={label}>
                   <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
@@ -410,15 +397,21 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
               <div className="space-y-3">
                 <div className="flex justify-between items-center">
                   <p className="text-xs text-gray-500">Purchase Price</p>
-                  <p className="text-sm font-medium text-gray-900">{fmtMoney(purchasePrice)}</p>
+                  <p className="text-sm font-medium text-gray-900">
+                    {fmtMoney(purchasePrice, d.currency)}
+                  </p>
                 </div>
                 <div className="flex justify-between items-center">
                   <p className="text-xs text-gray-500">Current Value</p>
-                  <p className="text-sm font-medium text-gray-900">{fmtMoney(currentValue)}</p>
+                  <p className="text-sm font-medium text-gray-900">
+                    {fmtMoney(currentValue, d.currency)}
+                  </p>
                 </div>
                 <div className="flex justify-between items-center">
                   <p className="text-xs text-gray-500">Depreciated</p>
-                  <p className="text-sm font-medium text-red-600">{fmtMoney(depreciated)}</p>
+                  <p className="text-sm font-medium text-red-600">
+                    {fmtMoney(depreciated, d.currency)}
+                  </p>
                 </div>
                 <div className="mt-2">
                   <div className="flex justify-between mb-1">
@@ -437,16 +430,6 @@ export function AssetDetailClient({ asset }: { asset: Asset }) {
             ) : (
               <p className="text-xs text-gray-400 text-center py-2">No purchase price set.</p>
             )}
-          </div>
-
-          {/* AI Insights placeholder */}
-          <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-5">
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">
-              AI Insights
-            </p>
-            <p className="text-xs text-gray-400 text-center py-4">
-              AI analysis not configured for this asset.
-            </p>
           </div>
         </div>
       </div>

@@ -3,15 +3,12 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X, Upload } from 'lucide-react';
+import { errorText } from '../../settings/_errors';
 import { ImportModal } from '@/components/import-modal.js';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
@@ -65,10 +62,10 @@ export function NewContactSlideOver({ onClose, onSaved }: NewContactProps) {
         headers: apiHeaders(),
         body: JSON.stringify({ firstName, lastName, email, phone, company, title, notes }),
       });
-      if (!res.ok) throw new Error('Failed');
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       onSaved();
-    } catch {
-      setError('Failed to save. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to save. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -265,7 +262,7 @@ export function ContactsTable({ initialContacts }: ContactsTableProps) {
                   typeof record.createdAt === 'string' ? record.createdAt.slice(0, 10) : '';
                 const lastContacted = d['last_contacted']
                   ? String(d['last_contacted']).slice(0, 10)
-                  : '—';
+                  : '-';
                 return (
                   <tr
                     key={record.id}
@@ -273,13 +270,13 @@ export function ContactsTable({ initialContacts }: ContactsTableProps) {
                     onClick={() => router.push(`/dashboard/crm/contacts/${record.id}`)}
                   >
                     <td className="px-4 py-3">
-                      <p className="font-medium text-gray-900">{String(fullName || '—')}</p>
+                      <p className="font-medium text-gray-900">{String(fullName || '-')}</p>
                       <p className="text-xs text-gray-400">{String(d['title'] ?? '')}</p>
                     </td>
-                    <td className="px-4 py-3 text-gray-600">{String(d['email'] ?? '—')}</td>
-                    <td className="px-4 py-3 text-gray-600">{String(d['phone'] ?? '—')}</td>
+                    <td className="px-4 py-3 text-gray-600">{String(d['email'] ?? '-')}</td>
+                    <td className="px-4 py-3 text-gray-600">{String(d['phone'] ?? '-')}</td>
                     <td className="px-4 py-3 text-gray-500">
-                      {String(d['company'] ?? d['company_id'] ?? '—')}
+                      {String(d['company'] ?? d['company_id'] ?? '-')}
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs">{lastContacted}</td>
                     <td className="px-4 py-3 text-gray-400 text-xs">{created}</td>

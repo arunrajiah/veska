@@ -115,7 +115,7 @@ supportRouter.get('/tickets/:id', async (c) => {
     where: and(
       eq(schema.entityRecords.tenantId, tenantId),
       eq(schema.entityRecords.entityType, 'Ticket'),
-      eq(schema.entityRecords.id, id),
+      sql`${schema.entityRecords.id}::text = ${id}`,
       isNull(schema.entityRecords.deletedAt),
     ),
   });

@@ -2,30 +2,23 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { currentIdentityId } from '@/lib/api-client';
+import { callApi, messageOf, nameFor, type Person } from '../../service-desk/_api';
 import {
   ChevronLeft,
   ChevronRight,
-  Plus,
   X,
   Users,
   MapPin,
-  CheckCircle,
   Clock,
 } from 'lucide-react';
 
 
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
-
-interface Room {
+export interface Room {
   id: string;
   name: string;
-  location?: string;
-  floor?: string;
+  location?: string | null;
+  floor?: string | null;
   capacity?: number;
   amenities?: string[];
   status?: string;
@@ -35,8 +28,8 @@ interface Booking {
   id: string;
   roomId?: string;
   title: string;
-  startTime: string;
-  endTime: string;
+  startAt: string;
+  endAt: string;
   bookedBy?: string;
   attendeeCount?: number;
   notes?: string;
@@ -52,8 +45,8 @@ const AMENITY_ICONS: Record<string, string> = {
 
 const STATUS_BADGE: Record<string, string> = {
   available: 'bg-green-100 text-green-700',
-  occupied: 'bg-amber-100 text-amber-700',
-  maintenance: 'bg-red-100 text-red-700',
+  maintenance: 'bg-amber-100 text-amber-700',
+  unavailable: 'bg-red-100 text-red-700',
 };
 
 const HOUR_START = 8;
@@ -110,25 +103,16 @@ function QuickBookingForm({
     try {
       const body = {
         title: form.title,
-        startTime: `${date}T${form.startTime}:00`,
-        endTime: `${date}T${form.endTime}:00`,
+        bookedBy: currentIdentityId() ?? '',
+        startAt: new Date(`${date}T${form.startTime}:00`).toISOString(),
+        endAt: new Date(`${date}T${form.endTime}:00`).toISOString(),
         attendeeCount: form.attendeeCount ? parseInt(form.attendeeCount) : undefined,
         notes: form.notes || undefined,
       };
-      const res = await fetch(`/api/veska/rooms/${roomId}/bookings`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify(body),
-      });
-      const d = (await res.json()) as Booking & { error?: string };
-      if (!res.ok) {
-        setError(d.error ?? 'Failed to book');
-        return;
-      }
-      onBooked(d);
+      onBooked(await callApi<Booking>(`/rooms/${roomId}/bookings`, 'POST', body));
       setForm({ title: '', startTime: '09:00', endTime: '10:00', attendeeCount: '', notes: '' });
-    } catch {
-      setError('Failed to book room');
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -155,6 +139,7 @@ function QuickBookingForm({
           <label className="block text-xs text-gray-500 mb-1">Start</label>
           <input
             type="time"
+            required
             value={form.startTime}
             onChange={(e) => set('startTime', e.target.value)}
             className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
@@ -164,6 +149,7 @@ function QuickBookingForm({
           <label className="block text-xs text-gray-500 mb-1">End</label>
           <input
             type="time"
+            required
             value={form.endTime}
             onChange={(e) => set('endTime', e.target.value)}
             className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
@@ -184,7 +170,7 @@ function QuickBookingForm({
       {error && <p className="text-sm text-red-500">{error}</p>}
       <button
         type="submit"
-        disabled={saving}
+        disabled={saving || !date}
         className="w-full px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 transition-colors disabled:opacity-50"
       >
         {saving ? 'Booking…' : 'Book room'}
@@ -195,38 +181,32 @@ function QuickBookingForm({
 
 // ─── RoomDetailClient ─────────────────────────────────────────────────────────
 
-interface RoomDetailClientProps {
-  roomId: string;
-  initialRoom: Room;
-  initialBookings: Booking[];
-  initialDate: string;
-}
-
-export function RoomDetailClient({
-  roomId,
-  initialRoom,
-  initialBookings,
-  initialDate,
-}: RoomDetailClientProps) {
+export function RoomDetailClient({ room, people }: { room: Room; people: Person[] }) {
   const router = useRouter();
-  const [room] = useState<Room>(initialRoom);
-  const [date, setDate] = useState(initialDate);
-  const [bookings, setBookings] = useState<Booking[]>(initialBookings);
+  const roomId = room.id;
+  // Set after load: the server does not know the reader's date
+  const [date, setDate] = useState('');
+  const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => setDate(isoDate(new Date())), []);
 
   const fetchBookings = useCallback(
     async (d: string) => {
       setLoading(true);
+      setError('');
       try {
-        const res = await fetch(`/api/veska/rooms/${roomId}/bookings?date=${d}`, {
-          headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as Booking[] | { bookings?: Booking[] };
-          setBookings(Array.isArray(data) ? data : (data.bookings ?? []));
-        }
-      } catch {
-        // noop
+        const from = new Date(`${d}T00:00:00`);
+        const to = new Date(from);
+        to.setDate(to.getDate() + 1);
+        const all = await callApi<Booking[]>(
+          `/rooms/bookings?from=${from.toISOString()}&to=${to.toISOString()}`,
+        );
+        setBookings(all.filter((b) => b.roomId === roomId));
+      } catch (err) {
+        setBookings([]);
+        setError(messageOf(err));
       } finally {
         setLoading(false);
       }
@@ -235,7 +215,7 @@ export function RoomDetailClient({
   );
 
   useEffect(() => {
-    void fetchBookings(date);
+    if (date) void fetchBookings(date);
   }, [date, fetchBookings]);
 
   function prevDay() {
@@ -250,14 +230,12 @@ export function RoomDetailClient({
   }
 
   async function cancelBooking(id: string) {
+    setError('');
     try {
-      await fetch(`/api/veska/rooms/${roomId}/bookings/${id}`, {
-        method: 'DELETE',
-        headers: tenantHeaders(),
-      });
+      await callApi(`/rooms/${roomId}/bookings/${id}`, 'DELETE');
       setBookings((prev) => prev.filter((b) => b.id !== id));
-    } catch {
-      // noop
+    } catch (err) {
+      setError(messageOf(err));
     }
   }
 
@@ -300,7 +278,7 @@ export function RoomDetailClient({
         <div className="bg-white border border-gray-200 rounded-xl p-4">
           <p className="text-xs text-gray-500 mb-1">Capacity</p>
           <p className="text-lg font-semibold text-gray-900 flex items-center gap-1.5">
-            <Users size={16} className="text-gray-400" /> {room.capacity ?? '—'}
+            <Users size={16} className="text-gray-400" /> {room.capacity ?? '-'}
           </p>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl p-4 col-span-2">
@@ -326,20 +304,23 @@ export function RoomDetailClient({
       <div className="flex items-center gap-3 mb-4">
         <button
           onClick={prevDay}
+          disabled={!date}
           className="p-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-100 transition-colors"
         >
           <ChevronLeft size={16} />
         </button>
         <span className="font-semibold text-gray-900 min-w-[180px] text-center">
-          {new Date(date + 'T12:00:00').toLocaleDateString('en-US', {
-            weekday: 'long',
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          })}
+          {date &&
+            new Date(date + 'T12:00:00').toLocaleDateString('en-US', {
+              weekday: 'long',
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric',
+            })}
         </span>
         <button
           onClick={nextDay}
+          disabled={!date}
           className="p-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-100 transition-colors"
         >
           <ChevronRight size={16} />
@@ -354,6 +335,12 @@ export function RoomDetailClient({
           <div className="w-4 h-4 border-2 border-gray-300 border-t-gray-700 rounded-full animate-spin" />
         )}
       </div>
+
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          {error}
+        </p>
+      )}
 
       {/* Day timeline */}
       <div className="bg-white border border-gray-200 rounded-xl p-4 mb-6">
@@ -373,8 +360,8 @@ export function RoomDetailClient({
             />
           ))}
           {confirmed.map((b) => {
-            const left = timeToPercent(b.startTime);
-            const right = timeToPercent(b.endTime);
+            const left = timeToPercent(b.startAt);
+            const right = timeToPercent(b.endAt);
             const width = right - left;
             if (width <= 0) return null;
             return (
@@ -410,8 +397,8 @@ export function RoomDetailClient({
                   <div>
                     <p className="text-sm font-medium text-gray-900">{b.title}</p>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      {formatTime(b.startTime)} – {formatTime(b.endTime)}
-                      {b.bookedBy && <span className="ml-2">· {b.bookedBy}</span>}
+                      {formatTime(b.startAt)} to {formatTime(b.endAt)}
+                      {b.bookedBy && <span className="ml-2">· {nameFor(people, b.bookedBy)}</span>}
                       {b.attendeeCount && (
                         <span className="ml-2">· {b.attendeeCount} attendees</span>
                       )}
@@ -432,11 +419,17 @@ export function RoomDetailClient({
 
         {/* Quick booking form */}
         <div>
-          <QuickBookingForm
-            roomId={roomId}
-            date={date}
-            onBooked={(b) => setBookings((prev) => [...prev, b])}
-          />
+          {(room.status ?? 'available') === 'available' ? (
+            <QuickBookingForm
+              roomId={roomId}
+              date={date}
+              onBooked={(b) => setBookings((prev) => [...prev, b])}
+            />
+          ) : (
+            <p className="text-sm text-gray-500 bg-white border border-gray-200 rounded-xl p-5">
+              This room cannot be booked at the moment.
+            </p>
+          )}
         </div>
       </div>
     </div>

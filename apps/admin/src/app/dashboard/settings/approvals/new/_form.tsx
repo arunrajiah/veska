@@ -1,8 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Trash2, Loader2 } from 'lucide-react';
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from '../../_errors';
 
 interface Step {
   label: string;
@@ -14,16 +16,7 @@ const ENTITY_TYPES = [
   { value: 'expense', label: 'Expense' },
   { value: 'invoice', label: 'Invoice' },
   { value: 'purchase_order', label: 'Purchase Order' },
-];
-
-const APPROVER_ROLES = [
-  { value: 'Admin', label: 'Admin' },
-  { value: 'Manager', label: 'Manager' },
-  { value: 'Finance', label: 'Finance' },
-  { value: 'HR', label: 'HR' },
-  { value: 'Sales', label: 'Sales' },
-  { value: 'Viewer', label: 'Viewer' },
-  { value: 'Custom', label: 'Custom' },
+  { value: 'leave_request', label: 'Leave Request' },
 ];
 
 export default function NewApprovalChainForm() {
@@ -34,13 +27,27 @@ export default function NewApprovalChainForm() {
   const [conditionType, setConditionType] = useState<'always' | 'amount_gt'>('always');
   const [conditionValue, setConditionValue] = useState('');
   const [steps, setSteps] = useState<Step[]>([
-    { label: '', approverRole: 'Manager', approverUserId: '' },
+    { label: '', approverRole: 'Admin', approverUserId: '' },
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [roles, setRoles] = useState<string[]>(['Admin']);
+  const [users, setUsers] = useState<{ id: string; name: string | null; email: string }[]>([]);
+
+  useEffect(() => {
+    Promise.all([
+      apiFetch<{ roles: { name: string }[] }>('/roles'),
+      apiFetch<{ users: typeof users }>('/users'),
+    ])
+      .then(([r, u]) => {
+        setRoles(r.roles.map((role) => role.name));
+        setUsers(u.users);
+      })
+      .catch((err) => setError(errorText(err, 'Could not load roles and people.')));
+  }, []);
 
   function addStep() {
-    setSteps((prev) => [...prev, { label: '', approverRole: 'Manager', approverUserId: '' }]);
+    setSteps((prev) => [...prev, { label: '', approverRole: 'Admin', approverUserId: '' }]);
   }
 
   function removeStep(idx: number) {
@@ -70,42 +77,34 @@ export default function NewApprovalChainForm() {
       }
     }
 
+    const threshold = parseFloat(conditionValue);
+    if (conditionType === 'amount_gt' && Number.isNaN(threshold)) {
+      setError('Enter the amount above which approval is needed.');
+      return;
+    }
+
     const payload = {
-      tenantId: 'demo',
       name: name.trim(),
       entityType,
-      conditionField: conditionType === 'amount_gt' ? 'amount' : null,
-      conditionOp: conditionType === 'amount_gt' ? 'gt' : 'always',
-      conditionValue: conditionType === 'amount_gt' ? parseFloat(conditionValue) || null : null,
+      ...(conditionType === 'amount_gt'
+        ? { conditionField: 'amount', conditionOp: 'gt', conditionValue: threshold }
+        : { conditionOp: 'always' }),
       steps: steps.map((s, idx) => ({
         order: idx + 1,
         label: s.label.trim(),
         approverRole: s.approverRole,
-        approverUserId: s.approverUserId.trim() || null,
+        approverUserId: s.approverUserId || undefined,
       })),
       enabled: true,
     };
 
     setSubmitting(true);
     try {
-      const res = await fetch(
-        '/api/veska/approval-chains',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        },
-      );
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body?.message ?? 'Failed to create approval chain.');
-        return;
-      }
-
+      await apiFetch('/approval-chains', { method: 'POST', body: JSON.stringify(payload) });
       router.push('/dashboard/settings/approvals');
-    } catch {
-      setError('Network error. Please try again.');
+      router.refresh();
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -262,24 +261,29 @@ export default function NewApprovalChainForm() {
                       onChange={(e) => updateStep(idx, 'approverRole', e.target.value)}
                       className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 focus:border-transparent"
                     >
-                      {APPROVER_ROLES.map((r) => (
-                        <option key={r.value} value={r.value}>
-                          {r.label}
+                      {roles.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div className="col-span-2">
                     <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Specific User ID <span className="text-gray-400 font-normal">(optional)</span>
+                      Specific Person <span className="text-gray-400 font-normal">(optional)</span>
                     </label>
-                    <input
-                      type="text"
+                    <select
                       value={step.approverUserId}
                       onChange={(e) => updateStep(idx, 'approverUserId', e.target.value)}
-                      placeholder="Leave blank to use role-based assignment"
                       className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 focus:border-transparent"
-                    />
+                    >
+                      <option value="">Anyone with the role above</option>
+                      {users.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name || u.email}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
                 {steps.length > 1 && (

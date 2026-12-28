@@ -61,7 +61,7 @@ auditRouter.get('/', async (c) => {
 
   // Build optional filter clauses
   const entityTypeClause = entityType
-    ? sql` AND "entityType" = ${entityType}`
+    ? sql` AND COALESCE("entityType", "resourceType") = ${entityType}`
     : sql``;
   const actionClause = action
     ? sql` AND "action" = ${action}`
@@ -70,14 +70,20 @@ auditRouter.get('/', async (c) => {
     ? sql` AND "actorId" = ${actorId}`
     : sql``;
   const fromClause = from
-    ? sql` AND "createdAt" >= ${new Date(from)}`
+    ? sql` AND "createdAt" >= ${new Date(from).toISOString()}`
     : sql``;
   const toClause = to
-    ? sql` AND "createdAt" <= ${new Date(to)}`
+    ? sql` AND "createdAt" <= ${new Date(/^\d{4}-\d{2}-\d{2}$/.test(to) ? `${to}T23:59:59.999Z` : to).toISOString()}`
     : sql``;
 
   const entries = await sharedDb.execute(sql`
-    SELECT * FROM "auditLog"
+    SELECT "auditLog".*, (
+      SELECT COALESCE(u."name", u."email") FROM "users" u
+      WHERE u."tenantId"::text = "auditLog"."tenantId"::text
+        AND COALESCE("auditLog"."actorId"::text, "auditLog"."actorIdentityId"::text) IN (u.id::text, u."identityId"::text)
+      LIMIT 1
+    ) AS "actorName"
+    FROM "auditLog"
     WHERE "tenantId" = ${tenantId}
     ${entityTypeClause}
     ${actionClause}

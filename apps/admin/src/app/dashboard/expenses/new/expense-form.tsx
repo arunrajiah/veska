@@ -2,6 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { SUPPORTED_CURRENCIES } from '@/lib/currency';
+import { callApi, messageOf } from '../../service-desk/_api';
+import { EmployeeField, type EmployeeOption, type EmployeeValue } from '../../hr/_fields';
 
 const CATEGORIES = [
   { value: 'travel', label: 'Travel' },
@@ -12,31 +15,26 @@ const CATEGORIES = [
   { value: 'other', label: 'Other' },
 ];
 
-const CURRENCIES = [
-  { value: 'USD', label: 'USD — US Dollar' },
-  { value: 'EUR', label: 'EUR — Euro' },
-  { value: 'GBP', label: 'GBP — British Pound' },
-  { value: 'INR', label: 'INR — Indian Rupee' },
-];
-
 interface ExpenseFormProps {
-  tenantId: string;
+  employees: EmployeeOption[];
+  currency: string;
 }
 
-export function ExpenseForm({ tenantId }: ExpenseFormProps) {
+export function ExpenseForm({ employees, currency }: ExpenseFormProps) {
   const router = useRouter();
   const [saving, setSaving] = useState<'draft' | 'submitted' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
-    employee_name: '',
     category: 'other',
     amount: '',
-    currency: 'USD',
-    date: '',
+    currency,
+    date: new Date().toLocaleDateString('en-CA'),
     description: '',
     notes: '',
+    receipt_url: '',
   });
+  const [employee, setEmployee] = useState<EmployeeValue>({ employee_name: '' });
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
@@ -50,8 +48,13 @@ export function ExpenseForm({ tenantId }: ExpenseFormProps) {
       setError('Description is required.');
       return;
     }
-    if (!form.amount || isNaN(Number(form.amount))) {
-      setError('A valid amount is required.');
+    if (!(Number(form.amount) > 0)) {
+      setError('Enter an amount above zero.');
+      return;
+    }
+
+    if (!form.date) {
+      setError('Date is required.');
       return;
     }
 
@@ -59,33 +62,23 @@ export function ExpenseForm({ tenantId }: ExpenseFormProps) {
     setError(null);
 
     try {
-      const res = await fetch(`/api/veska/expenses`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': tenantId,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({
-          employee_name: form.employee_name || undefined,
-          category: form.category,
-          amount: Number(form.amount),
-          currency: form.currency,
-          date: form.date || undefined,
-          description: form.description,
-          notes: form.notes || undefined,
-          status,
-        }),
+      await callApi('/expenses', 'POST', {
+        employee_id: employee.employee_id,
+        employee_name: employee.employee_name || undefined,
+        category: form.category,
+        amount: Number(form.amount),
+        currency: form.currency,
+        date: form.date,
+        description: form.description,
+        notes: form.notes || undefined,
+        receipt_url: form.receipt_url || undefined,
+        status,
       });
 
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Failed to create expense: ${text}`);
-      }
-
       router.push('/dashboard/expenses');
+      router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      setError(messageOf(err));
     } finally {
       setSaving(null);
     }
@@ -109,15 +102,7 @@ export function ExpenseForm({ tenantId }: ExpenseFormProps) {
             Employee name
           </label>
           <div className="col-span-2">
-            <input
-              id="employee_name"
-              name="employee_name"
-              type="text"
-              value={form.employee_name}
-              onChange={handleChange}
-              placeholder="Jane Smith"
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400"
-            />
+            <EmployeeField employees={employees} value={employee} onChange={setEmployee} />
           </div>
         </div>
 
@@ -167,9 +152,9 @@ export function ExpenseForm({ tenantId }: ExpenseFormProps) {
               onChange={handleChange}
               className="w-36 px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white"
             >
-              {CURRENCIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.value}
+              {SUPPORTED_CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code}
                 </option>
               ))}
             </select>
@@ -206,6 +191,24 @@ export function ExpenseForm({ tenantId }: ExpenseFormProps) {
               value={form.description}
               onChange={handleChange}
               placeholder="Brief description of the expense"
+              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400"
+            />
+          </div>
+        </div>
+
+        {/* Receipt */}
+        <div className="px-5 py-4 grid grid-cols-3 gap-4 items-start">
+          <label htmlFor="receipt_url" className="text-xs text-gray-500 pt-2">
+            Receipt link
+          </label>
+          <div className="col-span-2">
+            <input
+              id="receipt_url"
+              name="receipt_url"
+              type="url"
+              value={form.receipt_url}
+              onChange={handleChange}
+              placeholder="https://"
               className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-400"
             />
           </div>

@@ -17,6 +17,8 @@ type Row = Record<string, unknown>;
 
 export const expensesRouter = new Hono<Vars>();
 
+const receiptUrl = z.string().regex(/^https?:\/\//, 'The receipt link must start with http:// or https://');
+
 const DECISIONS = new Set(['approved', 'rejected', 'paid']);
 
 /** Finance may work on any claim. Everyone else only on their own, and only until it is decided. */
@@ -155,11 +157,12 @@ expensesRouter.post(
       category: z
         .enum(['travel', 'meals', 'equipment', 'software', 'office', 'other'])
         .default('other'),
-      amount: z.number(),
+      amount: z.number().positive(),
       currency: z.string().default('USD'),
       date: z.string(),
       description: z.string().min(1),
       notes: z.string().optional(),
+      receipt_url: receiptUrl.optional(),
       status: z
         .enum(['draft', 'submitted', 'approved', 'rejected', 'paid'])
         .optional()
@@ -354,10 +357,11 @@ expensesRouter.patch(
       employee_id: z.string().optional(),
       employee_name: z.string().optional(),
       category: z.enum(['travel', 'meals', 'equipment', 'software', 'office', 'other']).optional(),
-      amount: z.number().optional(),
+      amount: z.number().positive().optional(),
       currency: z.string().optional(),
       date: z.string().optional(),
       description: z.string().optional(),
+      receipt_url: receiptUrl.optional(),
     }),
   ),
   async (c) => {

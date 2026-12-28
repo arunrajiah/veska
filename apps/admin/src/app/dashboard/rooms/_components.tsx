@@ -2,44 +2,34 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { currentIdentityId } from '@/lib/api-client';
+import { callApi, messageOf } from '../service-desk/_api';
 import {
   Plus,
   X,
   Users,
   MapPin,
-  CheckCircle,
-  Clock,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-react';
 
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface Room {
   id: string;
   name: string;
-  location?: string;
-  floor?: string;
+  location?: string | null;
+  floor?: string | null;
   capacity?: number;
   amenities?: string[];
   status?: string;
-  utilizationPct?: number;
 }
 
 interface Booking {
   id: string;
   roomId: string;
   title: string;
-  startTime: string;
-  endTime: string;
+  startAt: string;
+  endAt: string;
   bookedBy?: string;
   attendeeCount?: number;
   notes?: string;
@@ -49,7 +39,7 @@ interface Booking {
 interface RoomSummary {
   total?: number;
   available?: number;
-  avgUtilization?: number;
+  utilizationRateLast7Days?: number;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -63,8 +53,8 @@ const AMENITY_ICONS: Record<string, string> = {
 
 const STATUS_BADGE: Record<string, string> = {
   available: 'bg-green-100 text-green-700',
-  occupied: 'bg-amber-100 text-amber-700',
-  maintenance: 'bg-red-100 text-red-700',
+  maintenance: 'bg-amber-100 text-amber-700',
+  unavailable: 'bg-red-100 text-red-700',
 };
 
 function todayIso(): string {
@@ -111,20 +101,9 @@ function AddRoomForm({ onClose, onSaved }: { onClose: () => void; onSaved: (r: R
         amenities,
         status: form.status,
       };
-      const res = await fetch(`/api/veska/rooms`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Failed to save room');
-        return;
-      }
-      const saved = (await res.json()) as Room;
-      onSaved(saved);
-    } catch {
-      setError('Failed to save room');
+      onSaved(await callApi<Room>('/rooms', 'POST', body));
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -195,8 +174,8 @@ function AddRoomForm({ onClose, onSaved }: { onClose: () => void; onSaved: (r: R
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
               >
                 <option value="available">Available</option>
-                <option value="occupied">Occupied</option>
                 <option value="maintenance">Maintenance</option>
+                <option value="unavailable">Unavailable</option>
               </select>
             </div>
           </div>
@@ -285,27 +264,15 @@ function BookSlotModal({
     try {
       const body = {
         title: form.title,
-        startTime: `${date}T${form.startTime}:00`,
-        endTime: `${date}T${form.endTime}:00`,
+        bookedBy: currentIdentityId() ?? '',
+        startAt: new Date(`${date}T${form.startTime}:00`).toISOString(),
+        endAt: new Date(`${date}T${form.endTime}:00`).toISOString(),
         attendeeCount: form.attendeeCount ? parseInt(form.attendeeCount) : undefined,
         notes: form.notes || undefined,
       };
-      const res = await fetch(`/api/veska/rooms/${room.id}/bookings`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify(body),
-      });
-      const d = (await res.json()) as Booking & { error?: string; conflict?: boolean };
-      if (!res.ok) {
-        setError(
-          d.error ??
-            (d.conflict ? 'This slot conflicts with an existing booking.' : 'Failed to book room'),
-        );
-        return;
-      }
-      onBooked(d);
-    } catch {
-      setError('Failed to book room');
+      onBooked(await callApi<Booking>(`/rooms/${room.id}/bookings`, 'POST', body));
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -345,6 +312,7 @@ function BookSlotModal({
               <label className="block text-xs text-gray-500 mb-1">Start time</label>
               <input
                 type="time"
+                required
                 value={form.startTime}
                 onChange={(e) => set('startTime', e.target.value)}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
@@ -354,6 +322,7 @@ function BookSlotModal({
               <label className="block text-xs text-gray-500 mb-1">End time</label>
               <input
                 type="time"
+                required
                 value={form.endTime}
                 onChange={(e) => set('endTime', e.target.value)}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
@@ -414,7 +383,7 @@ const HOUR_START = 8;
 const HOUR_END = 20;
 const TOTAL_HOURS = HOUR_END - HOUR_START;
 
-function timeToPercent(timeStr: string, date: string): number {
+function timeToPercent(timeStr: string): number {
   const t = new Date(timeStr);
   const hours = t.getHours() + t.getMinutes() / 60;
   return Math.max(0, Math.min(100, ((hours - HOUR_START) / TOTAL_HOURS) * 100));
@@ -422,12 +391,10 @@ function timeToPercent(timeStr: string, date: string): number {
 
 function DayTimeline({
   room,
-  date,
   bookings,
   onBookSlot,
 }: {
   room: Room;
-  date: string;
   bookings: Booking[];
   onBookSlot: (room: Room, start: string, end: string) => void;
 }) {
@@ -448,8 +415,8 @@ function DayTimeline({
       })}
       {/* Booking blocks */}
       {confirmed.map((b) => {
-        const left = timeToPercent(b.startTime, date);
-        const right = timeToPercent(b.endTime, date);
+        const left = timeToPercent(b.startAt);
+        const right = timeToPercent(b.endAt);
         const width = right - left;
         if (width <= 0) return null;
         return (
@@ -467,7 +434,7 @@ function DayTimeline({
       <div
         className="absolute inset-0 cursor-pointer"
         title="Click to book this room"
-        onClick={() => onBookSlot(room, `${HOUR_START + 9}:00`, `${HOUR_START + 10}:00`)}
+        onClick={() => onBookSlot(room, '09:00', '10:00')}
       />
     </div>
   );
@@ -495,15 +462,15 @@ function RoomsTab({
           <p className="text-2xl font-semibold text-gray-900">{summary.total ?? rooms.length}</p>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <p className="text-xs text-gray-500 mb-1">Available now</p>
+          <p className="text-xs text-gray-500 mb-1">Available rooms</p>
           <p className="text-2xl font-semibold text-green-600">
             {summary.available ?? rooms.filter((r) => r.status === 'available').length}
           </p>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <p className="text-xs text-gray-500 mb-1">Avg utilization</p>
+          <p className="text-xs text-gray-500 mb-1">Utilization, last 7 days</p>
           <p className="text-2xl font-semibold text-gray-900">
-            {summary.avgUtilization != null ? `${Math.round(summary.avgUtilization)}%` : '—'}
+            {summary.utilizationRateLast7Days != null ? `${summary.utilizationRateLast7Days}%` : '-'}
           </p>
         </div>
       </div>
@@ -542,7 +509,7 @@ function RoomsTab({
               </div>
               <div className="flex items-center gap-2">
                 <Users size={13} className="text-gray-400" />
-                <span className="text-xs text-gray-600">Capacity {room.capacity ?? '—'}</span>
+                <span className="text-xs text-gray-600">Capacity {room.capacity ?? '-'}</span>
               </div>
               {room.amenities && room.amenities.length > 0 && (
                 <div className="flex flex-wrap gap-1">
@@ -554,22 +521,6 @@ function RoomsTab({
                       {AMENITY_ICONS[a] ?? ''} {a}
                     </span>
                   ))}
-                </div>
-              )}
-              {room.utilizationPct != null && (
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs text-gray-500">Utilization</span>
-                    <span className="text-xs font-medium text-gray-700">
-                      {room.utilizationPct}%
-                    </span>
-                  </div>
-                  <div className="w-full bg-gray-100 rounded-full h-1.5">
-                    <div
-                      className="bg-indigo-500 h-1.5 rounded-full"
-                      style={{ width: `${room.utilizationPct}%` }}
-                    />
-                  </div>
                 </div>
               )}
               <div className="flex gap-2 pt-1">
@@ -608,30 +559,35 @@ function BookRoomTab({ rooms }: { rooms: Room[] }) {
   const [date, setDate] = useState(todayIso());
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [bookingFor, setBookingFor] = useState<{ room: Room; start: string; end: string } | null>(
     null,
   );
 
   const fetchBookings = useCallback(async (d: string) => {
     setLoading(true);
+    setError('');
     try {
-      const res = await fetch(`/api/veska/rooms/bookings?date=${d}`, {
-        headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-      });
-      if (res.ok) {
-        const data = (await res.json()) as Booking[] | { bookings?: Booking[] };
-        setBookings(Array.isArray(data) ? data : (data.bookings ?? []));
-      }
-    } catch {
-      // noop
+      const from = new Date(`${d}T00:00:00`);
+      const to = new Date(from);
+      to.setDate(to.getDate() + 1);
+      setBookings(
+        await callApi<Booking[]>(`/rooms/bookings?from=${from.toISOString()}&to=${to.toISOString()}`),
+      );
+    } catch (err) {
+      setBookings([]);
+      setError(messageOf(err));
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void fetchBookings(date);
+    if (date) void fetchBookings(date);
   }, [date, fetchBookings]);
+
+  // Rooms under maintenance or taken out of use cannot be booked
+  const bookable = rooms.filter((r) => r.status === 'available');
 
   // Hours labels
   const hourLabels = Array.from({ length: TOTAL_HOURS + 1 }, (_, i) => {
@@ -655,6 +611,12 @@ function BookRoomTab({ rooms }: { rooms: Room[] }) {
         )}
       </div>
 
+      {error && (
+        <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Could not load bookings: {error}
+        </p>
+      )}
+
       {/* Timeline header */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {/* Hour labels */}
@@ -677,7 +639,7 @@ function BookRoomTab({ rooms }: { rooms: Room[] }) {
         </div>
 
         {/* Room rows */}
-        {rooms.map((room) => {
+        {bookable.map((room) => {
           const roomBookings = bookings.filter((b) => b.roomId === room.id);
           return (
             <div
@@ -693,14 +655,14 @@ function BookRoomTab({ rooms }: { rooms: Room[] }) {
               <div className="flex-1 relative">
                 <DayTimeline
                   room={room}
-                  date={date}
                   bookings={roomBookings}
                   onBookSlot={(r, s, end) => setBookingFor({ room: r, start: s, end })}
                 />
               </div>
               <button
                 onClick={() => setBookingFor({ room, start: '09:00', end: '10:00' })}
-                className="flex-shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 transition-colors"
+                disabled={!date}
+                className="disabled:opacity-50 flex-shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 transition-colors"
               >
                 Book slot
               </button>
@@ -708,7 +670,7 @@ function BookRoomTab({ rooms }: { rooms: Room[] }) {
           );
         })}
 
-        {rooms.length === 0 && (
+        {bookable.length === 0 && (
           <div className="px-4 py-12 text-center text-sm text-gray-400">No rooms available.</div>
         )}
       </div>
@@ -739,32 +701,27 @@ export function RoomsClient() {
   const [summary, setSummary] = useState<RoomSummary>({});
   const [loading, setLoading] = useState(true);
   const [showAddRoom, setShowAddRoom] = useState(false);
+  const [error, setError] = useState('');
+
+  const reload = useCallback(async () => {
+    try {
+      const [list, totals] = await Promise.all([
+        callApi<Room[]>('/rooms'),
+        callApi<RoomSummary>('/rooms/summary'),
+      ]);
+      setRooms(list);
+      setSummary(totals);
+      setError('');
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const [roomsRes, summaryRes] = await Promise.all([
-          fetch(`/api/veska/rooms`, {
-            headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-          }),
-          fetch(`/api/veska/rooms/summary`, {
-            headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-          }),
-        ]);
-        if (roomsRes.ok) {
-          const d = (await roomsRes.json()) as Room[] | { rooms?: Room[] };
-          setRooms(Array.isArray(d) ? d : (d.rooms ?? []));
-        }
-        if (summaryRes.ok) {
-          setSummary((await summaryRes.json()) as RoomSummary);
-        }
-      } catch {
-        // noop
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+    void reload();
+  }, [reload]);
 
   return (
     <div className="px-8 py-8 max-w-6xl">
@@ -810,6 +767,10 @@ export function RoomsClient() {
         <div className="flex items-center justify-center py-24">
           <div className="w-8 h-8 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin" />
         </div>
+      ) : error ? (
+        <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Could not load rooms: {error}
+        </p>
       ) : (
         <>
           {tab === 'rooms' && (
@@ -822,8 +783,8 @@ export function RoomsClient() {
       {showAddRoom && (
         <AddRoomForm
           onClose={() => setShowAddRoom(false)}
-          onSaved={(r) => {
-            setRooms((prev) => [...prev, r]);
+          onSaved={() => {
+            void reload();
             setShowAddRoom(false);
           }}
         />

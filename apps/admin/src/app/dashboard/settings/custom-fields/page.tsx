@@ -1,6 +1,8 @@
 import { apiFetch } from '@/lib/api.js';
 import Link from 'next/link';
-import { Plus, Pencil, Trash2, Sliders } from 'lucide-react';
+import { Plus, Sliders } from 'lucide-react';
+import { errorText } from '../_errors.js';
+import RowActions from '../_row-actions.js';
 import type { CustomFieldDef } from '@/components/custom-field-form.js';
 
 const TYPE_COLORS: Record<string, string> = {
@@ -22,17 +24,14 @@ const ENTITY_LABELS: Record<string, string> = {
   contact: 'Contact',
 };
 
-async function fetchDefs(): Promise<CustomFieldDef[]> {
-  try {
-    const data = await apiFetch<CustomFieldDef[] | { data?: CustomFieldDef[] }>('/api/v1/custom-fields/defs', '');
-    return Array.isArray(data) ? data : (data.data ?? []);
-  } catch {
-    return [];
-  }
-}
-
 export default async function CustomFieldsPage() {
-  const defs = await fetchDefs();
+  let defs: CustomFieldDef[] = [];
+  let error = '';
+  try {
+    defs = await apiFetch<CustomFieldDef[]>('/api/v1/custom-fields/defs?all=true', '');
+  } catch (err) {
+    error = errorText(err, 'Could not load custom fields.');
+  }
 
   // Group by entityType
   const grouped = defs.reduce<Record<string, CustomFieldDef[]>>((acc, def) => {
@@ -66,7 +65,13 @@ export default async function CustomFieldsPage() {
         </Link>
       </div>
 
-      {defs.length === 0 ? (
+      {error && (
+        <p className="mb-6 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
+      {error ? null : defs.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-20 text-center">
           <Sliders size={36} className="mx-auto mb-3 text-gray-300" />
           <p className="text-gray-600 font-medium mb-1">No custom fields yet</p>
@@ -167,19 +172,10 @@ export default async function CustomFieldsPage() {
                               </span>
                             </td>
                             <td className="px-4 py-3">
-                              <div className="flex items-center justify-end gap-2">
-                                <Link
-                                  href={`/dashboard/settings/custom-fields/${def.id}/edit` as any}
-                                  className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-900 border border-gray-200 px-2 py-1 rounded-lg transition-colors"
-                                >
-                                  <Pencil size={11} />
-                                  Edit
-                                </Link>
-                                <button className="inline-flex items-center gap-1 text-xs text-red-400 hover:text-red-600 border border-red-100 px-2 py-1 rounded-lg transition-colors">
-                                  <Trash2 size={11} />
-                                  Delete
-                                </button>
-                              </div>
+                              <RowActions
+                                path={`/custom-fields/defs/${def.id}`}
+                                enabled={def.enabled !== false}
+                              />
                             </td>
                           </tr>
                         ))}

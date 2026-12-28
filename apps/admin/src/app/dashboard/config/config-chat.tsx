@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Wand2, Send, Loader2, CheckCircle2, XCircle, ChevronDown } from 'lucide-react';
+import { errorText } from '../settings/_errors';
 
 interface ConfigChange {
   type: 'entity_definition' | 'workflow_definition' | 'role' | 'channel_config' | 'tenant_settings';
@@ -30,8 +31,6 @@ interface ConversationItem {
   status: 'pending' | 'proposing' | 'proposed' | 'applying' | 'applied' | 'rejected' | 'error';
   error?: string;
 }
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
 
 function operationBadge(op: ConfigChange['operation']) {
   const styles = {
@@ -175,14 +174,12 @@ export default function ConfigChat() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-tenant-id': TENANT_ID,
         },
         body: JSON.stringify({ request }),
       });
 
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `HTTP ${res.status}`);
+        throw new Error(`API error ${res.status}: ${await res.text()}`);
       }
 
       const diff: ConfigDiff = await res.json();
@@ -197,7 +194,7 @@ export default function ConfigChat() {
             ? {
                 ...item,
                 status: 'error',
-                error: err instanceof Error ? err.message : 'Unknown error',
+                error: errorText(err),
               }
             : item,
         ),
@@ -215,12 +212,10 @@ export default function ConfigChat() {
     try {
       const res = await fetch(`/api/veska/config/apply/${diffId}`, {
         method: 'POST',
-        headers: { 'x-tenant-id': TENANT_ID },
       });
 
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `HTTP ${res.status}`);
+        throw new Error(`API error ${res.status}: ${await res.text()}`);
       }
 
       setConversation((prev) =>
@@ -233,7 +228,7 @@ export default function ConfigChat() {
             ? {
                 ...item,
                 status: 'error',
-                error: err instanceof Error ? err.message : 'Unknown error',
+                error: errorText(err),
               }
             : item,
         ),
@@ -359,7 +354,7 @@ export default function ConfigChat() {
 
         <div className="px-5 py-4 border-t border-gray-100">
           <p className="text-xs text-gray-400">
-            Changes are proposed first — you review and apply.
+            Changes are proposed first. You review and apply.
           </p>
         </div>
       </div>

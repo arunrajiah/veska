@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation';
+import ProjectForm from './project-form';
 
 export default function NewProjectPage() {
-  redirect('/dashboard/projects?new=true');
+  return <ProjectForm />;
 }

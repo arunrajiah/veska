@@ -1,18 +1,15 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
+import { load, loadPeople } from '../../service-desk/_load';
 import { CourseDetailClient } from './_components.js';
-import type { Course } from '../page.js';
+import type { Course, Enrollment } from '../page.js';
 
 export default async function CourseDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-  let course: Course | null = null;
-  try {
-    course = await apiFetch<Course>(`/api/v1/lms/${id}`, tenantId);
-  } catch {
-    course = null;
-  }
+  const [{ data: course, error, status }, enrollments, people] = await Promise.all([
+    load<Course>(`/lms/courses/${encodeURIComponent(id)}`),
+    load<Enrollment[]>(`/lms/enrollments?courseId=${encodeURIComponent(id)}`),
+    loadPeople(),
+  ]);
 
   if (!course) {
     return (
@@ -20,10 +17,17 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ i
         <Link href="/dashboard/lms" className="text-xs text-gray-400 hover:text-gray-700">
           ← LMS
         </Link>
-        <p className="text-gray-500 text-sm mt-4">Course not found.</p>
+        <p className="text-gray-500 text-sm mt-4">{status === 404 ? 'Course not found.' : error}</p>
       </div>
     );
   }
 
-  return <CourseDetailClient course={course} />;
+  return (
+    <CourseDetailClient
+      course={course}
+      enrollments={enrollments.data ?? []}
+      enrollmentsError={enrollments.error}
+      people={people}
+    />
+  );
 }

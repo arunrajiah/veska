@@ -5,67 +5,103 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Plus, X } from 'lucide-react';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import {
+  PO_STATUS_COLORS,
+  fmtDate,
+  label,
+  money,
+  send,
+  today,
+  type ProductOption,
+} from '../../inventory/_shared.js';
 
 export interface PurchaseOrder {
   id: string;
+  createdAt: string;
   data: {
-    poNumber?: string;
-    vendorId?: string;
-    vendorName?: string;
-    status?: 'draft' | 'sent' | 'acknowledged' | 'partial' | 'received' | 'cancelled';
-    items?: Array<{ description: string; quantity: number; unitPrice: number; total: number }>;
-    subtotal?: number;
-    tax?: number;
+    number?: string;
+    vendor_id?: string;
+    vendor_name?: string;
+    status?: string;
+    items?: Array<{
+      description: string;
+      quantity: number;
+      unit_price: number;
+      product_id?: string;
+    }>;
     total?: number;
-    orderDate?: string;
-    expectedDate?: string;
+    order_date?: string;
+    expected_date?: string;
     notes?: string;
   };
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-600',
-  sent: 'bg-blue-100 text-blue-700',
-  acknowledged: 'bg-indigo-100 text-indigo-700',
-  partial: 'bg-orange-100 text-orange-700',
-  received: 'bg-green-100 text-green-700',
-  cancelled: 'bg-red-100 text-red-600',
-};
-
-const TABS = ['all', 'draft', 'sent', 'acknowledged', 'partial', 'received', 'cancelled'] as const;
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+export interface VendorOption {
+  id: string;
+  data: { name?: string; status?: string };
 }
 
-function fmtMoney(n?: number) {
-  if (n == null) return '$0.00';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
+const TABS = [
+  'all',
+  'draft',
+  'pending_approval',
+  'approved',
+  'ordered',
+  'partial_received',
+  'received',
+  'cancelled',
+] as const;
 
 interface LineItem {
+  product_id: string;
   description: string;
   quantity: number;
-  unitPrice: number;
+  unit_price: number;
 }
 
-function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+const emptyLine = (): LineItem => ({ product_id: '', description: '', quantity: 1, unit_price: 0 });
+
+function NewPOSlideOver({
+  vendors,
+  products,
+  currency,
+  onClose,
+  onSaved,
+}: {
+  vendors: VendorOption[];
+  products: ProductOption[];
+  currency: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
+  const [items, setItems] = useState<LineItem[]>([emptyLine()]);
 
   function addItem() {
-    setItems((prev) => [...prev, { description: '', quantity: 1, unitPrice: 0 }]);
+    setItems((prev) => [...prev, emptyLine()]);
   }
 
   function removeItem(i: number) {
     setItems((prev) => prev.filter((_, idx) => idx !== i));
+  }
+
+  function pickProduct(i: number, productId: string) {
+    const product = products.find((p) => p.id === productId);
+    setItems((prev) =>
+      prev.map((item, idx) =>
+        idx !== i
+          ? item
+          : product
+            ? {
+                ...item,
+                product_id: product.id,
+                description: product.data.name ?? '',
+                unit_price: Number(product.data.cost_price ?? 0),
+              }
+            : { ...item, product_id: '' },
+      ),
+    );
   }
 
   function updateItem(i: number, field: keyof LineItem, value: string) {
@@ -78,40 +114,25 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
     );
   }
 
-  const subtotal = items.reduce((s, item) => s + item.quantity * item.unitPrice, 0);
+  const total = items.reduce((s, item) => s + item.quantity * item.unit_price, 0);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const lineItems = items.map((item) => ({
-      description: item.description,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      total: item.quantity * item.unitPrice,
-    }));
-    const body = {
-      vendorName: fd.get('vendorName') as string,
-      expectedDate: (fd.get('expectedDate') as string) || undefined,
-      notes: (fd.get('notes') as string) || undefined,
-      items: lineItems,
-      subtotal,
-      tax: 0,
-      total: subtotal,
-      status: 'draft',
-    };
     try {
-      const res = await fetch(`/api/veska/purchasing/orders`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({ data: body }),
+      await send('POST', '/purchasing/orders', {
+        vendor_id: fd.get('vendor_id') as string,
+        order_date: (fd.get('order_date') as string) || undefined,
+        expected_date: (fd.get('expected_date') as string) || undefined,
+        notes: (fd.get('notes') as string) || undefined,
+        items: items.map(({ product_id, ...item }) => ({
+          ...item,
+          ...(product_id ? { product_id } : {}),
+        })),
+        total,
       });
-      if (!res.ok) throw new Error(await res.text());
       onSaved();
       onClose();
     } catch (err) {
@@ -133,22 +154,52 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
         </div>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Vendor Name *</label>
-            <input
-              name="vendorName"
+            <label className="block text-xs font-medium text-gray-700 mb-1">Vendor *</label>
+            <select
+              name="vendor_id"
               required
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
+              defaultValue=""
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+            >
+              <option value="">Select a vendor</option>
+              {vendors
+                .filter((v) => (v.data.status ?? 'active') === 'active')
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.data.name}
+                  </option>
+                ))}
+            </select>
+            {vendors.length === 0 && (
+              <p className="text-xs text-gray-500 mt-1">
+                No vendors yet.{' '}
+                <Link href="/dashboard/purchasing/vendors?new=true" className="underline">
+                  Add a vendor
+                </Link>{' '}
+                first.
+              </p>
+            )}
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Expected Delivery Date
-            </label>
-            <input
-              name="expectedDate"
-              type="date"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Order Date</label>
+              <input
+                name="order_date"
+                type="date"
+                defaultValue={today()}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Expected Delivery Date
+              </label>
+              <input
+                name="expected_date"
+                type="date"
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
@@ -173,9 +224,25 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
             <div className="space-y-2">
               {items.map((item, i) => (
                 <div key={i} className="grid grid-cols-12 gap-2 items-start">
-                  <div className="col-span-5">
-                    {i === 0 && <p className="text-xs text-gray-400 mb-1">Description</p>}
+                  <div className="col-span-5 space-y-1">
+                    {i === 0 && (
+                      <p className="text-xs text-gray-400 mb-1">Product and description</p>
+                    )}
+                    <select
+                      value={item.product_id}
+                      onChange={(e) => pickProduct(i, e.target.value)}
+                      className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+                    >
+                      <option value="">Not a stocked product</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.data.name}
+                          {p.data.sku ? ` (${p.data.sku})` : ''}
+                        </option>
+                      ))}
+                    </select>
                     <input
+                      required
                       value={item.description}
                       onChange={(e) => updateItem(i, 'description', e.target.value)}
                       placeholder="Item description"
@@ -186,7 +253,9 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
                     {i === 0 && <p className="text-xs text-gray-400 mb-1">Qty</p>}
                     <input
                       type="number"
-                      min="1"
+                      min="0.01"
+                      step="any"
+                      required
                       value={item.quantity}
                       onChange={(e) => updateItem(i, 'quantity', e.target.value)}
                       className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
@@ -198,15 +267,15 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
                       type="number"
                       min="0"
                       step="0.01"
-                      value={item.unitPrice}
-                      onChange={(e) => updateItem(i, 'unitPrice', e.target.value)}
+                      value={item.unit_price}
+                      onChange={(e) => updateItem(i, 'unit_price', e.target.value)}
                       className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
                     />
                   </div>
                   <div className="col-span-1 flex items-end justify-center pb-1.5">
                     {i === 0 && <p className="text-xs text-gray-400 mb-1 invisible">×</p>}
                     <p className="text-xs text-gray-500 font-mono">
-                      ${(item.quantity * item.unitPrice).toFixed(2)}
+                      {money(item.quantity * item.unit_price, currency)}
                     </p>
                   </div>
                   <div className="col-span-1 flex items-end pb-1.5">
@@ -225,7 +294,7 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
               ))}
             </div>
             <div className="mt-3 flex justify-end">
-              <p className="text-sm font-semibold text-gray-900">Total: {fmtMoney(subtotal)}</p>
+              <p className="text-sm font-semibold text-gray-900">Total: {money(total, currency)}</p>
             </div>
           </div>
 
@@ -252,22 +321,33 @@ function NewPOSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: ()
   );
 }
 
-export function OrdersClient({ orders: initialOrders }: { orders: PurchaseOrder[] }) {
+export function OrdersClient({
+  orders,
+  vendors,
+  products,
+  currency,
+}: {
+  orders: PurchaseOrder[];
+  vendors: VendorOption[];
+  products: ProductOption[];
+  currency: string;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
   const [tab, setTab] = useState<(typeof TABS)[number]>('all');
   const [showNew, setShowNew] = useState(searchParams.get('new') === 'true');
-  const [orders, setOrders] = useState(initialOrders);
 
   const filtered = tab === 'all' ? orders : orders.filter((o) => o.data.status === tab);
 
   const stats = {
     total: orders.length,
     draft: orders.filter((o) => o.data.status === 'draft').length,
-    sent: orders.filter((o) => o.data.status === 'sent').length,
+    ordered: orders.filter((o) => o.data.status === 'ordered').length,
     received: orders.filter((o) => o.data.status === 'received').length,
-    totalValue: orders.reduce((s, o) => s + (o.data.total ?? 0), 0),
+    totalValue: orders
+      .filter((o) => o.data.status !== 'cancelled')
+      .reduce((s, o) => s + Number(o.data.total ?? 0), 0),
   };
 
   return (
@@ -291,9 +371,9 @@ export function OrdersClient({ orders: initialOrders }: { orders: PurchaseOrder[
         {[
           { label: 'Total', value: stats.total },
           { label: 'Draft', value: stats.draft },
-          { label: 'Sent', value: stats.sent },
+          { label: 'Ordered', value: stats.ordered },
           { label: 'Received', value: stats.received },
-          { label: 'Total Value', value: fmtMoney(stats.totalValue) },
+          { label: 'Total Value', value: money(stats.totalValue, currency) },
         ].map((s) => (
           <div key={s.label} className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
             <p className="text-xs text-gray-500 mb-1">{s.label}</p>
@@ -314,7 +394,7 @@ export function OrdersClient({ orders: initialOrders }: { orders: PurchaseOrder[
                 : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
           >
-            {t}
+            {label(t)}
           </button>
         ))}
       </div>
@@ -353,26 +433,28 @@ export function OrdersClient({ orders: initialOrders }: { orders: PurchaseOrder[
                         href={`/dashboard/purchasing/orders/${o.id}`}
                         className="font-mono text-xs text-gray-700 hover:text-gray-900"
                       >
-                        {o.data.poNumber ?? o.id.slice(0, 8).toUpperCase()}
+                        {o.data.number ?? o.id.slice(0, 8).toUpperCase()}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-gray-700">{o.data.vendorName ?? '—'}</td>
+                    <td className="px-4 py-3 text-gray-700">{o.data.vendor_name ?? '-'}</td>
                     <td className="px-4 py-3 text-gray-500 text-xs">
                       {o.data.items?.length ?? 0} item(s)
                     </td>
                     <td className="px-4 py-3 text-right font-medium text-gray-800">
-                      {fmtMoney(o.data.total)}
+                      {money(o.data.total, currency)}
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${PO_STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {status}
+                        {label(status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{fmtDate(o.data.orderDate)}</td>
                     <td className="px-4 py-3 text-xs text-gray-500">
-                      {fmtDate(o.data.expectedDate)}
+                      {fmtDate(o.data.order_date)}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-gray-500">
+                      {fmtDate(o.data.expected_date)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Link
@@ -392,6 +474,9 @@ export function OrdersClient({ orders: initialOrders }: { orders: PurchaseOrder[
 
       {showNew && (
         <NewPOSlideOver
+          vendors={vendors}
+          products={products}
+          currency={currency}
           onClose={() => setShowNew(false)}
           onSaved={() =>
             startTransition(() => {

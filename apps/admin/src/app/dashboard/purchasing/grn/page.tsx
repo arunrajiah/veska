@@ -1,17 +1,26 @@
-import { apiFetch } from '@/lib/api.js';
 import { GRNClient } from './_components.js';
 import type { GRN } from './_components.js';
+import type { PurchaseOrder } from '../orders/_components.js';
+import type { ProductOption, WarehouseOption } from '../../inventory/_shared.js';
+import { LoadError, load } from '../../inventory/_server.js';
 
 export default async function GRNListPage() {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+  const [grns, orders, products, warehouses] = await Promise.all([
+    load<GRN[]>('/grn', []),
+    load<PurchaseOrder[]>('/purchasing/orders', []),
+    load<ProductOption[]>('/inventory/products', []),
+    load<WarehouseOption[]>('/inventory/warehouses', []),
+  ]);
 
-  let grns: GRN[] = [];
-  try {
-    const res = await apiFetch<{ data: GRN[] } | GRN[]>('/api/v1/grn?limit=50', tenantId);
-    grns = Array.isArray(res) ? res : (res.data ?? []);
-  } catch {
-    grns = [];
-  }
-
-  return <GRNClient grns={grns} />;
+  return (
+    <>
+      <LoadError errors={[grns.error, orders.error, products.error, warehouses.error]} />
+      <GRNClient
+        grns={grns.data}
+        orders={orders.data}
+        products={products.data}
+        warehouses={warehouses.data}
+      />
+    </>
+  );
 }

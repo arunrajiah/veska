@@ -5,89 +5,104 @@ import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
 import { handleRouteError } from '../lib/api-error.js';
+import { companyName } from '../lib/company.js';
 
 export const payrollRunsRouter = new Hono<{ Variables: TenantContext }>();
 
 // ── Helpers ────────────────────────────────────────────────────
 
-function computeGrossPay(baseSalary: number, period: string, hoursWorked: number): number {
-  // If salary looks hourly (< 200), use hours-based calc when hours available
-  if (hoursWorked > 0 && baseSalary < 200) {
-    return hoursWorked * baseSalary;
-  }
-  if (period === 'bi-weekly') return baseSalary / 26 * 2;
-  if (period === 'weekly') return baseSalary / 52;
-  // monthly (default)
-  return baseSalary;
+/** The period dates go out as plain days, so no time zone can shift them. */
+const RUN = sql`*, "periodStart"::text AS "periodStart", "periodEnd"::text AS "periodEnd"`;
+
+const PERIODS_PER_YEAR: Record<string, number> = { monthly: 12, 'bi-weekly': 26, weekly: 52 };
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/** A salary is a yearly amount. For hourly staff it is the rate per hour. */
+function computeGrossPay(emp: Record<string, unknown>, period: string, hoursWorked: number): number {
+  const salary = Number(emp['salary'] ?? 0) || 0;
+  // Older records have no pay type. Nobody earns under 200 a year, so that is an hourly rate.
+  const hourly = emp['pay_type'] ? emp['pay_type'] === 'hourly' : salary < 200;
+  return cents(hourly ? hoursWorked * salary : salary / (PERIODS_PER_YEAR[period] ?? 12));
 }
 
-function computeDeductions(grossPay: number) {
-  const taxDeduction = grossPay * 0.20;
-  const socialSecurity = grossPay * 0.062;
-  const medicare = grossPay * 0.0145;
-  const otherDeductions = 0;
-  const totalDeductions = taxDeduction + socialSecurity + medicare + otherDeductions;
-  return { taxDeduction, socialSecurity, medicare, otherDeductions, totalDeductions };
-}
+type Deductions = { taxDeduction: number; socialSecurity: number; medicare: number; otherDeductions: number };
+const DEDUCTIONS = ['taxDeduction', 'socialSecurity', 'medicare', 'otherDeductions'] as const;
 
+/**
+ * Tax and other withholding depend on the country and on each person, so they are never guessed.
+ * They start at zero, are entered per employee, and survive a recalculation.
+ */
 async function buildPayrollItems(
   tenantId: string,
   runId: string,
   period: string,
   periodStart: string,
   periodEnd: string,
+  currency: string,
 ) {
-  // Fetch active employees from entityRecords
+  const entered = new Map<string, Deductions>();
+  const existing = await sharedDb.execute(sql`
+    SELECT "employeeId", "taxDeduction", "socialSecurity", medicare, "otherDeductions"
+    FROM "payrollItems" WHERE "runId" = ${runId} AND "tenantId" = ${tenantId}
+  `);
+  for (const row of existing.rows as Array<Record<string, unknown>>) {
+    entered.set(
+      String(row['employeeId']),
+      Object.fromEntries(DEDUCTIONS.map((k) => [k, Number(row[k] ?? 0)])) as Deductions,
+    );
+  }
+
+  // Someone paid in another currency belongs in a run of that currency.
   const empResult = await sharedDb.execute(sql`
     SELECT id, data
     FROM "entityRecords"
     WHERE "tenantId" = ${tenantId}
-      AND "entityType" = 'Employee'
+      AND lower("entityType") = 'employee'
       AND data->>'status' = 'active'
       AND "deletedAt" IS NULL
+      AND upper(COALESCE(NULLIF(data->>'currency', ''), ${currency}::text)) = ${currency}
   `);
 
   type EmpRow = { id: string; data: Record<string, unknown> };
-  const employees = empResult.rows as EmpRow[];
-
   const items: Array<Record<string, unknown>> = [];
 
-  for (const emp of employees) {
-    const employeeId = String(emp.data['id'] ?? emp.id);
-    const employeeName = String(emp.data['name'] ?? emp.data['fullName'] ?? 'Unknown');
-    const employeeEmail = emp.data['email'] ? String(emp.data['email']) : null;
-    const baseSalary = Number(emp.data['salary'] ?? 0);
+  for (const emp of empResult.rows as EmpRow[]) {
+    const d = emp.data;
+    const employeeId = String(emp.id);
+    const fullName = [d['first_name'] ?? d['firstName'], d['last_name'] ?? d['lastName']].filter(Boolean).join(' ');
+    const employeeName = fullName || String(d['name'] ?? d['fullName'] ?? 'Unknown');
 
-    // Query hours worked from timeEntries
+    // Hours count once they are approved on the time screens
     const hoursResult = await sharedDb.execute(sql`
-      SELECT COALESCE(SUM(minutes), 0) / 60.0 AS hours
-      FROM "timeEntries"
+      SELECT COALESCE(SUM((data->>'hours')::numeric), 0) AS hours
+      FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
-        AND "userId" = ${employeeId}
-        AND date BETWEEN ${periodStart}::date AND ${periodEnd}::date
+        AND "entityType" = 'TimeEntry'
+        AND "deletedAt" IS NULL
+        AND data->>'employee_id' = ${employeeId}
+        AND data->>'status' = 'approved'
+        AND left(data->>'date', 10) BETWEEN ${periodStart} AND ${periodEnd}
     `);
     const hoursWorked = Number((hoursResult.rows[0] as { hours: string } | undefined)?.hours ?? 0);
 
-    const grossPay = computeGrossPay(baseSalary, period, hoursWorked);
-    const { taxDeduction, socialSecurity, medicare, otherDeductions, totalDeductions } = computeDeductions(grossPay);
-    const netPay = grossPay - totalDeductions;
+    const grossPay = computeGrossPay(d, period, hoursWorked);
+    const deductions = entered.get(employeeId) ?? { taxDeduction: 0, socialSecurity: 0, medicare: 0, otherDeductions: 0 };
+    const totalDeductions = cents(DEDUCTIONS.reduce((n, k) => n + deductions[k], 0));
 
     items.push({
       tenantId,
       runId,
       employeeId,
       employeeName,
-      employeeEmail,
-      baseSalary,
+      employeeEmail: d['email'] ? String(d['email']) : null,
+      baseSalary: Number(d['salary'] ?? 0) || 0,
       hoursWorked: hoursWorked > 0 ? hoursWorked : null,
       overtimeHours: 0,
       grossPay,
-      taxDeduction,
-      socialSecurity,
-      medicare,
-      otherDeductions,
+      ...deductions,
       totalDeductions,
-      netPay,
+      netPay: cents(grossPay - totalDeductions),
     });
   }
 
@@ -127,7 +142,10 @@ async function insertItemsAndUpdateTotals(
     `);
   }
 
-  // Update run totals
+  await updateRunTotals(tenantId, runId);
+}
+
+async function updateRunTotals(tenantId: string, runId: string) {
   await sharedDb.execute(sql`
     UPDATE "payrollRuns"
     SET
@@ -200,7 +218,7 @@ payrollRunsRouter.get('/', zValidator('query', listRunsQuerySchema), async (c) =
     const { status, year: yearNum } = c.req.valid('query');
 
     const result = await sharedDb.execute(sql`
-      SELECT *
+      SELECT ${RUN}
       FROM "payrollRuns"
       WHERE "tenantId" = ${tenantId}
         AND (${status ?? null}::text IS NULL OR status = ${status ?? null})
@@ -219,11 +237,11 @@ payrollRunsRouter.get('/', zValidator('query', listRunsQuerySchema), async (c) =
 const createRunSchema = z.object({
   name: z.string().min(1),
   period: z.enum(['monthly', 'bi-weekly', 'weekly']),
-  periodStart: z.string(),
-  periodEnd: z.string(),
-  currency: z.string().default('USD'),
+  periodStart: z.string().date(),
+  periodEnd: z.string().date(),
+  currency: z.string().length(3).toUpperCase().default('USD'),
   notes: z.string().optional(),
-});
+}).refine((r) => r.periodEnd >= r.periodStart, { message: 'The period must end after it starts', path: ['periodEnd'] });
 
 payrollRunsRouter.post('/', zValidator('json', createRunSchema), async (c) => {
   try {
@@ -239,19 +257,19 @@ payrollRunsRouter.post('/', zValidator('json', createRunSchema), async (c) => {
         ${body.periodStart}::date, ${body.periodEnd}::date,
         ${body.currency}, ${body.notes ?? null}
       )
-      RETURNING *
+      RETURNING id
     `);
 
     const run = runResult.rows[0] as { id: string } | undefined;
     if (!run) return c.json({ error: 'Failed to create payroll run' }, 500);
 
     // Build and insert payroll items
-    const items = await buildPayrollItems(tenantId, run.id, body.period, body.periodStart, body.periodEnd);
+    const items = await buildPayrollItems(tenantId, run.id, body.period, body.periodStart, body.periodEnd, body.currency);
     await insertItemsAndUpdateTotals(tenantId, run.id, items);
 
     // Return run with items
     const updatedRun = await sharedDb.execute(sql`
-      SELECT * FROM "payrollRuns" WHERE id = ${run.id} AND "tenantId" = ${tenantId} LIMIT 1
+      SELECT ${RUN} FROM "payrollRuns" WHERE id = ${run.id} AND "tenantId" = ${tenantId} LIMIT 1
     `);
     const itemsResult = await sharedDb.execute(sql`
       SELECT * FROM "payrollItems" WHERE "runId" = ${run.id} AND "tenantId" = ${tenantId} ORDER BY "employeeName"
@@ -271,7 +289,7 @@ payrollRunsRouter.get('/:id', async (c) => {
     const id = c.req.param('id');
 
     const runResult = await sharedDb.execute(sql`
-      SELECT * FROM "payrollRuns" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
+      SELECT ${RUN} FROM "payrollRuns" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
     `);
     if (!runResult.rows[0]) return c.json({ error: 'Not found' }, 404);
 
@@ -290,7 +308,7 @@ payrollRunsRouter.get('/:id', async (c) => {
 const updateRunSchema = z.object({
   name: z.string().min(1).optional(),
   notes: z.string().optional(),
-  currency: z.string().optional(),
+  currency: z.string().length(3).toUpperCase().optional(),
 });
 
 payrollRunsRouter.put('/:id', zValidator('json', updateRunSchema), async (c) => {
@@ -314,7 +332,7 @@ payrollRunsRouter.put('/:id', zValidator('json', updateRunSchema), async (c) => 
         currency   = COALESCE(${body.currency ?? null}, currency),
         "updatedAt" = now()
       WHERE id = ${id} AND "tenantId" = ${tenantId}
-      RETURNING *
+      RETURNING ${RUN}
     `);
 
     return c.json(result.rows[0]);
@@ -360,7 +378,7 @@ const updateStatusSchema = z.object({
 
 payrollRunsRouter.put('/:id/status', zValidator('json', updateStatusSchema), async (c) => {
   try {
-    const { tenantId } = c.get('tenantCtx');
+    const { tenantId, identityId } = c.get('tenantCtx');
     const id = c.req.param('id');
     const { status, approvedBy } = c.req.valid('json');
 
@@ -375,6 +393,15 @@ payrollRunsRouter.put('/:id/status', zValidator('json', updateStatusSchema), asy
       return c.json({ error: `Cannot transition from '${existing.status}' to '${status}'` }, 400);
     }
 
+    if (status === 'approved' || status === 'paid') {
+      const negative = await sharedDb.execute(sql`
+        SELECT "employeeName" FROM "payrollItems"
+        WHERE "runId" = ${id} AND "tenantId" = ${tenantId} AND "netPay" < 0 LIMIT 1
+      `);
+      const row = negative.rows[0] as { employeeName: string } | undefined;
+      if (row) return c.json({ error: `The deductions for ${row.employeeName} are higher than the gross pay` }, 400);
+    }
+
     const isApproving = status === 'approved';
     const isPaying = status === 'paid';
 
@@ -382,12 +409,12 @@ payrollRunsRouter.put('/:id/status', zValidator('json', updateStatusSchema), asy
       UPDATE "payrollRuns"
       SET
         status      = ${status},
-        "approvedBy" = CASE WHEN ${isApproving} THEN COALESCE(${approvedBy ?? null}, "approvedBy") ELSE "approvedBy" END,
+        "approvedBy" = CASE WHEN ${isApproving} THEN COALESCE(${approvedBy ?? identityId ?? null}::text, "approvedBy") ELSE "approvedBy" END,
         "approvedAt" = CASE WHEN ${isApproving} AND "approvedAt" IS NULL THEN now() ELSE "approvedAt" END,
         "paidAt"    = CASE WHEN ${isPaying} AND "paidAt" IS NULL THEN now() ELSE "paidAt" END,
         "updatedAt" = now()
       WHERE id = ${id} AND "tenantId" = ${tenantId}
-      RETURNING *
+      RETURNING ${RUN}
     `);
 
     return c.json(result.rows[0]);
@@ -404,7 +431,7 @@ payrollRunsRouter.post('/:id/recalculate', async (c) => {
     const id = c.req.param('id');
 
     const check = await sharedDb.execute(sql`
-      SELECT id, status, period, "periodStart", "periodEnd"
+      SELECT id, status, period, currency, "periodStart"::text AS "periodStart", "periodEnd"::text AS "periodEnd"
       FROM "payrollRuns"
       WHERE id = ${id} AND "tenantId" = ${tenantId}
       LIMIT 1
@@ -413,6 +440,7 @@ payrollRunsRouter.post('/:id/recalculate', async (c) => {
       id: string;
       status: string;
       period: string;
+      currency: string;
       periodStart: string;
       periodEnd: string;
     } | undefined;
@@ -422,23 +450,15 @@ payrollRunsRouter.post('/:id/recalculate', async (c) => {
       return c.json({ error: 'Recalculation only allowed for draft or processing runs' }, 400);
     }
 
-    // Delete existing items
+    // Built before the old items go, because it reads the deductions entered on them
+    const items = await buildPayrollItems(tenantId, id, run.period, run.periodStart, run.periodEnd, run.currency);
     await sharedDb.execute(sql`
       DELETE FROM "payrollItems" WHERE "runId" = ${id} AND "tenantId" = ${tenantId}
     `);
-
-    const periodStart = typeof run.periodStart === 'string'
-      ? run.periodStart.slice(0, 10)
-      : new Date(run.periodStart as unknown as string).toISOString().slice(0, 10);
-    const periodEnd = typeof run.periodEnd === 'string'
-      ? run.periodEnd.slice(0, 10)
-      : new Date(run.periodEnd as unknown as string).toISOString().slice(0, 10);
-
-    const items = await buildPayrollItems(tenantId, id, run.period, periodStart, periodEnd);
     await insertItemsAndUpdateTotals(tenantId, id, items);
 
     const updatedRun = await sharedDb.execute(sql`
-      SELECT * FROM "payrollRuns" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
+      SELECT ${RUN} FROM "payrollRuns" WHERE id = ${id} AND "tenantId" = ${tenantId} LIMIT 1
     `);
     const itemsResult = await sharedDb.execute(sql`
       SELECT * FROM "payrollItems" WHERE "runId" = ${id} AND "tenantId" = ${tenantId} ORDER BY "employeeName"
@@ -447,6 +467,65 @@ payrollRunsRouter.post('/:id/recalculate', async (c) => {
     return c.json({ ...updatedRun.rows[0], items: itemsResult.rows });
   } catch (err) {
     return handleRouteError(c, err, 'POST /payroll-runs/:id/recalculate');
+  }
+});
+
+// ── Items: list and enter deductions ───────────────────────────
+
+payrollRunsRouter.get('/:id/items', async (c) => {
+  try {
+    const { tenantId } = c.get('tenantCtx');
+    const result = await sharedDb.execute(sql`
+      SELECT * FROM "payrollItems"
+      WHERE "runId" = ${c.req.param('id')} AND "tenantId" = ${tenantId} ORDER BY "employeeName"
+    `);
+    return c.json(result.rows);
+  } catch (err) {
+    return handleRouteError(c, err, 'GET /payroll-runs/:id/items');
+  }
+});
+
+const amount = z.number().min(0).max(99999999);
+const deductionsSchema = z.object({
+  taxDeduction: amount,
+  socialSecurity: amount,
+  medicare: amount,
+  otherDeductions: amount,
+});
+
+payrollRunsRouter.put('/:id/items/:itemId', zValidator('json', deductionsSchema), async (c) => {
+  try {
+    const { tenantId } = c.get('tenantCtx');
+    const { id, itemId } = c.req.param();
+    const body = c.req.valid('json');
+
+    const found = await sharedDb.execute(sql`
+      SELECT r.status, i."grossPay" FROM "payrollItems" i
+      JOIN "payrollRuns" r ON r.id = i."runId" AND r."tenantId" = i."tenantId"
+      WHERE i.id = ${itemId} AND i."runId" = ${id} AND i."tenantId" = ${tenantId}
+    `);
+    const row = found.rows[0] as { status: string; grossPay: string } | undefined;
+    if (!row) return c.json({ error: 'Not found' }, 404);
+    if (!['draft', 'processing'].includes(row.status)) {
+      return c.json({ error: 'Deductions can only be changed before the run is approved' }, 400);
+    }
+
+    const total = cents(DEDUCTIONS.reduce((n, k) => n + body[k], 0));
+    const net = cents(Number(row.grossPay) - total);
+    if (net < 0) return c.json({ error: 'The deductions are higher than the gross pay' }, 400);
+
+    const result = await sharedDb.execute(sql`
+      UPDATE "payrollItems"
+      SET "taxDeduction" = ${body.taxDeduction}, "socialSecurity" = ${body.socialSecurity},
+        medicare = ${body.medicare}, "otherDeductions" = ${body.otherDeductions},
+        "totalDeductions" = ${total}, "netPay" = ${net}
+      WHERE id = ${itemId} AND "tenantId" = ${tenantId}
+      RETURNING *
+    `);
+    await updateRunTotals(tenantId, id);
+    return c.json(result.rows[0]);
+  } catch (err) {
+    return handleRouteError(c, err, 'PUT /payroll-runs/:id/items/:itemId');
   }
 });
 
@@ -459,7 +538,7 @@ payrollRunsRouter.get('/:id/payslip/:itemId', async (c) => {
     const itemId = c.req.param('itemId');
 
     const runResult = await sharedDb.execute(sql`
-      SELECT * FROM "payrollRuns" WHERE id = ${runId} AND "tenantId" = ${tenantId} LIMIT 1
+      SELECT ${RUN} FROM "payrollRuns" WHERE id = ${runId} AND "tenantId" = ${tenantId} LIMIT 1
     `);
     const run = runResult.rows[0] as {
       name: string;
@@ -493,15 +572,17 @@ payrollRunsRouter.get('/:id/payslip/:itemId', async (c) => {
     const fmt = (n: string | number) =>
       Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    const periodLabel = `${run.periodStart} — ${run.periodEnd}`;
-    const currency = run.currency;
+    const esc = (v: string) => v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+    const periodLabel = `${run.periodStart} to ${run.periodEnd}`;
+    const currency = esc(run.currency);
+    const company = esc((await companyName(tenantId)) ?? '');
 
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Payslip — ${item.employeeName}</title>
+<title>Payslip: ${esc(item.employeeName)}</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 13px; color: #222; background: #fff; padding: 32px; }
@@ -529,24 +610,23 @@ payrollRunsRouter.get('/:id/payslip/:itemId', async (c) => {
 <body>
 <div class="header">
   <div>
-    <div class="company">Veska ERP</div>
-    <div class="company-sub">Payroll Department</div>
+    <div class="company">${company}</div>
   </div>
   <div>
     <div class="payslip-title">Pay Slip</div>
     <div class="period">Period: ${periodLabel}</div>
-    <div class="period">Run: ${run.name}</div>
+    <div class="period">Run: ${esc(run.name)}</div>
   </div>
 </div>
 
 <div class="employee-section">
   <div>
     <div class="label">Employee Name</div>
-    <div class="value">${item.employeeName}</div>
+    <div class="value">${esc(item.employeeName)}</div>
   </div>
   <div>
     <div class="label">Email</div>
-    <div class="value">${item.employeeEmail ?? '—'}</div>
+    <div class="value">${esc(item.employeeEmail ?? '')}</div>
   </div>
   <div>
     <div class="label">Pay Period</div>
@@ -562,7 +642,7 @@ payrollRunsRouter.get('/:id/payslip/:itemId', async (c) => {
 <table>
   <thead><tr><th>Description</th><th style="text-align:right">Amount (${currency})</th></tr></thead>
   <tbody>
-    <tr><td>Base Salary</td><td>${fmt(item.baseSalary)}</td></tr>
+    <tr><td>${item.hoursWorked == null ? 'Yearly salary' : 'Rate per hour'}</td><td>${fmt(item.baseSalary)}</td></tr>
     ${item.hoursWorked ? `<tr><td>Hours Worked</td><td>${fmt(item.hoursWorked)} hrs</td></tr>` : ''}
     <tr><td><strong>Gross Pay</strong></td><td><strong>${fmt(item.grossPay)}</strong></td></tr>
   </tbody>
@@ -572,9 +652,9 @@ payrollRunsRouter.get('/:id/payslip/:itemId', async (c) => {
 <table>
   <thead><tr><th>Description</th><th style="text-align:right">Amount (${currency})</th></tr></thead>
   <tbody>
-    <tr><td>Federal Income Tax (20%)</td><td>${fmt(item.taxDeduction)}</td></tr>
-    <tr><td>Social Security (6.2%)</td><td>${fmt(item.socialSecurity)}</td></tr>
-    <tr><td>Medicare (1.45%)</td><td>${fmt(item.medicare)}</td></tr>
+    <tr><td>Tax</td><td>${fmt(item.taxDeduction)}</td></tr>
+    <tr><td>Social security</td><td>${fmt(item.socialSecurity)}</td></tr>
+    <tr><td>Medicare</td><td>${fmt(item.medicare)}</td></tr>
     ${Number(item.otherDeductions) > 0 ? `<tr><td>Other Deductions</td><td>${fmt(item.otherDeductions)}</td></tr>` : ''}
     <tr><td><strong>Total Deductions</strong></td><td><strong>${fmt(item.totalDeductions)}</strong></td></tr>
   </tbody>
@@ -586,7 +666,7 @@ payrollRunsRouter.get('/:id/payslip/:itemId', async (c) => {
 </div>
 
 <div class="footer">
-  Generated by Veska ERP &bull; This is an official payroll document. Please retain for your records.
+  Please keep this payslip for your records.
 </div>
 </body>
 </html>`;

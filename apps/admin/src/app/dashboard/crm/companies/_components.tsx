@@ -3,14 +3,11 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { errorText } from '../../settings/_errors';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
@@ -78,10 +75,10 @@ function NewCompanySlideOver({ onClose, onSaved }: NewCompanyProps) {
           notes,
         }),
       });
-      if (!res.ok) throw new Error('Failed');
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       onSaved();
-    } catch {
-      setError('Failed to save. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to save. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -244,9 +241,9 @@ export function CompaniesTable({ initialCompanies }: CompaniesTableProps) {
                     onClick={() => router.push(`/dashboard/crm/companies/${record.id}`)}
                   >
                     <td className="px-4 py-3">
-                      <p className="font-medium text-gray-900">{String(d['name'] ?? '—')}</p>
+                      <p className="font-medium text-gray-900">{String(d['name'] ?? '-')}</p>
                     </td>
-                    <td className="px-4 py-3 text-gray-600">{String(d['industry'] ?? '—')}</td>
+                    <td className="px-4 py-3 text-gray-600">{String(d['industry'] ?? '-')}</td>
                     <td className="px-4 py-3 text-gray-600 text-xs">
                       {d['website'] ? (
                         <a
@@ -259,15 +256,15 @@ export function CompaniesTable({ initialCompanies }: CompaniesTableProps) {
                           {String(d['website']).replace(/^https?:\/\//, '')}
                         </a>
                       ) : (
-                        '—'
+                        '-'
                       )}
                     </td>
                     <td className="px-4 py-3 text-gray-500">
                       {d['employee_count'] != null
                         ? Number(d['employee_count']).toLocaleString()
-                        : '—'}
+                        : '-'}
                     </td>
-                    <td className="px-4 py-3 text-gray-500">{String(d['city'] ?? '—')}</td>
+                    <td className="px-4 py-3 text-gray-500">{String(d['city'] ?? '-')}</td>
                     <td className="px-4 py-3 text-gray-400 text-xs">{created}</td>
                     <td className="px-4 py-3 text-right text-xs text-gray-400">→</td>
                   </tr>

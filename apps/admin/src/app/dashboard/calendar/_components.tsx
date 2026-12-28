@@ -9,53 +9,35 @@ import {
   MapPin,
   Users,
   Clock,
-  CheckCircle,
   CalendarDays,
 } from 'lucide-react';
 
-const CURRENT_USER = 'demo-user';
-
-function tenantHeaders(): HeadersInit {
-  return {
-    'Content-Type': 'application/json',
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-  };
-}
+import { currentIdentityId } from '@/lib/api-client';
+import { callApi, messageOf, nameFor, personName, type Person } from '../service-desk/_api';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CalendarEvent {
   id: string;
   title: string;
-  type?: string;
-  startDate?: string;
-  endDate?: string;
-  allDay?: boolean;
-  location?: string;
-  meetingUrl?: string;
-  description?: string;
-  organizer?: string;
-  organizerId?: string;
-  maxAttendees?: number;
-  attendees?: Attendee[];
-  status?: string;
+  type: string;
+  status: string;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  location: string | null;
+  meetingUrl: string | null;
+  description: string | null;
+  organizerId: string;
+  maxAttendees: number | null;
+  attendeeCount?: string;
 }
 
 interface Attendee {
-  userId?: string;
-  name?: string;
-  email?: string;
-  rsvp?: string;
-}
-
-interface CalendarDay {
-  date: string;
-  events: CalendarEvent[];
-}
-
-interface CalendarResponse {
-  days?: CalendarDay[];
-  events?: CalendarEvent[];
+  userId: string;
+  userName: string | null;
+  userEmail: string | null;
+  status: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -64,6 +46,7 @@ const EVENT_TYPE_COLORS: Record<string, { pill: string; dot: string }> = {
   meeting: { pill: 'bg-blue-100 text-blue-700', dot: 'bg-blue-500' },
   training: { pill: 'bg-purple-100 text-purple-700', dot: 'bg-purple-500' },
   social: { pill: 'bg-green-100 text-green-700', dot: 'bg-green-500' },
+  announcement: { pill: 'bg-amber-100 text-amber-700', dot: 'bg-amber-500' },
   holiday: { pill: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
   general: { pill: 'bg-gray-100 text-gray-600', dot: 'bg-gray-400' },
 };
@@ -105,20 +88,31 @@ function firstDayOfWeek(year: number, month: number): number {
   return (d + 6) % 7;
 }
 
-function formatTime(dateStr?: string): string {
-  if (!dateStr) return '';
+function formatTime(dateStr: string): string {
   const d = new Date(dateStr);
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
-function formatDate(dateStr?: string): string {
-  if (!dateStr) return '';
+// An all-day event is stored as midnight UTC of its calendar dates, so it stays on the
+// same day whatever time zone it is read in. Timed events are shown in local time.
+function formatDate(dateStr: string, allDay: boolean): string {
   return new Date(dateStr).toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
+    ...(allDay ? { timeZone: 'UTC' } : {}),
   });
+}
+
+function dayOf(dateStr: string, allDay: boolean): string {
+  const d = new Date(dateStr);
+  return allDay ? d.toISOString().slice(0, 10) : isoDate(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function timeOf(dateStr: string): string {
+  const d = new Date(dateStr);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 function isoDate(year: number, month: number, day: number): string {
@@ -128,8 +122,9 @@ function isoDate(year: number, month: number, day: number): string {
 // ─── New Event Slide-over ─────────────────────────────────────────────────────
 
 interface EventFormProps {
+  event: CalendarEvent | null;
   onClose: () => void;
-  onSaved: (ev: CalendarEvent) => void;
+  onSaved: () => void;
 }
 
 const BLANK_EVENT = {
@@ -146,8 +141,24 @@ const BLANK_EVENT = {
   description: '',
 };
 
-function EventForm({ onClose, onSaved }: EventFormProps) {
-  const [form, setForm] = useState(BLANK_EVENT);
+function EventForm({ event, onClose, onSaved }: EventFormProps) {
+  const [form, setForm] = useState(
+    event
+      ? {
+          title: event.title,
+          type: event.type,
+          startDate: dayOf(event.startAt, event.allDay),
+          startTime: event.allDay ? '' : timeOf(event.startAt),
+          endDate: dayOf(event.endAt, event.allDay),
+          endTime: event.allDay ? '' : timeOf(event.endAt),
+          allDay: event.allDay,
+          location: event.location ?? '',
+          meetingUrl: event.meetingUrl ?? '',
+          maxAttendees: event.maxAttendees ? String(event.maxAttendees) : '',
+          description: event.description ?? '',
+        }
+      : BLANK_EVENT,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -161,45 +172,44 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
       setError('Title is required');
       return;
     }
+    if (!form.startDate || (!form.allDay && !form.startTime)) {
+      setError(form.allDay ? 'Start date is required' : 'Start date and time are required');
+      return;
+    }
+    const endDate = form.endDate || form.startDate;
+    let startAt: string;
+    let endAt: string;
+    if (form.allDay) {
+      startAt = `${form.startDate}T00:00:00.000Z`;
+      endAt = `${endDate}T00:00:00.000Z`;
+    } else {
+      const start = new Date(`${form.startDate}T${form.startTime}:00`);
+      // Without an end time the event lasts an hour
+      const end = form.endTime
+        ? new Date(`${endDate}T${form.endTime}:00`)
+        : new Date(start.getTime() + 60 * 60 * 1000);
+      startAt = start.toISOString();
+      endAt = end.toISOString();
+    }
     setSaving(true);
     setError('');
     try {
-      const startIso = form.allDay
-        ? form.startDate
-        : form.startDate && form.startTime
-          ? `${form.startDate}T${form.startTime}:00`
-          : form.startDate;
-      const endIso = form.allDay
-        ? form.endDate || form.startDate
-        : form.endDate && form.endTime
-          ? `${form.endDate}T${form.endTime}:00`
-          : form.endDate || startIso;
-
       const body = {
         title: form.title,
         type: form.type,
-        startDate: startIso,
-        endDate: endIso,
+        startAt,
+        endAt,
         allDay: form.allDay,
-        location: form.location || undefined,
-        meetingUrl: form.meetingUrl || undefined,
-        maxAttendees: form.maxAttendees ? parseInt(form.maxAttendees) : undefined,
-        description: form.description || undefined,
+        location: form.location || null,
+        meetingUrl: form.meetingUrl || null,
+        maxAttendees: form.maxAttendees ? parseInt(form.maxAttendees) : null,
+        description: form.description || null,
       };
-      const res = await fetch(`/api/veska/events`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setError(d.error ?? 'Failed to save event');
-        return;
-      }
-      const saved = (await res.json()) as CalendarEvent;
-      onSaved(saved);
-    } catch {
-      setError('Failed to save event');
+      if (event) await callApi(`/events/${event.id}`, 'PUT', body);
+      else await callApi('/events', 'POST', { ...body, organizerId: currentIdentityId() ?? '' });
+      onSaved();
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -210,7 +220,7 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
       <div className="flex-1 bg-black/40" onClick={onClose} />
       <div className="w-[480px] bg-white h-full overflow-y-auto flex flex-col shadow-2xl">
         <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">New Event</h2>
+          <h2 className="text-base font-semibold text-gray-900">{event ? 'Edit Event' : 'New Event'}</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-700 transition-colors">
             <X size={18} />
           </button>
@@ -236,6 +246,7 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
               <option value="meeting">Meeting</option>
               <option value="training">Training</option>
               <option value="social">Social</option>
+              <option value="announcement">Announcement</option>
               <option value="holiday">Holiday</option>
               <option value="general">General</option>
             </select>
@@ -254,7 +265,7 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Start date</label>
+              <label className="block text-xs text-gray-500 mb-1">Start date *</label>
               <input
                 type="date"
                 value={form.startDate}
@@ -344,7 +355,7 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
               disabled={saving}
               className="px-5 py-2.5 rounded-lg bg-gray-900 text-white text-sm font-medium hover:bg-gray-700 transition-colors disabled:opacity-50"
             >
-              {saving ? 'Creating…' : 'Create event'}
+              {saving ? 'Saving…' : event ? 'Save changes' : 'Create event'}
             </button>
             <button
               type="button"
@@ -364,31 +375,54 @@ function EventForm({ onClose, onSaved }: EventFormProps) {
 
 function EventDetailModal({
   event,
+  people,
   onClose,
-  onRsvpChange,
+  onChanged,
 }: {
   event: CalendarEvent;
+  people: Person[];
   onClose: () => void;
-  onRsvpChange: (eventId: string, rsvp: string) => void;
+  onChanged: () => void;
 }) {
+  const [attendees, setAttendees] = useState<Attendee[]>([]);
   const [rsvping, setRsvping] = useState(false);
+  const [error, setError] = useState('');
   const colors = typeColors(event.type);
-  const myAttendee = event.attendees?.find((a) => a.userId === CURRENT_USER);
+  const me = currentIdentityId();
+  const myAttendee = attendees.find((a) => a.userId === me);
+
+  const loadAttendees = useCallback(async () => {
+    try {
+      const full = await callApi<{ attendees: Attendee[] }>(`/events/${event.id}`);
+      setAttendees(full.attendees);
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }, [event.id]);
+
+  useEffect(() => {
+    void loadAttendees();
+  }, [loadAttendees]);
 
   async function handleRsvp(status: string) {
+    if (!me) return;
     setRsvping(true);
+    setError('');
     try {
-      const res = await fetch(`/api/veska/events/${event.id}/rsvp`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({ userId: CURRENT_USER, status }),
-      });
-      if (res.ok) {
-        onRsvpChange(event.id, status);
+      if (!myAttendee) {
+        const person = people.find((p) => p.identityId === me);
+        await callApi(`/events/${event.id}/attendees`, 'POST', {
+          userId: me,
+          userName: person ? personName(person) : null,
+          userEmail: person?.email ?? null,
+        });
       }
-    } catch {
-      // noop
+      await callApi(`/events/${event.id}/attendees/${me}/rsvp`, 'PUT', { status });
+      onChanged();
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
+      await loadAttendees();
       setRsvping(false);
     }
   }
@@ -397,7 +431,7 @@ function EventDetailModal({
     accepted: 'bg-green-100 text-green-700',
     declined: 'bg-red-100 text-red-700',
     tentative: 'bg-amber-100 text-amber-700',
-    pending: 'bg-gray-100 text-gray-500',
+    invited: 'bg-gray-100 text-gray-500',
   };
 
   return (
@@ -409,8 +443,13 @@ function EventDetailModal({
               <span
                 className={`px-2 py-0.5 rounded-full text-xs font-medium capitalize ${colors.pill}`}
               >
-                {event.type ?? 'general'}
+                {event.type}
               </span>
+              {event.status === 'cancelled' && (
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                  Cancelled
+                </span>
+              )}
             </div>
             <h2 className="text-base font-semibold text-gray-900">{event.title}</h2>
           </div>
@@ -422,23 +461,20 @@ function EventDetailModal({
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {(event.startDate || event.endDate) && (
-            <div className="flex items-start gap-3">
-              <Clock size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
-              <div className="text-sm text-gray-700">
-                <p>{formatDate(event.startDate)}</p>
-                {event.endDate && event.endDate !== event.startDate && (
-                  <p className="text-gray-500">— {formatDate(event.endDate)}</p>
-                )}
-                {!event.allDay && event.startDate && (
-                  <p className="text-xs text-gray-400 mt-0.5">
-                    {formatTime(event.startDate)}
-                    {event.endDate ? ` – ${formatTime(event.endDate)}` : ''}
-                  </p>
-                )}
-              </div>
+          <div className="flex items-start gap-3">
+            <Clock size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
+            <div className="text-sm text-gray-700">
+              <p>{formatDate(event.startAt, event.allDay)}</p>
+              {dayOf(event.endAt, event.allDay) !== dayOf(event.startAt, event.allDay) && (
+                <p className="text-gray-500">to {formatDate(event.endAt, event.allDay)}</p>
+              )}
+              <p className="text-xs text-gray-400 mt-0.5">
+                {event.allDay
+                  ? 'All day'
+                  : `${formatTime(event.startAt)} to ${formatTime(event.endAt)}`}
+              </p>
             </div>
-          )}
+          </div>
           {event.location && (
             <div className="flex items-start gap-3">
               <MapPin size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
@@ -458,14 +494,12 @@ function EventDetailModal({
               </a>
             </div>
           )}
-          {event.organizer && (
-            <div className="flex items-start gap-3">
-              <Users size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
-              <p className="text-sm text-gray-700">
-                Organized by <span className="font-medium">{event.organizer}</span>
-              </p>
-            </div>
-          )}
+          <div className="flex items-start gap-3">
+            <Users size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
+            <p className="text-sm text-gray-700">
+              Organized by <span className="font-medium">{nameFor(people, event.organizerId)}</span>
+            </p>
+          </div>
           {event.description && (
             <p className="text-sm text-gray-600 bg-gray-50 rounded-lg px-3 py-2">
               {event.description}
@@ -473,27 +507,27 @@ function EventDetailModal({
           )}
 
           {/* Attendees */}
-          {event.attendees && event.attendees.length > 0 && (
+          {attendees.length > 0 && (
             <div>
               <p className="text-xs font-medium text-gray-500 mb-2 uppercase tracking-wider">
-                Attendees ({event.attendees.length})
+                Attendees ({attendees.length})
               </p>
               <div className="space-y-1">
-                {event.attendees.map((a, i) => (
+                {attendees.map((a) => (
                   <div
-                    key={a.userId ?? i}
+                    key={a.userId}
                     className="flex items-center justify-between py-1.5 px-3 rounded-lg hover:bg-gray-50"
                   >
                     <div className="flex items-center gap-2">
                       <div className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-medium flex items-center justify-center">
-                        {(a.name ?? a.email ?? '?')[0]?.toUpperCase()}
+                        {(a.userName ?? a.userEmail ?? '?')[0]?.toUpperCase()}
                       </div>
-                      <span className="text-sm text-gray-700">{a.name ?? a.email ?? a.userId}</span>
+                      <span className="text-sm text-gray-700">{a.userName ?? a.userEmail ?? nameFor(people, a.userId)}</span>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-medium capitalize ${RSVP_BADGE[a.rsvp ?? 'pending'] ?? RSVP_BADGE.pending}`}
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium capitalize ${RSVP_BADGE[a.status] ?? RSVP_BADGE.invited}`}
                     >
-                      {a.rsvp ?? 'pending'}
+                      {a.status}
                     </span>
                   </div>
                 ))}
@@ -501,8 +535,14 @@ function EventDetailModal({
             </div>
           )}
 
+          {error && (
+            <p role="alert" className="text-sm text-red-600">
+              {error}
+            </p>
+          )}
+
           {/* RSVP buttons */}
-          <div>
+          <div className={event.status === 'cancelled' ? 'hidden' : ''}>
             <p className="text-xs font-medium text-gray-500 mb-2 uppercase tracking-wider">
               Your RSVP
             </p>
@@ -513,7 +553,7 @@ function EventDetailModal({
                   onClick={() => void handleRsvp(status)}
                   disabled={rsvping}
                   className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors disabled:opacity-50 capitalize ${
-                    myAttendee?.rsvp === status
+                    myAttendee?.status === status
                       ? 'bg-indigo-600 text-white border-indigo-600'
                       : 'border-gray-200 text-gray-700 hover:bg-gray-50'
                   }`}
@@ -531,30 +571,36 @@ function EventDetailModal({
 
 // ─── Events List Tab ──────────────────────────────────────────────────────────
 
-function EventsList() {
+function EventsList({
+  people,
+  version,
+  onEdit,
+  onChanged,
+}: {
+  people: Person[];
+  version: number;
+  onEdit: (ev: CalendarEvent) => void;
+  onChanged: () => void;
+}) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [error, setError] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
 
   const fetchEvents = useCallback(async () => {
-    setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (fromDate) params.set('from', fromDate);
-      if (toDate) params.set('to', toDate);
+      if (fromDate) params.set('from', new Date(`${fromDate}T00:00:00`).toISOString());
+      if (toDate) params.set('to', new Date(`${toDate}T23:59:59`).toISOString());
       if (typeFilter !== 'all') params.set('type', typeFilter);
-      const res = await fetch(`/api/veska/events?${params.toString()}`, {
-        headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-      });
-      if (res.ok) {
-        const d = (await res.json()) as CalendarEvent[] | { events?: CalendarEvent[] };
-        setEvents(Array.isArray(d) ? d : (d.events ?? []));
-      }
-    } catch {
-      // noop
+      setEvents(await callApi<CalendarEvent[]>(`/events?${params.toString()}`));
+      setError('');
+    } catch (err) {
+      setEvents([]);
+      setError(messageOf(err));
     } finally {
       setLoading(false);
     }
@@ -562,12 +608,21 @@ function EventsList() {
 
   useEffect(() => {
     void fetchEvents();
-  }, [fetchEvents]);
+  }, [fetchEvents, version]);
+
+  async function cancelEvent(ev: CalendarEvent) {
+    if (!confirm(`Cancel "${ev.title}"?`)) return;
+    try {
+      await callApi(`/events/${ev.id}/cancel`, 'PUT');
+      onChanged();
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
 
   const STATUS_BADGE: Record<string, string> = {
-    active: 'bg-green-100 text-green-700',
+    scheduled: 'bg-green-100 text-green-700',
     cancelled: 'bg-red-100 text-red-700',
-    draft: 'bg-gray-100 text-gray-500',
   };
 
   return (
@@ -603,23 +658,30 @@ function EventsList() {
             <option value="meeting">Meeting</option>
             <option value="training">Training</option>
             <option value="social">Social</option>
+            <option value="announcement">Announcement</option>
             <option value="holiday">Holiday</option>
             <option value="general">General</option>
           </select>
         </div>
       </div>
 
+      {error && (
+        <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          {error}
+        </p>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-16 bg-white border border-gray-200 rounded-xl">
           <div className="w-6 h-6 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin" />
         </div>
-      ) : events.length === 0 ? (
+      ) : events.length === 0 ? (!error && (
         <div className="flex flex-col items-center py-20 text-center bg-white border border-gray-200 rounded-xl">
           <CalendarDays size={40} className="text-gray-300 mb-4" />
           <p className="text-sm font-medium text-gray-500">No events found</p>
           <p className="text-xs text-gray-400 mt-1">Try adjusting the date range or type filter.</p>
         </div>
-      ) : (
+      )) : (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -658,37 +720,25 @@ function EventsList() {
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium capitalize ${colors.pill}`}
                         >
-                          {ev.type ?? 'general'}
+                          {ev.type}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-xs text-gray-600">
-                        {ev.startDate ? (
-                          <div>
-                            <div>
-                              {new Date(ev.startDate).toLocaleDateString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                              })}
-                            </div>
-                            {!ev.allDay && (
-                              <div className="text-gray-400">{formatTime(ev.startDate)}</div>
-                            )}
-                          </div>
-                        ) : (
-                          '—'
-                        )}
+                        <div>{formatDate(ev.startAt, ev.allDay)}</div>
+                        <div className="text-gray-400">
+                          {ev.allDay ? 'All day' : formatTime(ev.startAt)}
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500">{ev.location ?? '—'}</td>
-                      <td className="px-4 py-3 text-xs text-gray-500">{ev.organizer ?? '—'}</td>
+                      <td className="px-4 py-3 text-xs text-gray-500">{ev.location ?? '-'}</td>
+                      <td className="px-4 py-3 text-xs text-gray-500">{nameFor(people, ev.organizerId)}</td>
                       <td className="px-4 py-3 text-xs text-gray-500">
-                        {ev.attendees?.length ?? 0}
+                        {Number(ev.attendeeCount ?? 0)}
                       </td>
                       <td className="px-4 py-3">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium capitalize ${STATUS_BADGE[ev.status ?? 'active'] ?? STATUS_BADGE.active}`}
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium capitalize ${STATUS_BADGE[ev.status] ?? STATUS_BADGE.scheduled}`}
                         >
-                          {ev.status ?? 'active'}
+                          {ev.status}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -699,12 +749,22 @@ function EventsList() {
                           >
                             View
                           </button>
-                          <button className="px-2.5 py-1 rounded-lg text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors">
-                            Edit
-                          </button>
-                          <button className="px-2.5 py-1 rounded-lg text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 transition-colors">
-                            Cancel
-                          </button>
+                          {ev.status !== 'cancelled' && (
+                            <>
+                              <button
+                                onClick={() => onEdit(ev)}
+                                className="px-2.5 py-1 rounded-lg text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={() => void cancelEvent(ev)}
+                                className="px-2.5 py-1 rounded-lg text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -719,8 +779,9 @@ function EventsList() {
       {selectedEvent && (
         <EventDetailModal
           event={selectedEvent}
+          people={people}
           onClose={() => setSelectedEvent(null)}
-          onRsvpChange={() => {}}
+          onChanged={onChanged}
         />
       )}
     </div>
@@ -729,45 +790,49 @@ function EventsList() {
 
 // ─── Calendar Grid ────────────────────────────────────────────────────────────
 
-function CalendarGrid() {
+function CalendarGrid({
+  people,
+  version,
+  onChanged,
+}: {
+  people: Person[];
+  version: number;
+  onChanged: () => void;
+}) {
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
   const [month, setMonth] = useState(today.getMonth());
   const [calData, setCalData] = useState<Map<string, CalendarEvent[]>>(new Map());
   const [loading, setLoading] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [showNewEvent, setShowNewEvent] = useState(false);
+  const [error, setError] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
 
   const fetchCalendar = useCallback(async (y: number, m: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/veska/events/calendar?year=${y}&month=${m + 1}`, {
-        headers: { 'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant' },
-      });
-      if (res.ok) {
-        const d = (await res.json()) as CalendarResponse;
-        const map = new Map<string, CalendarEvent[]>();
-        const days = d.days ?? [];
-        days.forEach((day) => {
-          map.set(day.date, day.events ?? []);
-        });
-        // Also handle flat events array
-        if (d.events) {
-          d.events.forEach((ev) => {
-            const dateKey = ev.startDate?.slice(0, 10);
-            if (dateKey) {
-              const existing = map.get(dateKey) ?? [];
-              if (!existing.find((e) => e.id === ev.id)) {
-                map.set(dateKey, [...existing, ev]);
-              }
-            }
-          });
+      // A day either side, because all-day events are stored in UTC
+      const from = new Date(y, m, 0).toISOString();
+      const to = new Date(y, m + 1, 2).toISOString();
+      const grouped = await callApi<Record<string, CalendarEvent[]>>(
+        `/events/calendar?from=${from}&to=${to}`,
+      );
+      // The API groups by UTC start day; show each event on every local day it covers.
+      const map = new Map<string, CalendarEvent[]>();
+      const monthDays = Array.from({ length: daysInMonth(y, m) }, (_, i) => isoDate(y, m, i + 1));
+      for (const ev of Object.values(grouped).flat()) {
+        if (ev.status === 'cancelled') continue;
+        const first = dayOf(ev.startAt, ev.allDay);
+        const last = dayOf(ev.endAt, ev.allDay);
+        for (const day of monthDays) {
+          if (day >= first && day <= last) map.set(day, [...(map.get(day) ?? []), ev]);
         }
-        setCalData(map);
       }
-    } catch {
-      // noop
+      setCalData(map);
+      setError('');
+    } catch (err) {
+      setCalData(new Map());
+      setError(messageOf(err));
     } finally {
       setLoading(false);
     }
@@ -775,7 +840,7 @@ function CalendarGrid() {
 
   useEffect(() => {
     void fetchCalendar(year, month);
-  }, [year, month, fetchCalendar]);
+  }, [year, month, version, fetchCalendar]);
 
   function prevMonth() {
     if (month === 0) {
@@ -798,18 +863,6 @@ function CalendarGrid() {
   const startOffset = firstDayOfWeek(year, month);
   const todayStr = isoDate(today.getFullYear(), today.getMonth(), today.getDate());
   const selectedDayEvents = selectedDay ? (calData.get(selectedDay) ?? []) : [];
-
-  function handleEventRsvpChange(eventId: string, rsvp: string) {
-    if (selectedEvent && selectedEvent.id === eventId) {
-      setSelectedEvent((prev) => {
-        if (!prev) return prev;
-        const attendees = (prev.attendees ?? []).map((a) =>
-          a.userId === CURRENT_USER ? { ...a, rsvp } : a,
-        );
-        return { ...prev, attendees };
-      });
-    }
-  }
 
   return (
     <div className="flex gap-4">
@@ -842,6 +895,12 @@ function CalendarGrid() {
             <div className="w-4 h-4 border-2 border-gray-300 border-t-gray-700 rounded-full animate-spin" />
           )}
         </div>
+
+        {error && (
+          <p role="alert" className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+            Could not load the calendar: {error}
+          </p>
+        )}
 
         {/* Day of week header */}
         <div className="grid grid-cols-7 gap-px mb-1">
@@ -952,11 +1011,11 @@ function CalendarGrid() {
                             {ev.title}
                           </p>
                           <p className={`text-xs mt-0.5 capitalize ${colors.pill.split(' ')[1]}`}>
-                            {ev.type ?? 'general'}
+                            {ev.type}
                           </p>
-                          {!ev.allDay && ev.startDate && (
+                          {!ev.allDay && (
                             <p className="text-xs text-gray-400 mt-0.5">
-                              {formatTime(ev.startDate)}
+                              {formatTime(ev.startAt)}
                             </p>
                           )}
                           {ev.location && (
@@ -979,27 +1038,9 @@ function CalendarGrid() {
       {selectedEvent && (
         <EventDetailModal
           event={selectedEvent}
+          people={people}
           onClose={() => setSelectedEvent(null)}
-          onRsvpChange={handleEventRsvpChange}
-        />
-      )}
-
-      {/* New event slide-over */}
-      {showNewEvent && (
-        <EventForm
-          onClose={() => setShowNewEvent(false)}
-          onSaved={(ev) => {
-            const dateKey = ev.startDate?.slice(0, 10);
-            if (dateKey) {
-              setCalData((prev) => {
-                const next = new Map(prev);
-                const existing = next.get(dateKey) ?? [];
-                next.set(dateKey, [ev, ...existing]);
-                return next;
-              });
-            }
-            setShowNewEvent(false);
-          }}
+          onChanged={onChanged}
         />
       )}
     </div>
@@ -1010,7 +1051,19 @@ function CalendarGrid() {
 
 export function CalendarClient() {
   const [tab, setTab] = useState<'calendar' | 'events'>('calendar');
-  const [showNewEvent, setShowNewEvent] = useState(false);
+  // 'new', the event being edited, or null when the form is closed
+  const [form, setForm] = useState<CalendarEvent | 'new' | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  // Raised after every change so the open tab loads again
+  const [version, setVersion] = useState(0);
+  const changed = () => setVersion((v) => v + 1);
+
+  useEffect(() => {
+    // Only used for names; without it the stored ids are shown
+    callApi<{ users: Person[] }>('/users')
+      .then((r) => setPeople(r.users))
+      .catch(() => {});
+  }, []);
 
   return (
     <div className="px-8 py-8 max-w-6xl">
@@ -1023,7 +1076,7 @@ export function CalendarClient() {
           </p>
         </div>
         <button
-          onClick={() => setShowNewEvent(true)}
+          onClick={() => setForm('new')}
           className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium hover:bg-gray-700 transition-colors"
         >
           <Plus size={15} /> New event
@@ -1052,11 +1105,20 @@ export function CalendarClient() {
         ))}
       </div>
 
-      {tab === 'calendar' && <CalendarGrid />}
-      {tab === 'events' && <EventsList />}
+      {tab === 'calendar' && <CalendarGrid people={people} version={version} onChanged={changed} />}
+      {tab === 'events' && (
+        <EventsList people={people} version={version} onEdit={setForm} onChanged={changed} />
+      )}
 
-      {showNewEvent && (
-        <EventForm onClose={() => setShowNewEvent(false)} onSaved={() => setShowNewEvent(false)} />
+      {form && (
+        <EventForm
+          event={form === 'new' ? null : form}
+          onClose={() => setForm(null)}
+          onSaved={() => {
+            setForm(null);
+            changed();
+          }}
+        />
       )}
     </div>
   );

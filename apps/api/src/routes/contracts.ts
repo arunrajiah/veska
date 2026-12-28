@@ -225,19 +225,20 @@ contractsRouter.post('/', zValidator('json', createContractSchema), async (c) =>
 
 // ── Update contract metadata ───────────────────────────────────
 
+// null empties the field, leaving it out keeps what is there
 const updateContractSchema = z.object({
   title: z.string().min(1).optional(),
   type: z.enum(['service', 'employment', 'vendor', 'nda', 'lease', 'custom']).optional(),
-  partyA: z.string().optional(),
-  partyB: z.string().optional(),
-  partyBEmail: z.string().email().optional(),
-  value: z.number().optional(),
+  partyA: z.string().min(1).optional(),
+  partyB: z.string().min(1).optional(),
+  partyBEmail: z.string().email().nullable().optional(),
+  value: z.number().nullable().optional(),
   currency: z.string().optional(),
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
+  startDate: z.string().nullable().optional(),
+  endDate: z.string().nullable().optional(),
   autoRenew: z.boolean().optional(),
   renewalNoticeDays: z.number().int().optional(),
-  content: z.string().optional(),
+  content: z.string().nullable().optional(),
   templateId: z.string().optional(),
   tags: z.array(z.string()).optional(),
 });
@@ -260,14 +261,14 @@ contractsRouter.put('/:id', zValidator('json', updateContractSchema), async (c) 
         type               = COALESCE(${body.type ?? null}, type),
         "partyA"           = COALESCE(${body.partyA ?? null}, "partyA"),
         "partyB"           = COALESCE(${body.partyB ?? null}, "partyB"),
-        "partyBEmail"      = COALESCE(${body.partyBEmail ?? null}, "partyBEmail"),
-        value              = COALESCE(${body.value ?? null}::numeric, value),
+        "partyBEmail"      = ${body.partyBEmail === undefined ? sql`"partyBEmail"` : sql`${body.partyBEmail}`},
+        value              = ${body.value === undefined ? sql`value` : sql`${body.value}::numeric`},
         currency           = COALESCE(${body.currency ?? null}, currency),
-        "startDate"        = COALESCE(${body.startDate ?? null}::date, "startDate"),
-        "endDate"          = COALESCE(${body.endDate ?? null}::date, "endDate"),
+        "startDate"        = ${body.startDate === undefined ? sql`"startDate"` : sql`${body.startDate}::date`},
+        "endDate"          = ${body.endDate === undefined ? sql`"endDate"` : sql`${body.endDate}::date`},
         "autoRenew"        = COALESCE(${body.autoRenew ?? null}, "autoRenew"),
         "renewalNoticeDays" = COALESCE(${body.renewalNoticeDays ?? null}::integer, "renewalNoticeDays"),
-        content            = COALESCE(${body.content ?? null}, content),
+        content            = ${body.content === undefined ? sql`content` : sql`${body.content}`},
         "templateId"       = COALESCE(${body.templateId ?? null}, "templateId"),
         tags               = COALESCE(${body.tags ? JSON.stringify(body.tags) : null}::jsonb, tags),
         "updatedAt"        = now()
@@ -415,6 +416,10 @@ contractsRouter.post('/:id/sign', zValidator('json', signContractSchema), async 
       signatureB: string | null;
     } | undefined;
     if (!existing) return c.json({ error: 'Not found' }, 404);
+
+    if (!['draft', 'review', 'sent'].includes(existing.status)) {
+      return c.json({ error: `A contract that is ${existing.status} can no longer be signed` }, 400);
+    }
 
     const newSigA = party === 'a' ? signatureName : existing.signatureA;
     const newSigB = party === 'b' ? signatureName : existing.signatureB;

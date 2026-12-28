@@ -1,11 +1,36 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { eq, and, isNull, sql } from 'drizzle-orm';
 import { schema } from '@veska/core';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import type { SessionContext } from '../middleware/session.js';
+import { userCan } from '../lib/permissions.js';
 
-export const timeRouter = new Hono<{ Variables: TenantContext }>();
+type Vars = { Variables: TenantContext & SessionContext };
+
+export const timeRouter = new Hono<Vars>();
+
+/** Approved hours are paid to hourly staff, so approving them, or touching them afterwards, is for HR. */
+async function approvalProblem(c: Context<Vars>, ...statuses: unknown[]): Promise<string | null> {
+  if (!statuses.includes('approved')) return null;
+  return (await userCan(c.get('tenantCtx').tenantId, c.get('userId'), 'hr:write'))
+    ? null
+    : 'Only HR can approve time or change approved time';
+}
+
+/** The employee with this exact name, when there is only one. Payroll counts hours by employee. */
+async function employeeIdByName(c: Context<Vars>, name: string): Promise<string | undefined> {
+  const { db, tenantId } = c.get('tenantCtx');
+  const found = (await db.execute(sql`
+    SELECT id FROM "entityRecords"
+    WHERE "tenantId" = ${tenantId} AND lower("entityType") = 'employee' AND "deletedAt" IS NULL
+      AND lower(COALESCE(NULLIF(concat_ws(' ', COALESCE(data->>'first_name', data->>'firstName'),
+        NULLIF(COALESCE(data->>'last_name', data->>'lastName'), '')), ''), data->>'name')) = lower(${name.trim()})
+    LIMIT 2
+  `)) as unknown as { rows: Array<{ id: string }> };
+  return found.rows.length === 1 ? found.rows[0]!.id : undefined;
+}
 
 // ── Summary (must be before /:id to avoid route conflict) ────
 
@@ -207,7 +232,14 @@ timeRouter.post(
   async (c) => {
     const { db, tenantId, identityId } = c.get('tenantCtx');
     const body = c.req.valid('json');
-    const data = { ...body, status: body.status ?? 'draft', billable: body.billable ?? true };
+    const problem = await approvalProblem(c, body.status);
+    if (problem) return c.json({ error: problem }, 403);
+    const data = {
+      ...body,
+      employee_id: body.employee_id ?? (await employeeIdByName(c, body.employee_name)),
+      status: body.status ?? 'draft',
+      billable: body.billable ?? true,
+    };
 
     const [record] = await db
       .insert(schema.entityRecords)
@@ -255,6 +287,8 @@ timeRouter.patch(
     if (!entry) return c.json({ error: 'Time entry not found' }, 404);
 
     const existing = entry.data as Record<string, unknown>;
+    const problem = await approvalProblem(c, existing['status'], body.status);
+    if (problem) return c.json({ error: problem }, 403);
     const updated: Record<string, unknown> = { ...existing, ...body };
 
     const [result] = await db

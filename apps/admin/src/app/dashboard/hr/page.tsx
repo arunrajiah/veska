@@ -1,53 +1,12 @@
 import Link from 'next/link';
 import type { Route } from 'next';
-import { apiFetch } from '@/lib/api.js';
+import { employeeName, field, load } from './_data';
 import { getTranslations } from 'next-intl/server';
 
-interface EmployeeRecord {
+interface HrRecord {
   id: string;
-  data: {
-    firstName?: string;
-    first_name?: string;
-    lastName?: string;
-    last_name?: string;
-    email?: string;
-    department?: string;
-    position?: string;
-    title?: string;
-    status?: string;
-    startDate?: string;
-    hire_date?: string;
-  };
+  data: Record<string, unknown> & { status?: string };
   createdAt: string;
-}
-
-interface LeaveRecord {
-  id: string;
-  data: {
-    employeeName?: string;
-    employee_name?: string;
-    type?: string;
-    leave_type?: string;
-    startDate?: string;
-    start_date?: string;
-    endDate?: string;
-    end_date?: string;
-    days?: number;
-    status?: string;
-  };
-}
-
-interface DepartmentRecord {
-  id: string;
-  data: { name?: string };
-}
-
-function getField(d: Record<string, unknown>, ...keys: string[]): string {
-  for (const k of keys) {
-    const v = d[k];
-    if (v != null && v !== '') return String(v);
-  }
-  return '';
 }
 
 function StatusBadge({ status }: { status?: string | undefined }) {
@@ -92,39 +51,15 @@ function LeaveBadge({ status }: { status?: string | undefined }) {
 
 export default async function HRDashboard() {
   const t = await getTranslations('hr');
-  let employees: EmployeeRecord[] = [];
-  let leaveRecords: LeaveRecord[] = [];
-  let departments: DepartmentRecord[] = [];
-
-  try {
-    const res = await apiFetch<{ data: EmployeeRecord[] } | EmployeeRecord[]>(
-      '/api/v1/hr/employees?limit=50',
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-    employees = Array.isArray(res) ? res : ((res as { data: EmployeeRecord[] }).data ?? []);
-  } catch {
-    employees = [];
-  }
-
-  try {
-    const res = await apiFetch<{ data: LeaveRecord[] } | LeaveRecord[]>(
-      '/api/v1/hr/leave?limit=50',
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-    leaveRecords = Array.isArray(res) ? res : ((res as { data: LeaveRecord[] }).data ?? []);
-  } catch {
-    leaveRecords = [];
-  }
-
-  try {
-    const res = await apiFetch<{ data: DepartmentRecord[] } | DepartmentRecord[]>(
-      '/api/v1/hr/departments?limit=50',
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-    departments = Array.isArray(res) ? res : ((res as { data: DepartmentRecord[] }).data ?? []);
-  } catch {
-    departments = [];
-  }
+  const [employeesRes, leaveRes, departmentsRes] = await Promise.all([
+    load<HrRecord[]>('/hr/employees'),
+    load<HrRecord[]>('/hr/leave'),
+    load<HrRecord[]>('/hr/departments'),
+  ]);
+  const employees = employeesRes.data ?? [];
+  const leaveRecords = leaveRes.data ?? [];
+  const departments = departmentsRes.data ?? [];
+  const error = employeesRes.error ?? leaveRes.error ?? departmentsRes.error;
 
   const totalEmployees = employees.length;
   const activeEmployees = employees.filter((e) => e.data.status === 'active').length;
@@ -145,22 +80,32 @@ export default async function HRDashboard() {
         <p className="text-sm text-gray-500 mt-0.5">Human resources at a glance</p>
       </div>
 
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
       {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div className={error ? 'hidden' : 'grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8'}>
         {[
           {
             label: t('employees'),
             value: totalEmployees,
             href: '/dashboard/hr/employees' as Route,
           },
-          { label: t('leaveRequests'), value: pendingLeave, href: '/dashboard/hr/leave' as Route },
+          {
+            label: 'Pending leave requests',
+            value: pendingLeave,
+            href: '/dashboard/hr/leave' as Route,
+          },
           {
             label: t('department'),
             value: departments.length,
             href: '/dashboard/hr/departments' as Route,
           },
           {
-            label: t('employees'),
+            label: 'Active employees',
             value: activeEmployees,
             href: '/dashboard/hr/employees' as Route,
           },
@@ -198,10 +143,8 @@ export default async function HRDashboard() {
                 <tbody>
                   {recentEmployees.map((emp) => {
                     const d = emp.data as Record<string, unknown>;
-                    const firstName = getField(d, 'firstName', 'first_name');
-                    const lastName = getField(d, 'lastName', 'last_name');
-                    const name = [firstName, lastName].filter(Boolean).join(' ') || '—';
-                    const position = getField(d, 'position', 'title') || '—';
+                    const name = employeeName(d) || '-';
+                    const position = field(d, 'title', 'position') || '-';
                     return (
                       <tr
                         key={emp.id}
@@ -249,18 +192,23 @@ export default async function HRDashboard() {
                 <tbody>
                   {pendingLeaveRecords.map((record) => {
                     const d = record.data as Record<string, unknown>;
-                    const empName = getField(d, 'employeeName', 'employee_name') || '—';
-                    const type = getField(d, 'type', 'leave_type') || '—';
-                    const startDate = getField(d, 'startDate', 'start_date');
+                    const empName = field(d, 'employee_name', 'employeeName') || '-';
+                    const type = field(d, 'leave_type', 'type') || '-';
+                    const startDate = field(d, 'start_date', 'startDate');
                     return (
                       <tr
                         key={record.id}
                         className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                       >
                         <td className="px-4 py-3">
-                          <p className="font-medium text-gray-900">{empName}</p>
+                          <Link
+                            href={`/dashboard/hr/leave/${record.id}`}
+                            className="font-medium text-gray-900 hover:underline"
+                          >
+                            {empName}
+                          </Link>
                           <p className="text-xs text-gray-500 capitalize">
-                            {type} · {startDate ? startDate.slice(0, 10) : '—'}
+                            {type} · {startDate ? startDate.slice(0, 10) : '-'}
                           </p>
                         </td>
                         <td className="px-4 py-3 text-right">

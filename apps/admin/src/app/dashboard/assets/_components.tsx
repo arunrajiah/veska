@@ -4,74 +4,21 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Plus, X } from 'lucide-react';
+import { apiRequest } from '@/lib/api-client';
+import {
+  CATEGORIES,
+  CATEGORY_COLORS,
+  CURRENCIES,
+  DEPRECIATION_METHODS,
+  STATUS_COLORS,
+  assetBody,
+  errorOf,
+  fmtDate,
+  fmtMoney,
+  type Asset,
+} from './_shared';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-export interface Asset {
-  id: string;
-  data: {
-    name?: string;
-    assetTag?: string;
-    category?: string;
-    status?: string;
-    assignedTo?: string;
-    location?: string;
-    purchaseDate?: string;
-    purchasePrice?: number;
-    currentValue?: number;
-    warranty?: string;
-    serialNumber?: string;
-    notes?: string;
-  };
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  active: 'bg-green-100 text-green-700',
-  maintenance: 'bg-amber-100 text-amber-700',
-  retired: 'bg-gray-100 text-gray-500',
-  lost: 'bg-red-100 text-red-600',
-};
-
-const CATEGORY_COLORS: Record<string, string> = {
-  hardware: 'bg-blue-100 text-blue-700',
-  software: 'bg-violet-100 text-violet-700',
-  vehicle: 'bg-sky-100 text-sky-700',
-  furniture: 'bg-amber-100 text-amber-700',
-  equipment: 'bg-orange-100 text-orange-700',
-  other: 'bg-gray-100 text-gray-600',
-};
-
-const CATEGORY_TABS = [
-  'all',
-  'hardware',
-  'software',
-  'vehicle',
-  'furniture',
-  'equipment',
-  'other',
-] as const;
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function fmtMoney(n?: number) {
-  if (n == null) return '—';
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function reqHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
+const CATEGORY_TABS = ['all', ...CATEGORIES];
 
 function AddAssetSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [saving, setSaving] = useState(false);
@@ -82,27 +29,13 @@ function AddAssetSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const body = {
-      name: fd.get('name') as string,
-      assetTag: (fd.get('assetTag') as string) || undefined,
-      category: fd.get('category') as string,
-      assignedTo: (fd.get('assignedTo') as string) || undefined,
-      location: (fd.get('location') as string) || undefined,
-      purchaseDate: (fd.get('purchaseDate') as string) || undefined,
-      purchasePrice: fd.get('purchasePrice') ? Number(fd.get('purchasePrice')) : undefined,
-      currentValue: fd.get('currentValue') ? Number(fd.get('currentValue')) : undefined,
-      serialNumber: (fd.get('serialNumber') as string) || undefined,
-      warranty: (fd.get('warranty') as string) || undefined,
-      notes: (fd.get('notes') as string) || undefined,
-      status: 'active',
-    };
+    const body = assetBody(fd);
     try {
-      const res = await fetch(`/api/veska/assets`, {
+      const res = await apiRequest(`/assets`, {
         method: 'POST',
-        headers: reqHeaders(),
-        body: JSON.stringify({ data: body }),
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       onSaved();
       onClose();
     } catch (err) {
@@ -133,21 +66,14 @@ function AddAssetSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Asset Tag</label>
-              <input
-                name="assetTag"
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
-            <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Category *</label>
               <select
                 name="category"
                 required
-                defaultValue="hardware"
+                defaultValue="equipment"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               >
-                {['hardware', 'software', 'vehicle', 'furniture', 'equipment', 'other'].map((c) => (
+                {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c.charAt(0).toUpperCase() + c.slice(1)}
                   </option>
@@ -193,15 +119,62 @@ function AddAssetSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Current Value</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Currency</label>
+              <select
+                name="currency"
+                defaultValue={'USD'}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Depreciation</label>
+              <select
+                name="depreciationMethod"
+                defaultValue="straight-line"
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              >
+                {DEPRECIATION_METHODS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Useful Life (years)
+              </label>
               <input
-                name="currentValue"
+                name="usefulLifeYears"
                 type="number"
-                step="0.01"
-                min="0"
+                min="1"
+                step="1"
+                required
+                defaultValue={5}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Value at End of Life
+              </label>
+              <input
+                name="salvageValue"
+                type="number"
+                min="0"
+                step="0.01"
+                defaultValue={0}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Serial Number</label>
               <input
@@ -210,14 +183,7 @@ function AddAssetSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
               />
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Warranty Expiry</label>
-            <input
-              name="warranty"
-              type="date"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
-          </div>
+
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
             <textarea
@@ -249,19 +215,26 @@ function AddAssetSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved:
   );
 }
 
-export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] }) {
+export function AssetsPageClient({ assets, loadError }: { assets: Asset[]; loadError: string }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [tab, setTab] = useState<(typeof CATEGORY_TABS)[number]>('all');
+  const [tab, setTab] = useState('all');
   const [showAdd, setShowAdd] = useState(false);
-  const [assets] = useState(initialAssets);
 
-  const filtered = tab === 'all' ? assets : assets.filter((a) => a.data.category === tab);
+  const filtered = tab === 'all' ? assets : assets.filter((a) => a.category === tab);
 
-  const totalValue = assets.reduce((s, a) => s + (a.data.purchasePrice ?? 0), 0);
-  const currentValue = assets.reduce((s, a) => s + (a.data.currentValue ?? 0), 0);
-  const active = assets.filter((a) => (a.data.status ?? 'active') === 'active').length;
-  const maintenance = assets.filter((a) => a.data.status === 'maintenance').length;
+  // Different currencies cannot be added up, so each gets its own total. Disposed assets are gone.
+  const sum = (amount: (a: Asset) => number) => {
+    const totals = new Map<string, number>();
+    for (const a of assets) {
+      if (a.status !== 'disposed') {
+        totals.set(a.currency, (totals.get(a.currency) ?? 0) + amount(a));
+      }
+    }
+    return [...totals].map(([currency, total]) => fmtMoney(total, currency)).join(', ') || '-';
+  };
+  const active = assets.filter((a) => a.status === 'active').length;
+  const maintenance = assets.filter((a) => a.status === 'maintenance').length;
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -285,8 +258,8 @@ export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] })
           { label: 'Total Assets', value: assets.length },
           { label: 'Active', value: active },
           { label: 'In Maintenance', value: maintenance },
-          { label: 'Total Value', value: fmtMoney(totalValue) },
-          { label: 'Depreciated Value', value: fmtMoney(currentValue) },
+          { label: 'Purchase Value', value: sum((a) => Number(a.purchasePrice)) },
+          { label: 'Current Value', value: sum((a) => a.currentBookValue) },
         ].map((s) => (
           <div key={s.label} className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
             <p className="text-xs text-gray-500 mb-1">{s.label}</p>
@@ -312,7 +285,9 @@ export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] })
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {loadError ? (
+        <p className="text-sm text-red-600">{loadError}</p>
+      ) : filtered.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm px-8 py-16 text-center">
           <p className="text-gray-400 text-sm">No assets found.</p>
         </div>
@@ -323,7 +298,7 @@ export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] })
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50">
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
-                    Asset Tag
+                    Serial Number
                   </th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Name</th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
@@ -343,25 +318,25 @@ export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] })
                     Current Value
                   </th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
-                    Warranty Expiry
+                    Purchased
                   </th>
                   <th className="px-4 py-3" />
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((a) => {
-                  const d = a.data;
-                  const status = d.status ?? 'active';
-                  const cat = d.category ?? 'other';
+                  const d = a;
+                  const status = d.status;
+                  const cat = d.category;
                   return (
                     <tr
                       key={a.id}
                       className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                     >
                       <td className="px-4 py-3 font-mono text-xs text-gray-600">
-                        {d.assetTag ?? '—'}
+                        {d.serialNumber || '-'}
                       </td>
-                      <td className="px-4 py-3 font-medium text-gray-900">{d.name ?? '—'}</td>
+                      <td className="px-4 py-3 font-medium text-gray-900">{d.name}</td>
                       <td className="px-4 py-3">
                         <span
                           className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${CATEGORY_COLORS[cat] ?? 'bg-gray-100 text-gray-600'}`}
@@ -376,15 +351,15 @@ export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] })
                           {status}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{d.assignedTo ?? '—'}</td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{d.location ?? '—'}</td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">{d.assignedTo || '-'}</td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">{d.location || '-'}</td>
                       <td className="px-4 py-3 text-right text-gray-700 text-xs font-medium">
-                        {fmtMoney(d.purchasePrice)}
+                        {fmtMoney(d.purchasePrice, d.currency)}
                       </td>
                       <td className="px-4 py-3 text-right text-gray-700 text-xs font-medium">
-                        {fmtMoney(d.currentValue)}
+                        {fmtMoney(d.currentBookValue, d.currency)}
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500">{fmtDate(d.warranty)}</td>
+                      <td className="px-4 py-3 text-xs text-gray-500">{fmtDate(d.purchaseDate)}</td>
                       <td className="px-4 py-3 text-right">
                         <Link
                           href={`/dashboard/assets/${a.id}`}
@@ -414,9 +389,4 @@ export function AssetsPageClient({ assets: initialAssets }: { assets: Asset[] })
       )}
     </div>
   );
-}
-
-// Legacy export for backward compat
-export function AssetsClient({ assets, summary }: { assets: unknown[]; summary: unknown }) {
-  return <AssetsPageClient assets={[]} />;
 }

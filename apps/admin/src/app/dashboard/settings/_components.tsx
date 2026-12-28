@@ -28,48 +28,46 @@ import {
   Sliders,
 } from 'lucide-react';
 
+import { apiFetch } from '@/lib/api-client';
+import { errorText } from './_errors';
 
-function tenantHeaders(extra?: HeadersInit): HeadersInit {
-  return {
-    'x-tenant-id': process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    'Content-Type': 'application/json',
-    ...extra,
-  };
-}
+/** An empty box means the value is not set. */
+const orNull = (value: string) => value.trim() || null;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface TenantSettings {
-  companyName?: string;
-  companyEmail?: string;
-  companyPhone?: string;
-  companyAddress?: string;
-  companyCity?: string;
-  companyCountry?: string;
-  companyPostcode?: string;
-  website?: string;
-  taxId?: string;
-  logoUrl?: string;
-  primaryColor?: string;
-  accentColor?: string;
-  currency?: string;
-  timezone?: string;
-  dateFormat?: string;
-  smtpHost?: string;
-  smtpPort?: number;
-  smtpUser?: string;
+  companyName?: string | null;
+  companyEmail?: string | null;
+  companyPhone?: string | null;
+  companyAddress?: string | null;
+  companyCity?: string | null;
+  companyCountry?: string | null;
+  companyPostcode?: string | null;
+  website?: string | null;
+  taxId?: string | null;
+  logoUrl?: string | null;
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  currency?: string | null;
+  timezone?: string | null;
+  dateFormat?: string | null;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpUser?: string | null;
   /** true when API returns '***' for smtpPassEncrypted */
-  smtpPassEncrypted?: string;
-  smtpFromName?: string;
-  smtpFromEmail?: string;
+  smtpPassEncrypted?: string | null;
+  smtpFromName?: string | null;
+  smtpFromEmail?: string | null;
   enabledModules?: string[];
 }
 
 interface TaxRate {
   id: string;
   name: string;
-  rate: number;
-  jurisdiction?: string;
+  /** A fraction, sent as text: "0.2000" is 20%. */
+  rate: string;
+  jurisdiction?: string | null;
   appliesTo?: string;
   isDefault?: boolean;
   status?: string;
@@ -261,7 +259,9 @@ function CompanyProfileTab({
       e.preventDefault();
       setSaving(true);
       try {
-        await onSave(form);
+        await onSave(
+          Object.fromEntries(Object.entries(form).map(([key, value]) => [key, orNull(value)])),
+        );
       } finally {
         setSaving(false);
       }
@@ -333,8 +333,8 @@ function BrandingTab({
   onSave: (updates: Partial<TenantSettings>) => Promise<void>;
 }) {
   const [form, setForm] = useState({
-    primaryColor: settings.primaryColor ?? '#4f46e5',
-    accentColor: settings.accentColor ?? '#06b6d4',
+    primaryColor: settings.primaryColor ?? '#6366f1',
+    accentColor: settings.accentColor ?? '#8b5cf6',
     currency: settings.currency ?? 'USD',
     timezone: settings.timezone ?? 'UTC',
     dateFormat: settings.dateFormat ?? 'YYYY-MM-DD',
@@ -480,6 +480,14 @@ interface NewRateForm {
   isDefault: boolean;
 }
 
+const EMPTY_RATE: NewRateForm = {
+  name: '',
+  rate: '',
+  jurisdiction: '',
+  appliesTo: 'all',
+  isDefault: false,
+};
+
 function TaxRatesTab({
   showToast,
 }: {
@@ -489,13 +497,7 @@ function TaxRatesTab({
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [newRate, setNewRate] = useState<NewRateForm>({
-    name: '',
-    rate: '',
-    jurisdiction: '',
-    appliesTo: 'all',
-    isDefault: false,
-  });
+  const [newRate, setNewRate] = useState<NewRateForm>(EMPTY_RATE);
   const [calcAmount, setCalcAmount] = useState('');
   const [calcRateId, setCalcRateId] = useState('');
   const [calcResult, setCalcResult] = useState<TaxCalcResult | null>(null);
@@ -503,60 +505,67 @@ function TaxRatesTab({
 
   const fetchRates = useCallback(async () => {
     try {
-      const res = await fetch(`/api/veska/tax-rates`, { headers: tenantHeaders() });
-      if (!res.ok) return;
-      const data = await res.json();
-      setRates(Array.isArray(data) ? data : (data.data ?? []));
-    } catch {
-      // silently ignore
+      const data = await apiFetch<TaxRate[]>('/tax-rates');
+      // Deleted rates are kept as inactive for old records.
+      setRates(data.filter((r) => r.status !== 'inactive'));
+    } catch (err) {
+      showToast(errorText(err, 'Could not load tax rates'), 'error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     fetchRates();
   }, [fetchRates]);
 
-  const handleAddRate = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      try {
-        const res = await fetch(`/api/veska/tax-rates`, {
-          method: 'POST',
-          headers: tenantHeaders(),
-          body: JSON.stringify({
-            name: newRate.name,
-            rate: parseFloat(newRate.rate) / 100,
-            jurisdiction: newRate.jurisdiction,
-            appliesTo: newRate.appliesTo,
-            isDefault: newRate.isDefault,
-          }),
-        });
-        if (!res.ok) throw new Error('Failed');
-        showToast('Tax rate added');
-        setNewRate({ name: '', rate: '', jurisdiction: '', appliesTo: 'all', isDefault: false });
-        setShowAddForm(false);
-        fetchRates();
-      } catch {
-        showToast('Failed to add tax rate', 'error');
-      }
-    },
-    [newRate, showToast, fetchRates],
-  );
+  function closeForm() {
+    setShowAddForm(false);
+    setEditingId(null);
+    setNewRate(EMPTY_RATE);
+  }
+
+  function startEdit(r: TaxRate) {
+    setEditingId(r.id);
+    setNewRate({
+      name: r.name,
+      rate: String(+(Number(r.rate) * 100).toFixed(4)),
+      jurisdiction: r.jurisdiction ?? '',
+      appliesTo: r.appliesTo ?? 'all',
+      isDefault: r.isDefault ?? false,
+    });
+    setShowAddForm(true);
+  }
+
+  async function handleSubmitRate(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch(editingId ? `/tax-rates/${editingId}` : '/tax-rates', {
+        method: editingId ? 'PUT' : 'POST',
+        body: JSON.stringify({
+          name: newRate.name,
+          rate: parseFloat(newRate.rate) / 100,
+          jurisdiction: orNull(newRate.jurisdiction),
+          appliesTo: newRate.appliesTo,
+          isDefault: newRate.isDefault,
+        }),
+      });
+      showToast(editingId ? 'Tax rate saved' : 'Tax rate added');
+      closeForm();
+      fetchRates();
+    } catch (err) {
+      showToast(errorText(err), 'error');
+    }
+  }
 
   const handleSetDefault = useCallback(
     async (id: string) => {
       try {
-        const res = await fetch(`/api/veska/tax-rates/${id}/set-default`, {
-          method: 'POST',
-          headers: tenantHeaders(),
-        });
-        if (!res.ok) throw new Error('Failed');
+        await apiFetch(`/tax-rates/${id}/set-default`, { method: 'POST' });
         showToast('Default tax rate updated');
         fetchRates();
-      } catch {
-        showToast('Failed to update default', 'error');
+      } catch (err) {
+        showToast(errorText(err), 'error');
       }
     },
     [showToast, fetchRates],
@@ -566,15 +575,11 @@ function TaxRatesTab({
     async (id: string) => {
       if (!confirm('Delete this tax rate?')) return;
       try {
-        const res = await fetch(`/api/veska/tax-rates/${id}`, {
-          method: 'DELETE',
-          headers: tenantHeaders(),
-        });
-        if (!res.ok) throw new Error('Failed');
+        await apiFetch(`/tax-rates/${id}`, { method: 'DELETE' });
         showToast('Tax rate deleted');
         fetchRates();
-      } catch {
-        showToast('Failed to delete', 'error');
+      } catch (err) {
+        showToast(errorText(err), 'error');
       }
     },
     [showToast, fetchRates],
@@ -584,38 +589,25 @@ function TaxRatesTab({
     if (!calcAmount || !calcRateId) return;
     setCalcLoading(true);
     try {
-      const res = await fetch(`/api/veska/tax-rates/calculate`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({ amount: parseFloat(calcAmount), taxRateId: calcRateId }),
-      });
-      if (!res.ok) throw new Error('Failed');
-      const data = await res.json();
-      setCalcResult(data);
-    } catch {
-      showToast('Calculation failed', 'error');
+      setCalcResult(
+        await apiFetch<TaxCalcResult>('/tax-rates/calculate', {
+          method: 'POST',
+          body: JSON.stringify({ amount: parseFloat(calcAmount), taxRateId: calcRateId }),
+        }),
+      );
+    } catch (err) {
+      showToast(errorText(err), 'error');
     } finally {
       setCalcLoading(false);
     }
   }, [calcAmount, calcRateId, showToast]);
-
-  const statusBadge = (status?: string) => {
-    const active = !status || status === 'active';
-    return (
-      <span
-        className={`text-xs px-2 py-0.5 rounded-full font-medium ${active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}
-      >
-        {active ? 'Active' : status}
-      </span>
-    );
-  };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold text-gray-900">Tax Rates</h2>
         <button
-          onClick={() => setShowAddForm((p) => !p)}
+          onClick={() => (showAddForm ? closeForm() : setShowAddForm(true))}
           className="flex items-center gap-1.5 text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 transition-colors"
         >
           <Plus size={14} />
@@ -626,7 +618,7 @@ function TaxRatesTab({
       {/* Add form */}
       {showAddForm && (
         <form
-          onSubmit={handleAddRate}
+          onSubmit={(e) => void handleSubmitRate(e)}
           className="bg-gray-50 border border-gray-200 rounded-xl p-4 grid grid-cols-2 gap-3"
         >
           <Field
@@ -680,7 +672,7 @@ function TaxRatesTab({
             </button>
             <button
               type="button"
-              onClick={() => setShowAddForm(false)}
+              onClick={closeForm}
               className="text-sm border border-gray-200 text-gray-600 px-4 py-2 rounded-lg hover:bg-gray-100 transition-colors"
             >
               Cancel
@@ -699,7 +691,7 @@ function TaxRatesTab({
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
-                {['Name', 'Rate', 'Jurisdiction', 'Applies To', 'Status', 'Actions'].map((h) => (
+                {['Name', 'Rate', 'Jurisdiction', 'Applies To', 'Actions'].map((h) => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-medium text-gray-500">
                     {h}
                   </th>
@@ -717,10 +709,9 @@ function TaxRatesTab({
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-gray-700">{(r.rate * 100).toFixed(2)}%</td>
-                  <td className="px-4 py-3 text-gray-500">{r.jurisdiction ?? '—'}</td>
+                  <td className="px-4 py-3 text-gray-700">{(Number(r.rate) * 100).toFixed(2)}%</td>
+                  <td className="px-4 py-3 text-gray-500">{r.jurisdiction || '-'}</td>
                   <td className="px-4 py-3 text-gray-500 capitalize">{r.appliesTo ?? 'all'}</td>
-                  <td className="px-4 py-3">{statusBadge(r.status)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       {!r.isDefault && (
@@ -733,7 +724,7 @@ function TaxRatesTab({
                         </button>
                       )}
                       <button
-                        onClick={() => setEditingId(editingId === r.id ? null : r.id)}
+                        onClick={() => startEdit(r)}
                         title="Edit"
                         className="text-gray-400 hover:text-gray-700 transition-colors"
                       >
@@ -782,7 +773,7 @@ function TaxRatesTab({
               <option value="">Select rate…</option>
               {rates.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.name} ({(r.rate * 100).toFixed(2)}%)
+                  {r.name} ({(Number(r.rate) * 100).toFixed(2)}%)
                 </option>
               ))}
             </select>
@@ -862,11 +853,11 @@ function EmailSmtpTab({
       setSaving(true);
       try {
         const payload: Partial<TenantSettings> & { smtpPass?: string } = {
-          smtpHost: form.smtpHost,
+          smtpHost: orNull(form.smtpHost),
           smtpPort: parseInt(form.smtpPort, 10) || 587,
-          smtpUser: form.smtpUser,
-          smtpFromName: form.smtpFromName,
-          smtpFromEmail: form.smtpFromEmail,
+          smtpUser: orNull(form.smtpUser),
+          smtpFromName: orNull(form.smtpFromName),
+          smtpFromEmail: orNull(form.smtpFromEmail),
         };
         if (form.smtpPass) {
           payload.smtpPass = form.smtpPass;
@@ -883,34 +874,23 @@ function EmailSmtpTab({
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch(`/api/veska/tenant-settings/test-smtp`, {
-        method: 'POST',
-        headers: tenantHeaders(),
-        body: JSON.stringify({
-          smtpHost: form.smtpHost,
-          smtpPort: parseInt(form.smtpPort, 10) || 587,
-          smtpUser: form.smtpUser,
-          smtpPass: form.smtpPass || undefined,
-          smtpFromEmail: form.smtpFromEmail,
-        }),
-      });
-      const data = await res.json();
+      const data = await apiFetch<SmtpTestResult>('/tenant-settings/test-smtp', { method: 'POST' });
       setTestResult(data);
       if (data.success) {
         showToast(
-          `Connection successful${data.latencyMs ? ` (${data.latencyMs}ms)` : ''}`,
+          'The saved server answered',
           'success',
         );
       } else {
         showToast(data.error ?? 'Connection failed', 'error');
       }
-    } catch {
-      setTestResult({ success: false, error: 'Request failed' });
-      showToast('Test request failed', 'error');
+    } catch (err) {
+      setTestResult({ success: false, error: errorText(err) });
+      showToast(errorText(err), 'error');
     } finally {
       setTesting(false);
     }
-  }, [form, showToast]);
+  }, [showToast]);
 
   return (
     <form onSubmit={handleSave} className="space-y-6">
@@ -982,7 +962,7 @@ function EmailSmtpTab({
         >
           {testResult.success ? <CheckCircle size={14} /> : <XCircle size={14} />}
           {testResult.success
-            ? `Connection successful${testResult.latencyMs ? ` — ${testResult.latencyMs}ms` : ''}`
+            ? `The saved server answered${testResult.latencyMs ? ` in ${testResult.latencyMs}ms` : ''}. The username and password are not checked.`
             : (testResult.error ?? 'Connection failed')}
         </div>
       )}
@@ -995,7 +975,7 @@ function EmailSmtpTab({
           disabled={testing}
           className="text-sm border border-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
         >
-          {testing ? 'Testing…' : 'Test Connection'}
+          {testing ? 'Testing…' : 'Test Saved Server'}
         </button>
         <Link
           href="/dashboard/settings/email-log"
@@ -1014,11 +994,9 @@ function EmailSmtpTab({
 function ModulesTab({
   settings,
   onSave,
-  showToast,
 }: {
   settings: TenantSettings;
   onSave: (updates: Partial<TenantSettings>) => Promise<void>;
-  showToast: (msg: string, type?: 'success' | 'error') => void;
 }) {
   const [enabled, setEnabled] = useState<Set<string>>(
     new Set(settings.enabledModules ?? ALL_MODULES.map((m) => m.id)),
@@ -1047,18 +1025,11 @@ function ModulesTab({
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
-      const enabledModules = [...enabled];
-      await onSave({ enabledModules });
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('enabledModules', JSON.stringify(enabledModules));
-      }
-      showToast('Module settings saved');
-    } catch {
-      showToast('Failed to save modules', 'error');
+      await onSave({ enabledModules: [...enabled] });
     } finally {
       setSaving(false);
     }
-  }, [enabled, onSave, showToast]);
+  }, [enabled, onSave]);
 
   return (
     <div className="space-y-6">
@@ -1220,7 +1191,7 @@ const SUB_SECTIONS = [
     href: '/dashboard/settings/security',
     icon: Shield,
     label: 'Security',
-    description: '2FA, SSO, active sessions',
+    description: '2FA and active sessions',
     color: 'text-indigo-600',
     bg: 'bg-indigo-50',
   },
@@ -1299,18 +1270,16 @@ export function SettingsClient({ initialSettings }: { initialSettings: TenantSet
 
   const handleSave = useCallback(
     async (updates: Partial<TenantSettings>) => {
-      const res = await fetch(`/api/veska/tenant-settings`, {
-        method: 'PUT',
-        headers: tenantHeaders(),
-        body: JSON.stringify(updates),
-      });
-      if (!res.ok) {
-        showToast('Failed to save settings', 'error');
-        throw new Error('Save failed');
+      try {
+        const data = await apiFetch<TenantSettings>('/tenant-settings', {
+          method: 'PUT',
+          body: JSON.stringify(updates),
+        });
+        setSettings((prev) => ({ ...prev, ...data }));
+        showToast('Settings saved');
+      } catch (err) {
+        showToast(errorText(err), 'error');
       }
-      const data = await res.json();
-      setSettings((prev) => ({ ...prev, ...data }));
-      showToast('Settings saved');
     },
     [showToast],
   );
@@ -1359,7 +1328,7 @@ export function SettingsClient({ initialSettings }: { initialSettings: TenantSet
             <EmailSmtpTab settings={settings} onSave={handleSave} showToast={showToast} />
           )}
           {activeTab === 'modules' && (
-            <ModulesTab settings={settings} onSave={handleSave} showToast={showToast} />
+            <ModulesTab settings={settings} onSave={handleSave} />
           )}
         </div>
       </div>

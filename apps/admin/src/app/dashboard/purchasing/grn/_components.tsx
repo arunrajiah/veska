@@ -2,98 +2,137 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import {
+  fmtDate,
+  send,
+  today,
+  type ProductOption,
+  type WarehouseOption,
+} from '../../inventory/_shared.js';
+import type { PurchaseOrder } from '../orders/_components.js';
 
 export interface GRN {
   id: string;
+  createdAt: string;
   data: {
-    grnNumber?: string;
-    poId?: string;
-    poNumber?: string;
-    vendorName?: string;
-    status?: 'pending' | 'partial' | 'complete';
-    receivedDate?: string;
-    items?: Array<{ description: string; orderedQty: number; receivedQty: number }>;
+    number?: string;
+    po_id?: string;
+    po_number?: string;
+    vendor_name?: string | null;
+    status?: string;
+    received_date?: string;
+    warehouse_name?: string;
+    items?: Array<{
+      product_id?: string;
+      product_name: string;
+      ordered_qty: number;
+      received_qty: number;
+    }>;
     notes?: string;
   };
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  pending: 'bg-yellow-100 text-yellow-700',
-  partial: 'bg-orange-100 text-orange-700',
-  complete: 'bg-green-100 text-green-700',
-};
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
 interface GRNItem {
-  description: string;
-  orderedQty: number;
-  receivedQty: number;
+  product_id: string;
+  product_name: string;
+  ordered_qty: number;
+  already: number;
+  received_qty: number;
+  unit_cost: number;
 }
 
-function RecordGRNSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+const poNumber = (o: PurchaseOrder) => o.data.number ?? o.id.slice(0, 8).toUpperCase();
+
+function RecordGRNSlideOver({
+  grns,
+  orders,
+  products,
+  warehouses,
+  initialOrderId,
+  onClose,
+  onSaved,
+}: {
+  grns: GRN[];
+  orders: PurchaseOrder[];
+  products: ProductOption[];
+  warehouses: WarehouseOption[];
+  initialOrderId: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  // Orders that are approved and still have goods to come
+  const open = orders.filter(
+    (o) =>
+      ['approved', 'ordered', 'partial_received'].includes(o.data.status ?? 'draft') &&
+      (o.data.items?.length ?? 0) > 0,
+  );
+
+  /** The order's lines, each with what is still to arrive after earlier receipts. */
+  function linesOf(orderId: string): GRNItem[] {
+    const received = new Map<string, number>();
+    for (const g of grns.filter((g) => g.data.po_id === orderId)) {
+      for (const i of g.data.items ?? []) {
+        received.set(i.product_name, (received.get(i.product_name) ?? 0) + Number(i.received_qty));
+      }
+    }
+    return (open.find((o) => o.id === orderId)?.data.items ?? []).map((i) => {
+      const already = Math.min(received.get(i.description) ?? 0, i.quantity);
+      received.set(i.description, (received.get(i.description) ?? 0) - already);
+      return {
+        product_id: products.some((p) => p.id === i.product_id) ? (i.product_id ?? '') : '',
+        product_name: i.description,
+        ordered_qty: i.quantity,
+        already,
+        received_qty: i.quantity - already,
+        unit_cost: i.unit_price,
+      };
+    });
+  }
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [items, setItems] = useState<GRNItem[]>([
-    { description: '', orderedQty: 1, receivedQty: 0 },
-  ]);
+  const [orderId, setOrderId] = useState(
+    open.some((o) => o.id === initialOrderId) ? initialOrderId : '',
+  );
+  const [items, setItems] = useState<GRNItem[]>(() => linesOf(initialOrderId));
+  const order = open.find((o) => o.id === orderId);
+  const needsWarehouse = items.some((i) => i.product_id && i.received_qty > 0);
 
-  function addItem() {
-    setItems((prev) => [...prev, { description: '', orderedQty: 1, receivedQty: 0 }]);
+  function pickOrder(id: string) {
+    setOrderId(id);
+    setItems(linesOf(id));
   }
 
-  function removeItem(i: number) {
-    setItems((prev) => prev.filter((_, idx) => idx !== i));
-  }
-
-  function updateItem(i: number, field: keyof GRNItem, value: string) {
-    setItems((prev) =>
-      prev.map((item, idx) =>
-        idx === i
-          ? { ...item, [field]: field === 'description' ? value : parseInt(value) || 0 }
-          : item,
-      ),
-    );
+  function updateItem(i: number, patch: Partial<GRNItem>) {
+    setItems((prev) => prev.map((item, idx) => (idx === i ? { ...item, ...patch } : item)));
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!order) return;
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const body = {
-      poNumber: (fd.get('poNumber') as string) || undefined,
-      vendorName: fd.get('vendorName') as string,
-      receivedDate: (fd.get('receivedDate') as string) || new Date().toISOString().slice(0, 10),
-      status: 'pending',
-      items,
-      notes: (fd.get('notes') as string) || undefined,
-    };
+    const warehouse = warehouses.find((w) => w.id === fd.get('warehouse_id'));
     try {
-      const res = await fetch(`/api/veska/grn`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-          'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-        },
-        body: JSON.stringify({ data: body }),
+      await send('POST', '/grn', {
+        po_id: order.id,
+        po_number: poNumber(order),
+        received_date: (fd.get('received_date') as string) || today(),
+        ...(warehouse ? { warehouse_id: warehouse.id, warehouse_name: warehouse.data.name } : {}),
+        notes: (fd.get('notes') as string) || undefined,
+        items: items.map(({ already: _already, product_id, ...item }) => ({
+          ...item,
+          ...(product_id ? { product_id } : {}),
+        })),
       });
-      if (!res.ok) throw new Error(await res.text());
       onSaved();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create GRN');
+      setError(err instanceof Error ? err.message : 'Failed to record the receipt');
     } finally {
       setSaving(false);
     }
@@ -110,93 +149,113 @@ function RecordGRNSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved
           </button>
         </div>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Purchase Order *</label>
+            <select
+              required
+              value={orderId}
+              onChange={(e) => pickOrder(e.target.value)}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+            >
+              <option value="">Select an order</option>
+              {open.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {poNumber(o)}
+                  {o.data.vendor_name ? `, ${o.data.vendor_name}` : ''}
+                </option>
+              ))}
+            </select>
+            {open.length === 0 && (
+              <p className="text-xs text-gray-500 mt-1">
+                No approved orders are waiting for goods. Approve a{' '}
+                <Link href="/dashboard/purchasing/orders" className="underline">
+                  purchase order
+                </Link>{' '}
+                first.
+              </p>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">PO Number</label>
-              <input
-                name="poNumber"
-                placeholder="Optional"
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
-            </div>
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Received Date</label>
               <input
-                name="receivedDate"
+                name="received_date"
                 type="date"
-                defaultValue={new Date().toISOString().slice(0, 10)}
+                defaultValue={today()}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               />
             </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Vendor Name *</label>
-            <input
-              name="vendorName"
-              required
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-            />
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">
+                Warehouse{needsWarehouse ? ' *' : ''}
+              </label>
+              <select
+                name="warehouse_id"
+                required={needsWarehouse}
+                defaultValue={warehouses.length === 1 ? warehouses[0]?.id : ''}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+              >
+                <option value="">Select a warehouse</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.data.name}
+                  </option>
+                ))}
+              </select>
+              {warehouses.length === 0 && (
+                <p className="text-xs text-gray-500 mt-1">
+                  <Link href="/dashboard/inventory/warehouses?new=true" className="underline">
+                    Add a warehouse
+                  </Link>{' '}
+                  to put goods into stock.
+                </p>
+              )}
+            </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className="block text-xs font-medium text-gray-700">Items</label>
-              <button
-                type="button"
-                onClick={addItem}
-                className="text-xs text-gray-600 hover:text-gray-900 flex items-center gap-1"
-              >
-                <Plus size={12} /> Add item
-              </button>
-            </div>
-            <div className="space-y-2">
-              {items.map((item, i) => (
-                <div key={i} className="grid grid-cols-12 gap-2 items-start">
-                  <div className="col-span-5">
-                    {i === 0 && <p className="text-xs text-gray-400 mb-1">Description</p>}
-                    <input
-                      value={item.description}
-                      onChange={(e) => updateItem(i, 'description', e.target.value)}
-                      placeholder="Item description"
-                      className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    {i === 0 && <p className="text-xs text-gray-400 mb-1">Ordered</p>}
-                    <input
-                      type="number"
-                      min="0"
-                      value={item.orderedQty}
-                      onChange={(e) => updateItem(i, 'orderedQty', e.target.value)}
-                      className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    {i === 0 && <p className="text-xs text-gray-400 mb-1">Received</p>}
-                    <input
-                      type="number"
-                      min="0"
-                      value={item.receivedQty}
-                      onChange={(e) => updateItem(i, 'receivedQty', e.target.value)}
-                      className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-                    />
-                  </div>
-                  <div className="col-span-3 flex items-end pb-1.5">
-                    {i === 0 && <div className="invisible text-xs mb-1">×</div>}
-                    {items.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeItem(i)}
-                        className="text-gray-300 hover:text-red-400 ml-1"
+          {items.length > 0 && (
+            <div>
+              <p className="text-xs font-medium text-gray-700 mb-2">Items</p>
+              <div className="space-y-3">
+                {items.map((item, i) => (
+                  <div key={i} className="grid grid-cols-12 gap-2 items-end">
+                    <div className="col-span-7">
+                      <p className="text-sm text-gray-800">{item.product_name}</p>
+                      <p className="text-xs text-gray-400 mb-1">
+                        {item.ordered_qty} ordered, {item.already} already received
+                      </p>
+                      <select
+                        aria-label={`Stock product for ${item.product_name}`}
+                        value={item.product_id}
+                        onChange={(e) => updateItem(i, { product_id: e.target.value })}
+                        className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-gray-900 bg-white"
                       >
-                        <X size={14} />
-                      </button>
-                    )}
+                        <option value="">Do not add to stock</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Add to stock: {p.data.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-span-5">
+                      <p className="text-xs text-gray-400 mb-1">Received now</p>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={item.received_qty}
+                        onChange={(e) =>
+                          updateItem(i, { received_qty: parseFloat(e.target.value) || 0 })
+                        }
+                        className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Notes</label>
@@ -233,7 +292,6 @@ function RecordGRNSlideOver({ onClose, onSaved }: { onClose: () => void; onSaved
 function GRNRow({ grn }: { grn: GRN }) {
   const [expanded, setExpanded] = useState(false);
   const d = grn.data;
-  const status = d.status ?? 'pending';
   const items = d.items ?? [];
 
   return (
@@ -248,18 +306,14 @@ function GRNRow({ grn }: { grn: GRN }) {
           </button>
         </td>
         <td className="px-4 py-3 font-mono text-xs text-gray-700">
-          {d.grnNumber ?? grn.id.slice(0, 8).toUpperCase()}
+          {d.number ?? grn.id.slice(0, 8).toUpperCase()}
         </td>
-        <td className="px-4 py-3 font-mono text-xs text-gray-500">{d.poNumber ?? '—'}</td>
-        <td className="px-4 py-3 text-gray-700">{d.vendorName ?? '—'}</td>
+        <td className="px-4 py-3 font-mono text-xs text-gray-500">{d.po_number ?? '-'}</td>
+        <td className="px-4 py-3 text-gray-700">{d.vendor_name ?? '-'}</td>
         <td className="px-4 py-3">
-          <span
-            className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
-          >
-            {status}
-          </span>
+          <span className="text-xs text-gray-600">{d.warehouse_name ?? '-'}</span>
         </td>
-        <td className="px-4 py-3 text-xs text-gray-500">{fmtDate(d.receivedDate)}</td>
+        <td className="px-4 py-3 text-xs text-gray-500">{fmtDate(d.received_date)}</td>
         <td className="px-4 py-3 text-xs text-gray-500">{items.length} item(s)</td>
       </tr>
       {expanded && items.length > 0 && (
@@ -276,12 +330,12 @@ function GRNRow({ grn }: { grn: GRN }) {
               </thead>
               <tbody>
                 {items.map((item, i) => {
-                  const variance = item.receivedQty - item.orderedQty;
+                  const variance = item.received_qty - item.ordered_qty;
                   return (
                     <tr key={i} className="border-t border-gray-100">
-                      <td className="py-1.5 text-gray-700">{item.description}</td>
-                      <td className="py-1.5 text-right text-gray-600">{item.orderedQty}</td>
-                      <td className="py-1.5 text-right text-gray-600">{item.receivedQty}</td>
+                      <td className="py-1.5 text-gray-700">{item.product_name}</td>
+                      <td className="py-1.5 text-right text-gray-600">{item.ordered_qty}</td>
+                      <td className="py-1.5 text-right text-gray-600">{item.received_qty}</td>
                       <td
                         className={`py-1.5 text-right font-medium ${variance < 0 ? 'text-red-500' : variance > 0 ? 'text-green-600' : 'text-gray-400'}`}
                       >
@@ -299,19 +353,26 @@ function GRNRow({ grn }: { grn: GRN }) {
   );
 }
 
-export function GRNClient({ grns: initialGRNs }: { grns: GRN[] }) {
+export function GRNClient({
+  grns,
+  orders,
+  products,
+  warehouses,
+}: {
+  grns: GRN[];
+  orders: PurchaseOrder[];
+  products: ProductOption[];
+  warehouses: WarehouseOption[];
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
-  const [grns] = useState(initialGRNs);
   const [showNew, setShowNew] = useState(searchParams.get('new') === 'true');
 
-  const stats = {
-    total: grns.length,
-    pending: grns.filter((g) => g.data.status === 'pending').length,
-    partial: grns.filter((g) => g.data.status === 'partial').length,
-    complete: grns.filter((g) => g.data.status === 'complete').length,
-  };
+  const thisMonth = today().slice(0, 7);
+  const waiting = orders.filter((o) =>
+    ['approved', 'ordered', 'partial_received'].includes(o.data.status ?? 'draft'),
+  );
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -334,10 +395,16 @@ export function GRNClient({ grns: initialGRNs }: { grns: GRN[] }) {
       {/* Stats */}
       <div className="grid grid-cols-4 gap-4 mb-6">
         {[
-          { label: 'Total GRNs', value: stats.total },
-          { label: 'Pending', value: stats.pending },
-          { label: 'Partial', value: stats.partial },
-          { label: 'Complete', value: stats.complete },
+          { label: 'Total GRNs', value: grns.length },
+          {
+            label: 'Received This Month',
+            value: grns.filter((g) => g.data.received_date?.startsWith(thisMonth)).length,
+          },
+          { label: 'Orders Awaiting Goods', value: waiting.length },
+          {
+            label: 'Partly Received Orders',
+            value: waiting.filter((o) => o.data.status === 'partial_received').length,
+          },
         ].map((s) => (
           <div key={s.label} className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
             <p className="text-xs text-gray-500 mb-1">{s.label}</p>
@@ -359,7 +426,7 @@ export function GRNClient({ grns: initialGRNs }: { grns: GRN[] }) {
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">GRN #</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">PO #</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Vendor</th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Status</th>
+                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Warehouse</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">
                   Received Date
                 </th>
@@ -377,6 +444,11 @@ export function GRNClient({ grns: initialGRNs }: { grns: GRN[] }) {
 
       {showNew && (
         <RecordGRNSlideOver
+          grns={grns}
+          orders={orders}
+          products={products}
+          warehouses={warehouses}
+          initialOrderId={searchParams.get('poId') ?? ''}
           onClose={() => setShowNew(false)}
           onSaved={() =>
             startTransition(() => {

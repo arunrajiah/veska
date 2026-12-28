@@ -80,11 +80,10 @@ export function DashboardClientCurrency({
     if (typeof window !== 'undefined') localStorage.setItem(STORAGE_KEY, code);
   };
 
-  const convert = (usdAmount: number) => {
-    if (currency === 'USD') return usdAmount;
-    const rate = rates[currency] ?? 1;
-    return usdAmount * rate;
-  };
+  // Without a rate the amounts stay in dollars, labelled as dollars.
+  const rate = rates[currency];
+  const shownCurrency = rate ? currency : 'USD';
+  const convert = (usdAmount: number) => usdAmount * (rate ?? 1);
 
   const converted: ConvertedStats = {
     totalPaidThisMonth: convert(originalStats.totalPaidThisMonth),
@@ -103,7 +102,7 @@ export function DashboardClientCurrency({
   );
 
   return (
-    <CurrencyContext.Provider value={{ currency, converted, currencySelector }}>
+    <CurrencyContext.Provider value={{ currency: shownCurrency, converted, currencySelector }}>
       {children}
     </CurrencyContext.Provider>
   );

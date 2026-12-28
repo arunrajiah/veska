@@ -1,24 +1,16 @@
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api.js';
+import { load, loadPeople } from '../_load';
+import type { ServiceDeskItem } from '../page.js';
 import { ServiceDeskDetailClient } from './_components.js';
 
-export interface ServiceDeskDetail {
-  id: string;
-  data: {
-    requestNumber?: string;
-    title?: string;
-    description?: string;
-    type?: 'incident' | 'service_request' | 'change' | 'problem';
-    status?: 'new' | 'assigned' | 'in_progress' | 'pending' | 'resolved' | 'closed';
-    priority?: string;
-    requestorName?: string;
-    assignedTo?: string;
-    sla?: string;
-    dueBy?: string;
-    resolution?: string;
-    createdAt?: string;
-    updatedAt?: string;
-  };
+export interface ServiceDeskDetail extends ServiceDeskItem {
+  comments: {
+    id: string;
+    content: string;
+    authorId: string;
+    authorName: string | null;
+    createdAt: string;
+  }[];
 }
 
 export default async function ServiceDeskDetailPage({
@@ -27,14 +19,10 @@ export default async function ServiceDeskDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-  let item: ServiceDeskDetail | null = null;
-  try {
-    item = await apiFetch<ServiceDeskDetail>(`/api/v1/service-desk/${id}`, tenantId);
-  } catch {
-    item = null;
-  }
+  const [{ data: item, error, status }, people] = await Promise.all([
+    load<ServiceDeskDetail>(`/service-desk/tickets/${encodeURIComponent(id)}`),
+    loadPeople(),
+  ]);
 
   if (!item) {
     return (
@@ -42,10 +30,10 @@ export default async function ServiceDeskDetailPage({
         <Link href="/dashboard/service-desk" className="text-xs text-gray-400 hover:text-gray-700">
           ← Service Desk
         </Link>
-        <p className="text-gray-500 text-sm mt-4">Request not found.</p>
+        <p className="text-gray-500 text-sm mt-4">{status === 404 ? 'Request not found.' : error}</p>
       </div>
     );
   }
 
-  return <ServiceDeskDetailClient item={item} />;
+  return <ServiceDeskDetailClient item={item} people={people} />;
 }

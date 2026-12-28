@@ -1,17 +1,22 @@
-import { apiFetch } from '@/lib/api.js';
 import { MovementsClient } from './_components.js';
 import type { MovementRecord } from './_components.js';
+import type { ProductOption, WarehouseOption } from '../_shared.js';
+import { LoadError, load } from '../_server.js';
 
 export default async function MovementsPage() {
-  let movements: MovementRecord[] = [];
-  try {
-    const res = await apiFetch<{ data: MovementRecord[] } | MovementRecord[]>(
-      '/api/v1/inventory/movements?limit=50',
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-    movements = Array.isArray(res) ? res : ((res as { data: MovementRecord[] }).data ?? []);
-  } catch {
-    movements = [];
-  }
-  return <MovementsClient movements={movements} />;
+  const [movements, products, warehouses] = await Promise.all([
+    load<MovementRecord[]>('/inventory/movements', []),
+    load<ProductOption[]>('/inventory/products', []),
+    load<WarehouseOption[]>('/inventory/warehouses', []),
+  ]);
+  return (
+    <>
+      <LoadError errors={[movements.error, products.error, warehouses.error]} />
+      <MovementsClient
+        movements={movements.data}
+        products={products.data}
+        warehouses={warehouses.data}
+      />
+    </>
+  );
 }

@@ -2,50 +2,65 @@ import { serverFetch } from '@/lib/api.js';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle, XCircle, Clock, Circle } from 'lucide-react';
 import { DetailActions } from '../_actions';
+import type { ApprovalRequest } from '../_client';
+import { fromRequest, fromTrigger, type RequestRow, type TriggerDecision, type TriggerRow } from '../_data';
+import { errorText } from '../../settings/_errors';
 
-interface ApprovalStep {
+interface Step {
   order: number;
   label: string;
   approverRole: string;
-  approverUserId?: string | null;
   status?: string;
   decidedAt?: string;
-  decidedBy?: string;
-  comment?: string;
+  decidedBy?: string | null;
+  comment?: string | null;
 }
 
-interface ApprovalRequest {
-  id: string;
-  entityTitle: string;
-  entityType: string;
-  status: string;
-  currentStep: number;
-  totalSteps: number;
-  createdAt: string;
-  updatedAt: string;
-  steps?: ApprovalStep[];
-  decisions?: {
-    step: number;
-    action: string;
-    approverName: string;
-    comment?: string;
-    decidedAt: string;
-  }[];
-}
+type Detail = ApprovalRequest & { steps: Step[] };
 
-async function fetchRequest(id: string): Promise<ApprovalRequest | null> {
-  try {
-    const res = await serverFetch(
-      `/api/v1/approval-requests/${id}`,
-      {
-        cache: 'no-store',
-      },
-    );
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
+async function fetchRequest(id: string): Promise<Detail | null> {
+  const res = await serverFetch(`/api/v1/approval-requests/triggers/${id}`);
+  if (res.ok) {
+    const row = (await res.json()) as TriggerRow;
+    const chain = row.chainSteps?.length
+      ? row.chainSteps
+      : [{ order: 1, label: 'Approval', approverRole: 'Admin' }];
+    const decisions = (row.metadata?.['decisions'] ?? []) as TriggerDecision[];
+    const steps = chain.map((step, i): Step => {
+      const d = decisions.filter((x) => x.step === i).at(-1);
+      return {
+        ...step,
+        order: i + 1,
+        ...(d && {
+          status: d.decision,
+          decidedAt: d.at,
+          comment: d.reason,
+          // Only the person who made the final decision is known by name.
+          decidedBy: d === decisions.at(-1) ? row.decidedByName : null,
+        }),
+      };
+    });
+    return { ...fromTrigger(row), steps };
   }
+
+  const direct = await serverFetch(`/api/v1/approval-requests/${id}`);
+  if (direct.status === 404) return null;
+  if (!direct.ok) throw new Error(`API error ${direct.status}: ${await direct.text()}`);
+  const row = (await direct.json()) as RequestRow;
+  const steps = (row.chainSteps ?? []).map((step, i): Step => {
+    const d = row.decisions?.find((x) => x.step === i + 1);
+    return {
+      ...step,
+      order: i + 1,
+      ...(d && {
+        status: d.decision,
+        decidedAt: d.decidedAt,
+        decidedBy: d.approverName,
+        comment: d.comment,
+      }),
+    };
+  });
+  return { ...fromRequest(row), steps };
 }
 
 function statusBadge(status: string) {
@@ -59,12 +74,8 @@ function statusBadge(status: string) {
 }
 
 function entityTypeLabel(type: string): string {
-  const labels: Record<string, string> = {
-    expense: 'Expense',
-    invoice: 'Invoice',
-    purchase_order: 'Purchase Order',
-  };
-  return labels[type.toLowerCase()] ?? type;
+  const words = type.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+  return words.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function formatDateTime(dateString: string): string {
@@ -87,7 +98,13 @@ interface PageProps {
 
 export default async function ApprovalDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const request = await fetchRequest(id);
+  let request: Detail | null = null;
+  let error = 'Approval request not found.';
+  try {
+    request = await fetchRequest(id);
+  } catch (err) {
+    error = errorText(err, 'Could not load this approval request.');
+  }
 
   if (!request) {
     return (
@@ -100,7 +117,7 @@ export default async function ApprovalDetailPage({ params }: PageProps) {
           Back to Approvals
         </Link>
         <div className="text-center py-20">
-          <p className="text-gray-500">Approval request not found.</p>
+          <p className="text-gray-500">{error}</p>
         </div>
       </div>
     );
@@ -131,12 +148,13 @@ export default async function ApprovalDetailPage({ params }: PageProps) {
           <p className="text-sm text-gray-500">
             {entityTypeLabel(request.entityType)} &middot; Submitted{' '}
             {formatDateTime(request.createdAt)}
+            {request.requestedBy ? ` by ${request.requestedBy}` : ''}
           </p>
         </div>
       </div>
 
       {/* Step Progress */}
-      {request.steps && request.steps.length > 0 && (
+      {request.steps.length > 0 && (
         <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6 shadow-sm">
           <h2 className="text-sm font-semibold text-gray-700 mb-4 uppercase tracking-wider">
             Approval Steps
@@ -180,7 +198,8 @@ export default async function ApprovalDetailPage({ params }: PageProps) {
                     </div>
                     {step.decidedAt && (
                       <p className="text-xs text-gray-400 mt-0.5">
-                        {step.status} by {step.decidedBy ?? 'Admin'} &middot;{' '}
+                        {step.status}
+                        {step.decidedBy ? ` by ${step.decidedBy}` : ''} &middot;{' '}
                         {formatDateTime(step.decidedAt)}
                       </p>
                     )}
@@ -202,48 +221,13 @@ export default async function ApprovalDetailPage({ params }: PageProps) {
         </div>
       )}
 
-      {/* Timeline of decisions */}
-      {request.decisions && request.decisions.length > 0 && (
-        <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6 shadow-sm">
-          <h2 className="text-sm font-semibold text-gray-700 mb-4 uppercase tracking-wider">
-            Decision Timeline
-          </h2>
-          <div className="space-y-4">
-            {request.decisions.map((d, idx) => (
-              <div key={idx} className="flex items-start gap-3">
-                <div className="flex-shrink-0 mt-0.5">
-                  {d.action === 'approved' ? (
-                    <CheckCircle size={16} className="text-green-500" />
-                  ) : (
-                    <XCircle size={16} className="text-red-500" />
-                  )}
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm text-gray-800">
-                    <span className="font-medium">{d.approverName}</span>{' '}
-                    <span className={d.action === 'approved' ? 'text-green-600' : 'text-red-600'}>
-                      {d.action}
-                    </span>{' '}
-                    step {d.step}
-                  </p>
-                  {d.comment && (
-                    <p className="text-xs text-gray-500 mt-0.5 italic">&ldquo;{d.comment}&rdquo;</p>
-                  )}
-                  <p className="text-xs text-gray-400 mt-0.5">{formatDateTime(d.decidedAt)}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* Action Buttons */}
       {request.status === 'pending' && (
         <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
           <h2 className="text-sm font-semibold text-gray-700 mb-4 uppercase tracking-wider">
             Take Action
           </h2>
-          <DetailActions requestId={request.id} status={request.status} />
+          <DetailActions kind={request.kind} requestId={request.id} status={request.status} />
         </div>
       )}
     </div>

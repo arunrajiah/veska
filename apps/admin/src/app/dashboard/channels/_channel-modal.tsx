@@ -1,44 +1,16 @@
 'use client';
 
-import { apiUrl } from '@/lib/api-client';
+import { apiFetch } from '@/lib/api-client';
 import { useState } from 'react';
-import { X, Hash, Mail, MessageCircle, Send } from 'lucide-react';
+import { X, Globe, Hash, Mail } from 'lucide-react';
 import type { NotifChannel } from './page.js';
+import { errorText } from '../settings/_errors';
 
 const CHANNEL_TYPES = [
   { value: 'slack', label: 'Slack', Icon: Hash },
   { value: 'email', label: 'Email', Icon: Mail },
-  { value: 'whatsapp', label: 'WhatsApp', Icon: MessageCircle },
-  { value: 'telegram', label: 'Telegram', Icon: Send },
+  { value: 'webhook', label: 'Webhook', Icon: Globe },
 ] as const;
-
-type ChannelType = (typeof CHANNEL_TYPES)[number]['value'];
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function getCookie(name: string): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split('; ').find((r) => r.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split('=')[1] ?? '') : '';
-}
-
-async function clientFetch(path: string, init: RequestInit = {}) {
-  const tenantId = getCookie('veska_tenant') || TENANT_ID;
-  const identityId = getCookie('veska_identity') || getCookie('veska_user') || 'system';
-  const sessionToken = getCookie('veska_session');
-
-  const res = await fetch(apiUrl(path), {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Veska-Tenant-Id': tenantId,
-      'X-Veska-Identity-Id': identityId,
-      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-      ...(init.headers ?? {}),
-    },
-  });
-  return res;
-}
 
 interface FieldProps {
   label: string;
@@ -60,219 +32,89 @@ function Field({ label, required, children }: FieldProps) {
 
 const inputClass =
   'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent';
-const selectClass =
-  'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 bg-white';
-
-interface SlackConfigProps {
+interface ConfigProps {
+  type: NotifChannel['type'];
   config: Record<string, string>;
   onChange: (key: string, value: string) => void;
 }
 
-function SlackConfigFields({ config, onChange }: SlackConfigProps) {
-  return (
-    <>
-      <Field label="Bot Token" required>
+function ConfigFields({ type, config, onChange }: ConfigProps) {
+  if (type === 'slack') {
+    return (
+      <Field label="Slack incoming webhook URL" required>
         <input
-          type="password"
-          value={config.botToken ?? ''}
-          onChange={(e) => onChange('botToken', e.target.value)}
-          placeholder="xoxb-..."
+          type="url"
+          required
+          pattern="https://hooks\.slack\.com/.*"
+          title="The address starts with https://hooks.slack.com/"
+          value={config.webhookUrl ?? ''}
+          onChange={(e) => onChange('webhookUrl', e.target.value)}
+          placeholder="https://hooks.slack.com/services/..."
           className={inputClass}
         />
       </Field>
-      <Field label="Signing Secret" required>
+    );
+  }
+  if (type === 'email') {
+    return (
+      <Field label="Send to" required>
         <input
-          type="password"
-          value={config.signingSecret ?? ''}
-          onChange={(e) => onChange('signingSecret', e.target.value)}
+          type="email"
+          multiple
+          required
+          value={config.recipients ?? ''}
+          onChange={(e) => onChange('recipients', e.target.value)}
+          placeholder="team@example.com, sales@example.com"
           className={inputClass}
         />
       </Field>
-      <Field label="Default Channel">
-        <input
-          type="text"
-          value={config.defaultChannel ?? ''}
-          onChange={(e) => onChange('defaultChannel', e.target.value)}
-          placeholder="#general"
-          className={inputClass}
-        />
-      </Field>
-    </>
-  );
+    );
+  }
+  if (type === 'webhook') {
+    return (
+      <>
+        <Field label="Webhook URL" required>
+          <input
+            type="url"
+            required
+            value={config.webhookUrl ?? ''}
+            onChange={(e) => onChange('webhookUrl', e.target.value)}
+            placeholder="https://example.com/hooks/veska"
+            className={inputClass}
+          />
+        </Field>
+        <Field label="Signing secret (optional)">
+          <input
+            type="password"
+            autoComplete="off"
+            value={config.webhookSecret ?? ''}
+            onChange={(e) => onChange('webhookSecret', e.target.value)}
+            className={inputClass}
+          />
+        </Field>
+      </>
+    );
+  }
+  return <p className="text-sm text-gray-500">Notifications cannot be sent to this type of channel.</p>;
 }
 
-interface EmailConfigProps {
-  config: Record<string, string>;
-  onChange: (key: string, value: string) => void;
+/** The settings as text fields. Addresses are stored as a list and shown separated by commas. */
+function toFields(config: Record<string, unknown> = {}): Record<string, string> {
+  const fields: Record<string, string> = {};
+  const recipients = [config['recipients'] ?? config['email'] ?? config['to'] ?? []].flat();
+  if (recipients.length) fields.recipients = recipients.join(', ');
+  const url = config['webhookUrl'] ?? config['url'];
+  if (url) fields.webhookUrl = String(url);
+  if (config['webhookSecret']) fields.webhookSecret = String(config['webhookSecret']);
+  return fields;
 }
 
-function EmailConfigFields({ config, onChange }: EmailConfigProps) {
-  const provider = config.provider ?? 'resend';
-
-  return (
-    <>
-      <Field label="Provider" required>
-        <select
-          value={provider}
-          onChange={(e) => onChange('provider', e.target.value)}
-          className={selectClass}
-        >
-          <option value="resend">Resend</option>
-          <option value="smtp">SMTP</option>
-        </select>
-      </Field>
-
-      {provider === 'resend' ? (
-        <>
-          <Field label="Resend API Key" required>
-            <input
-              type="password"
-              value={config.resendApiKey ?? ''}
-              onChange={(e) => onChange('resendApiKey', e.target.value)}
-              placeholder="re_..."
-              className={inputClass}
-            />
-          </Field>
-          <Field label="From Address" required>
-            <input
-              type="email"
-              value={config.fromAddress ?? ''}
-              onChange={(e) => onChange('fromAddress', e.target.value)}
-              placeholder="no-reply@example.com"
-              className={inputClass}
-            />
-          </Field>
-          <Field label="From Name">
-            <input
-              type="text"
-              value={config.fromName ?? ''}
-              onChange={(e) => onChange('fromName', e.target.value)}
-              placeholder="Veska Notifications"
-              className={inputClass}
-            />
-          </Field>
-        </>
-      ) : (
-        <>
-          <Field label="SMTP Host" required>
-            <input
-              type="text"
-              value={config.host ?? ''}
-              onChange={(e) => onChange('host', e.target.value)}
-              placeholder="smtp.example.com"
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Port" required>
-            <input
-              type="number"
-              value={config.port ?? '587'}
-              onChange={(e) => onChange('port', e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Username">
-            <input
-              type="text"
-              value={config.username ?? ''}
-              onChange={(e) => onChange('username', e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Password">
-            <input
-              type="password"
-              value={config.password ?? ''}
-              onChange={(e) => onChange('password', e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          <Field label="From Address" required>
-            <input
-              type="email"
-              value={config.fromAddress ?? ''}
-              onChange={(e) => onChange('fromAddress', e.target.value)}
-              placeholder="no-reply@example.com"
-              className={inputClass}
-            />
-          </Field>
-          <Field label="From Name">
-            <input
-              type="text"
-              value={config.fromName ?? ''}
-              onChange={(e) => onChange('fromName', e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-        </>
-      )}
-    </>
-  );
-}
-
-interface WhatsAppConfigProps {
-  config: Record<string, string>;
-  onChange: (key: string, value: string) => void;
-}
-
-function WhatsAppConfigFields({ config, onChange }: WhatsAppConfigProps) {
-  return (
-    <>
-      <Field label="Access Token" required>
-        <input
-          type="password"
-          value={config.accessToken ?? ''}
-          onChange={(e) => onChange('accessToken', e.target.value)}
-          className={inputClass}
-        />
-      </Field>
-      <Field label="Phone Number ID" required>
-        <input
-          type="text"
-          value={config.phoneNumberId ?? ''}
-          onChange={(e) => onChange('phoneNumberId', e.target.value)}
-          className={inputClass}
-        />
-      </Field>
-      <Field label="Webhook Verify Token" required>
-        <input
-          type="password"
-          value={config.verifyToken ?? ''}
-          onChange={(e) => onChange('verifyToken', e.target.value)}
-          className={inputClass}
-        />
-      </Field>
-    </>
-  );
-}
-
-interface TelegramConfigProps {
-  config: Record<string, string>;
-  onChange: (key: string, value: string) => void;
-}
-
-function TelegramConfigFields({ config, onChange }: TelegramConfigProps) {
-  return (
-    <>
-      <Field label="Bot Token" required>
-        <input
-          type="password"
-          value={config.botToken ?? ''}
-          onChange={(e) => onChange('botToken', e.target.value)}
-          placeholder="123456:ABC-..."
-          className={inputClass}
-        />
-      </Field>
-      <Field label="Webhook Secret">
-        <input
-          type="password"
-          value={config.webhookSecret ?? ''}
-          onChange={(e) => onChange('webhookSecret', e.target.value)}
-          className={inputClass}
-        />
-      </Field>
-    </>
-  );
+function toConfig(type: string, fields: Record<string, string>): Record<string, unknown> {
+  if (type === 'email') {
+    return { recipients: (fields.recipients ?? '').split(',').map((e) => e.trim()).filter(Boolean) };
+  }
+  if (type === 'webhook') return { webhookUrl: fields.webhookUrl, webhookSecret: fields.webhookSecret ?? '' };
+  return { webhookUrl: fields.webhookUrl };
 }
 
 interface Props {
@@ -283,11 +125,9 @@ interface Props {
 }
 
 export function ChannelModal({ mode, channel, onClose, onSaved }: Props) {
-  const [type, setType] = useState<ChannelType>(channel?.type ?? 'slack');
+  const [type, setType] = useState<NotifChannel['type']>(channel?.type ?? 'slack');
   const [name, setName] = useState(channel?.name ?? '');
-  const [config, setConfig] = useState<Record<string, string>>(
-    (channel?.config as Record<string, string>) ?? {},
-  );
+  const [config, setConfig] = useState(toFields(channel?.config));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -305,29 +145,19 @@ export function ChannelModal({ mode, channel, onClose, onSaved }: Props) {
     setError('');
 
     try {
-      let res: Response;
-      if (mode === 'add') {
-        res = await clientFetch('/api/v1/notification-channels/channels', {
-          method: 'POST',
-          body: JSON.stringify({ type, name: name.trim(), config, enabled: true }),
-        });
-      } else {
-        res = await clientFetch(`/api/v1/notification-channels/channels/${channel!.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ name: name.trim(), config }),
-        });
-      }
-
-      if (!res.ok) {
-        const text = await res.text();
-        setError(`Failed to save: ${text}`);
-        return;
-      }
-
-      const saved = (await res.json()) as NotifChannel;
+      const saved =
+        mode === 'add'
+          ? await apiFetch<NotifChannel>('/notification-channels/channels', {
+              method: 'POST',
+              body: JSON.stringify({ type, name: name.trim(), config: toConfig(type, config), enabled: true }),
+            })
+          : await apiFetch<NotifChannel>(`/notification-channels/channels/${channel!.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ name: name.trim(), config: toConfig(type, config) }),
+            });
       onSaved(saved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unexpected error');
+      setError(errorText(err, 'Could not save the channel.'));
     } finally {
       setSaving(false);
     }
@@ -353,7 +183,7 @@ export function ChannelModal({ mode, channel, onClose, onSaved }: Props) {
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Channel Type <span className="text-red-500">*</span>
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {CHANNEL_TYPES.map(({ value, label, Icon }) => (
                   <button
                     key={value}
@@ -383,27 +213,14 @@ export function ChannelModal({ mode, channel, onClose, onSaved }: Props) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={
-                type === 'slack'
-                  ? 'Slack #general'
-                  : type === 'email'
-                    ? 'Transactional Email'
-                    : type === 'whatsapp'
-                      ? 'WhatsApp Business'
-                      : 'Telegram Bot'
+                type === 'slack' ? 'Slack #general' : type === 'email' ? 'Sales team' : 'My webhook'
               }
               className={inputClass}
             />
           </Field>
 
           {/* Dynamic config fields */}
-          {type === 'slack' && <SlackConfigFields config={config} onChange={handleConfigChange} />}
-          {type === 'email' && <EmailConfigFields config={config} onChange={handleConfigChange} />}
-          {type === 'whatsapp' && (
-            <WhatsAppConfigFields config={config} onChange={handleConfigChange} />
-          )}
-          {type === 'telegram' && (
-            <TelegramConfigFields config={config} onChange={handleConfigChange} />
-          )}
+          <ConfigFields type={type} config={config} onChange={handleConfigChange} />
 
           {error && (
             <p className="text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">

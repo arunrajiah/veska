@@ -3,30 +3,22 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X, AlertCircle, Clock, CheckCircle2 } from 'lucide-react';
+import { LocalTime } from '@/components/local-time';
+import { callApi, messageOf } from './_api';
 import type { ServiceDeskItem } from './page.js';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
-
-const TYPE_COLORS: Record<string, string> = {
-  incident: 'bg-red-100 text-red-700',
-  service_request: 'bg-blue-100 text-blue-700',
-  change: 'bg-purple-100 text-purple-700',
-  problem: 'bg-orange-100 text-orange-700',
+export const CATEGORIES: Record<string, { label: string; color: string }> = {
+  it: { label: 'IT', color: 'bg-blue-100 text-blue-700' },
+  hr: { label: 'HR', color: 'bg-purple-100 text-purple-700' },
+  facilities: { label: 'Facilities', color: 'bg-orange-100 text-orange-700' },
+  finance: { label: 'Finance', color: 'bg-green-100 text-green-700' },
+  other: { label: 'Other', color: 'bg-gray-100 text-gray-600' },
 };
 
-const STATUS_COLORS: Record<string, string> = {
-  new: 'bg-blue-50 text-blue-700',
-  assigned: 'bg-indigo-50 text-indigo-700',
-  in_progress: 'bg-yellow-50 text-yellow-700',
-  pending: 'bg-purple-50 text-purple-700',
+export const STATUS_COLORS: Record<string, string> = {
+  open: 'bg-blue-50 text-blue-700',
+  'in-progress': 'bg-yellow-50 text-yellow-700',
+  waiting: 'bg-purple-50 text-purple-700',
   resolved: 'bg-green-50 text-green-700',
   closed: 'bg-gray-100 text-gray-500',
 };
@@ -39,16 +31,14 @@ const PRIORITY_COLORS: Record<string, string> = {
 };
 
 function isSlaBreached(item: ServiceDeskItem): boolean {
-  const d = item.data;
-  if (d.status === 'resolved' || d.status === 'closed') return false;
-  if (!d.dueBy) return false;
-  return new Date(d.dueBy).getTime() < Date.now();
+  if (item.status === 'resolved' || item.status === 'closed') return item.slaBreached;
+  return item.slaBreached || (!!item.dueAt && new Date(item.dueAt).getTime() < Date.now());
 }
 
 function SlaChip({ item }: { item: ServiceDeskItem }) {
-  const d = item.data;
-  if (!d.dueBy) return <span className="text-xs text-gray-300">—</span>;
-  const ms = new Date(d.dueBy).getTime() - Date.now();
+  const done = item.status === 'resolved' || item.status === 'closed';
+  if (!item.dueAt || (done && !item.slaBreached)) return <span className="text-xs text-gray-300">-</span>;
+  const ms = new Date(item.dueAt).getTime() - Date.now();
   const breached = isSlaBreached(item);
   if (breached) {
     return (
@@ -87,23 +77,17 @@ function NewRequestSlideOver({ open, onClose }: { open: boolean; onClose: () => 
     const body = {
       title: fd.get('title') as string,
       description: (fd.get('description') as string) || undefined,
-      type: fd.get('type') as string,
+      category: fd.get('category') as string,
       priority: fd.get('priority') as string,
-      requestorName: (fd.get('requestorName') as string) || undefined,
-      sla: (fd.get('sla') as string) || undefined,
-      status: 'new',
+      requestedBy: (fd.get('requestedBy') as string).trim(),
+      slaHours: Number(fd.get('slaHours')) || 24,
     };
     try {
-      const res = await fetch(`/api/veska/service-desk`, {
-        method: 'POST',
-        headers: apiHeaders(),
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await callApi('/service-desk/tickets', 'POST', body);
       onClose();
       startTransition(() => router.refresh());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create request');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -140,17 +124,18 @@ function NewRequestSlideOver({ open, onClose }: { open: boolean; onClose: () => 
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Type *</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Category *</label>
               <select
-                name="type"
+                name="category"
                 required
-                defaultValue="incident"
+                defaultValue="it"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
               >
-                <option value="incident">Incident</option>
-                <option value="service_request">Service Request</option>
-                <option value="change">Change</option>
-                <option value="problem">Problem</option>
+                {Object.entries(CATEGORIES).map(([key, c]) => (
+                  <option key={key} value={key}>
+                    {c.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
@@ -168,19 +153,23 @@ function NewRequestSlideOver({ open, onClose }: { open: boolean; onClose: () => 
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Requestor Name</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Requested by *</label>
             <input
-              name="requestorName"
+              name="requestedBy"
+              required
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">
-              SLA (e.g. 4h, 1d)
+              Resolve within (hours)
             </label>
             <input
-              name="sla"
-              placeholder="e.g. 4h"
+              name="slaHours"
+              type="number"
+              min="1"
+              step="1"
+              defaultValue="24"
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
             />
           </div>
@@ -208,24 +197,30 @@ function NewRequestSlideOver({ open, onClose }: { open: boolean; onClose: () => 
 }
 
 // ─── Main Client ──────────────────────────────────────────────────────────────
-export function ServiceDeskListClient({ items }: { items: ServiceDeskItem[] }) {
+export function ServiceDeskListClient({
+  items,
+  loadError,
+}: {
+  items: ServiceDeskItem[];
+  loadError: string | null;
+}) {
   const router = useRouter();
   const [showNew, setShowNew] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [typeFilter, setTypeFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
 
   const total = items.length;
-  const newCount = items.filter((i) => i.data.status === 'new').length;
-  const inProgressCount = items.filter((i) => i.data.status === 'in_progress').length;
+  const openCount = items.filter((i) => i.status === 'open').length;
+  const inProgressCount = items.filter((i) => i.status === 'in-progress').length;
   const slaBreached = items.filter(isSlaBreached).length;
 
   const filtered = items.filter((item) => {
-    if (statusFilter !== 'all' && item.data.status !== statusFilter) return false;
-    if (typeFilter !== 'all' && item.data.type !== typeFilter) return false;
+    if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+    if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
     return true;
   });
 
-  const STATUS_TABS = ['all', 'new', 'assigned', 'in_progress', 'pending', 'resolved'] as const;
+  const STATUS_TABS = ['all', 'open', 'in-progress', 'waiting', 'resolved', 'closed'] as const;
 
   return (
     <div className="px-8 py-8 max-w-7xl">
@@ -243,11 +238,17 @@ export function ServiceDeskListClient({ items }: { items: ServiceDeskItem[] }) {
         </button>
       </div>
 
+      {loadError && (
+        <p role="alert" className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Could not load requests: {loadError}
+        </p>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
         {[
           { label: 'Total Requests', value: total, color: 'text-gray-900' },
-          { label: 'New', value: newCount, color: 'text-blue-600' },
+          { label: 'Open', value: openCount, color: 'text-blue-600' },
           { label: 'In Progress', value: inProgressCount, color: 'text-yellow-600' },
           {
             label: 'SLA Breached',
@@ -278,36 +279,38 @@ export function ServiceDeskListClient({ items }: { items: ServiceDeskItem[] }) {
                   : 'border-gray-200 text-gray-600 hover:bg-gray-100'
               }`}
             >
-              {s.replace(/_/g, ' ')}
+              {s.replace('-', ' ')}
             </button>
           ))}
         </div>
         <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
+          value={categoryFilter}
+          aria-label="Filter by category"
+          onChange={(e) => setCategoryFilter(e.target.value)}
           className="ml-auto border border-gray-200 rounded-lg px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-gray-900"
         >
-          <option value="all">All Types</option>
-          <option value="incident">Incident</option>
-          <option value="service_request">Service Request</option>
-          <option value="change">Change</option>
-          <option value="problem">Problem</option>
+          <option value="all">All Categories</option>
+          {Object.entries(CATEGORIES).map(([key, c]) => (
+            <option key={key} value={key}>
+              {c.label}
+            </option>
+          ))}
         </select>
       </div>
 
       {/* Table */}
-      {filtered.length === 0 ? (
+      {filtered.length === 0 ? (!loadError && (
         <div className="bg-white border border-gray-200 rounded-xl px-8 py-16 text-center shadow-sm">
           <p className="text-gray-400 text-sm">No requests found.</p>
         </div>
-      ) : (
+      )) : (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50">
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">#</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Title</th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Type</th>
+                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Category</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Priority</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Status</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Requestor</th>
@@ -320,7 +323,7 @@ export function ServiceDeskListClient({ items }: { items: ServiceDeskItem[] }) {
             </thead>
             <tbody>
               {filtered.map((item) => {
-                const d = item.data;
+                const d = item;
                 return (
                   <tr
                     key={item.id}
@@ -329,39 +332,39 @@ export function ServiceDeskListClient({ items }: { items: ServiceDeskItem[] }) {
                   >
                     <td className="px-4 py-3">
                       <span className="font-mono text-xs text-gray-400">
-                        {d.requestNumber ?? item.id.slice(0, 8).toUpperCase()}
+                        {d.number}
                       </span>
                     </td>
                     <td className="px-4 py-3 max-w-xs">
                       <span className="font-medium text-gray-900 truncate block">
-                        {d.title ?? '—'}
+                        {d.title}
                       </span>
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium capitalize ${TYPE_COLORS[d.type ?? ''] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${CATEGORIES[d.category]?.color ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {(d.type ?? '—').replace(/_/g, ' ')}
+                        {CATEGORIES[d.category]?.label ?? d.category}
                       </span>
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium capitalize ${PRIORITY_COLORS[d.priority ?? 'medium'] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium capitalize ${PRIORITY_COLORS[d.priority] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {d.priority ?? '—'}
+                        {d.priority}
                       </span>
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium capitalize ${STATUS_COLORS[d.status ?? 'new'] ?? 'bg-gray-100 text-gray-600'}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium capitalize ${STATUS_COLORS[d.status] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {(d.status ?? 'new').replace(/_/g, ' ')}
+                        {d.status.replace('-', ' ')}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{d.requestorName ?? '—'}</td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{d.assignedTo ?? '—'}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">{d.requestedBy}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">{d.assignedTo ?? 'Unassigned'}</td>
                     <td className="px-4 py-3 text-xs text-gray-400">
-                      {d.dueBy ? new Date(d.dueBy).toLocaleString() : '—'}
+                      <LocalTime value={d.dueAt} />
                     </td>
                     <td className="px-4 py-3">
                       <SlaChip item={item} />

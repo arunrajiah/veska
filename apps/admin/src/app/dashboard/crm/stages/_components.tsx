@@ -3,14 +3,11 @@
 import { apiUrl } from '@/lib/api-client';
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Trash2, Edit2, X } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_VESKA_TENANT_ID ?? 'demo';
+import { errorText } from '../../settings/_errors';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
@@ -46,6 +43,7 @@ function StageForm({ initial, onSaved, onCancel }: StageFormProps) {
   const [order, setOrder] = useState(String(initial?.order ?? ''));
   const [probability, setProbability] = useState(String(initial?.probability ?? '50'));
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const handleSave = async () => {
     if (!name.trim()) return;
@@ -70,7 +68,7 @@ function StageForm({ initial, onSaved, onCancel }: StageFormProps) {
       }
       onSaved();
     } catch (err) {
-      console.error('Failed to save stage', err);
+      setError(errorText(err, 'Could not save the stage.'));
     } finally {
       setSaving(false);
     }
@@ -78,6 +76,7 @@ function StageForm({ initial, onSaved, onCancel }: StageFormProps) {
 
   return (
     <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-4">
+      {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
       <h3 className="text-sm font-medium text-gray-800 mb-3">
         {initial ? 'Edit Stage' : 'Add Stage'}
       </h3>
@@ -159,13 +158,15 @@ export function StagesClient() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingStage, setEditingStage] = useState<Stage | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchStages = useCallback(async () => {
     try {
       const res = await apiFetch<Stage[]>('/crm-tables/stages');
-      setStages(Array.isArray(res) ? res : []);
-    } catch {
-      setStages([]);
+      setStages(res);
+      setError('');
+    } catch (err) {
+      setError(errorText(err, 'Could not load the stages.'));
     }
   }, []);
 
@@ -179,7 +180,7 @@ export function StagesClient() {
       await apiFetch(`/crm-tables/stages/${id}`, { method: 'DELETE' });
       await fetchStages();
     } catch (err) {
-      console.error('Failed to delete stage', err);
+      setError(errorText(err, 'Could not delete the stage.'));
     }
   };
 
@@ -189,7 +190,7 @@ export function StagesClient() {
       await apiFetch('/crm-tables/stages/seed', { method: 'POST' });
       await fetchStages();
     } catch (err) {
-      console.error('Failed to seed stages', err);
+      setError(errorText(err, 'Could not add the default stages.'));
     } finally {
       setSeeding(false);
     }
@@ -197,6 +198,7 @@ export function StagesClient() {
 
   return (
     <div className="px-8 py-8 max-w-3xl">
+      {error && <p className="mb-4 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">{error}</p>}
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Pipeline Stages</h1>
@@ -278,13 +280,13 @@ export function StagesClient() {
                             style={{ backgroundColor: stage.color ?? '#6366f1' }}
                           />
                           <span className="text-xs text-gray-400 font-mono">
-                            {stage.color ?? '—'}
+                            {stage.color ?? '-'}
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-gray-500">{stage.order ?? '—'}</td>
+                      <td className="px-4 py-3 text-gray-500">{stage.order ?? '-'}</td>
                       <td className="px-4 py-3 text-gray-500">
-                        {stage.probability != null ? `${stage.probability}%` : '—'}
+                        {stage.probability != null ? `${stage.probability}%` : '-'}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-2">

@@ -5,27 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Folder, FolderOpen, CheckCircle2, AlertCircle, Plus, ChevronRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-
-interface Project {
-  id: string;
-  data: {
-    name?: string;
-    description?: string;
-    status?: 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled' | 'archived';
-    priority?: 'low' | 'medium' | 'high' | 'critical';
-    startDate?: string;
-    dueDate?: string;
-    budget?: number;
-    spent?: number;
-    managerId?: string;
-    managerName?: string;
-    progress?: number;
-    memberCount?: number;
-    tasksDone?: number;
-    tasksTotal?: number;
-    tags?: string[];
-  };
-}
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, fmtDate, PROJECT_STATUSES, type Project, type Task } from './_shared';
 
 const STATUS_STYLES: Record<string, string> = {
   planning: 'bg-gray-100 text-gray-600',
@@ -33,27 +14,10 @@ const STATUS_STYLES: Record<string, string> = {
   on_hold: 'bg-yellow-50 text-yellow-700',
   completed: 'bg-blue-50 text-blue-700',
   cancelled: 'bg-red-50 text-red-600',
-  archived: 'bg-gray-100 text-gray-500',
 };
 
-const TABS = ['All', 'Active', 'Completed', 'Archived'] as const;
-type Tab = (typeof TABS)[number];
-
-const TAB_STATUS_MAP: Record<Tab, string | null> = {
-  All: null,
-  Active: 'active',
-  Completed: 'completed',
-  Archived: 'archived',
-};
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
+const TABS = [{ key: null, label: 'All' }, ...PROJECT_STATUSES] as const;
+type TabKey = (typeof TABS)[number]['key'];
 
 function ProgressBar({ pct }: { pct: number }) {
   const clamped = Math.min(100, Math.max(0, pct));
@@ -84,21 +48,25 @@ function MemberInitials({ name }: { name: string }) {
 export default function ProjectsPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<Tab>('All');
+  const [activeTab, setActiveTab] = useState<TabKey>(null);
   const t = useTranslations('projects');
 
   useEffect(() => {
     async function load() {
       try {
-        const res = await fetch('/api/veska/projects?limit=50');
-        if (res.ok) {
-          const json = (await res.json()) as { data?: Project[] } | Project[];
-          const data = Array.isArray(json) ? json : (json.data ?? []);
-          setProjects(data);
-        }
-      } catch {
-        // leave empty
+        const [projectRes, taskRes] = await Promise.all([
+          apiRequest('/projects'),
+          apiRequest('/projects/tasks'),
+        ]);
+        if (!projectRes.ok) throw new Error(await errorOf(projectRes));
+        if (!taskRes.ok) throw new Error(await errorOf(taskRes));
+        setProjects((await projectRes.json()) as Project[]);
+        setTasks((await taskRes.json()) as Task[]);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load projects');
       } finally {
         setLoading(false);
       }
@@ -111,20 +79,17 @@ export default function ProjectsPage() {
   const totalProjects = projects.length;
   const activeCount = projects.filter((p) => p.data.status === 'active').length;
   const completedCount = projects.filter((p) => p.data.status === 'completed').length;
-  const overdueCount = projects.filter((p) => {
-    const due = p.data.dueDate;
-    const status = p.data.status;
-    return (
-      due &&
-      due < today &&
-      status !== 'completed' &&
-      status !== 'cancelled' &&
-      status !== 'archived'
-    );
-  }).length;
+  const isProjectOverdue = ({ data }: Project) =>
+    !!data.end_date &&
+    data.end_date < today &&
+    data.status !== 'completed' &&
+    data.status !== 'cancelled';
+  const overdueCount = projects.filter(isProjectOverdue).length;
 
-  const filterStatus = TAB_STATUS_MAP[activeTab];
-  const filtered = filterStatus ? projects.filter((p) => p.data.status === filterStatus) : projects;
+  const activeLabel = TABS.find((tab) => tab.key === activeTab)!.label;
+  const filtered = activeTab
+    ? projects.filter((p) => (p.data.status ?? 'planning') === activeTab)
+    : projects;
 
   return (
     <div className="p-6 space-y-6">
@@ -177,7 +142,7 @@ export default function ProjectsPage() {
             <AlertCircle size={20} className="text-red-500" />
           </div>
           <div>
-            <p className="text-sm text-gray-500">Overdue Tasks</p>
+            <p className="text-sm text-gray-500">Overdue projects</p>
             <p className="text-2xl font-semibold text-red-600 mt-0.5">{overdueCount}</p>
           </div>
         </div>
@@ -191,31 +156,35 @@ export default function ProjectsPage() {
       >
         {TABS.map((tab) => (
           <button
-            key={tab}
+            key={tab.label}
             role="tab"
-            aria-selected={activeTab === tab}
+            aria-selected={activeTab === tab.key}
             aria-controls="projects-tab-panel"
-            onClick={() => setActiveTab(tab)}
+            onClick={() => setActiveTab(tab.key)}
             className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-              activeTab === tab
+              activeTab === tab.key
                 ? 'border-indigo-600 text-indigo-700'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
           >
-            {tab}
+            {tab.label}
           </button>
         ))}
       </div>
 
       {/* Content */}
-      <div id="projects-tab-panel" role="tabpanel" aria-label={`${activeTab} projects`}>
+      <div id="projects-tab-panel" role="tabpanel" aria-label={`${activeLabel} projects`}>
         {loading ? (
           <div className="p-8 text-center text-sm text-gray-400">Loading projects…</div>
+        ) : error ? (
+          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-sm text-red-600">
+            {error}
+          </div>
         ) : filtered.length === 0 ? (
           <div className="bg-white rounded-xl border border-gray-200 p-16 text-center">
             <Folder size={40} className="mx-auto text-gray-300 mb-3" />
             <p className="text-sm font-medium text-gray-600">
-              {totalProjects === 0 ? 'No projects yet' : `No ${activeTab.toLowerCase()} projects`}
+              {totalProjects === 0 ? 'No projects yet' : `No ${activeLabel.toLowerCase()} projects`}
             </p>
             {totalProjects === 0 && (
               <>
@@ -237,13 +206,12 @@ export default function ProjectsPage() {
             {filtered.map((project) => {
               const d = project.data;
               const status = d.status ?? 'planning';
-              const progress = d.progress ?? 0;
-              const isOverdue =
-                d.dueDate &&
-                d.dueDate < today &&
-                status !== 'completed' &&
-                status !== 'cancelled' &&
-                status !== 'archived';
+              const projectTasks = tasks.filter((task) => task.data.project_id === project.id);
+              const tasksDone = projectTasks.filter((task) => task.data.status === 'done').length;
+              const progress = projectTasks.length
+                ? Math.round((tasksDone / projectTasks.length) * 100)
+                : 0;
+              const isOverdue = isProjectOverdue(project);
 
               return (
                 <div
@@ -278,7 +246,7 @@ export default function ProjectsPage() {
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs text-gray-500">
                       <span>
-                        {d.tasksDone ?? 0}/{d.tasksTotal ?? 0} tasks
+                        {tasksDone}/{projectTasks.length} tasks
                       </span>
                       <span className="font-medium">{progress}%</span>
                     </div>
@@ -287,13 +255,13 @@ export default function ProjectsPage() {
 
                   <div className="flex items-center justify-between">
                     <div className="flex items-center">
-                      {d.managerName && <MemberInitials name={d.managerName} />}
+                      {d.owner && <MemberInitials name={d.owner} />}
                     </div>
                     <div className="text-xs text-gray-400 flex items-center gap-2">
                       {isOverdue ? (
                         <span className="text-red-500 font-medium">Overdue</span>
-                      ) : d.dueDate ? (
-                        <span>Due {fmtDate(d.dueDate)}</span>
+                      ) : d.end_date ? (
+                        <span>Due {fmtDate(d.end_date)}</span>
                       ) : null}
                       <ChevronRight size={13} className="text-gray-300" />
                     </div>

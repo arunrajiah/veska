@@ -1,31 +1,22 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { Plus, X } from 'lucide-react';
 
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-const IDENTITY_ID = process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin';
-
-function fmtHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': IDENTITY_ID,
-  };
-}
+import { fmtDate, send, type ProductOption, type WarehouseOption } from '../_shared.js';
 
 export interface MovementRecord {
   id: string;
   data: {
-    productId?: string;
-    productName?: string;
+    product_id?: string;
+    product_name?: string;
+    warehouse_id?: string;
+    warehouse_name?: string;
     type?: string;
     quantity?: number;
-    fromWarehouse?: string;
-    toWarehouse?: string;
     reference?: string;
-    date?: string;
     notes?: string;
   };
   createdAt: string;
@@ -35,7 +26,7 @@ function MovementTypeBadge({ type }: { type?: string | undefined }) {
   const colors: Record<string, string> = {
     in: 'bg-green-50 text-green-700',
     out: 'bg-red-50 text-red-700',
-    transfer: 'bg-blue-50 text-blue-700',
+    adjustment: 'bg-blue-50 text-blue-700',
   };
   const t = type ?? 'in';
   return (
@@ -48,9 +39,15 @@ function MovementTypeBadge({ type }: { type?: string | undefined }) {
 }
 
 function RecordMovementSlideOver({
+  products,
+  warehouses,
+  initialProductId,
   onClose,
   onSaved,
 }: {
+  products: ProductOption[];
+  warehouses: WarehouseOption[];
+  initialProductId: string;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -63,23 +60,15 @@ function RecordMovementSlideOver({
     setSaving(true);
     setError('');
     const fd = new FormData(e.currentTarget);
-    const body = {
-      productId: (fd.get('productId') as string) || undefined,
-      type: fd.get('type') as string,
-      quantity: Number(fd.get('quantity')),
-      fromWarehouse: (fd.get('fromWarehouse') as string) || undefined,
-      toWarehouse: (fd.get('toWarehouse') as string) || undefined,
-      reference: (fd.get('reference') as string) || undefined,
-      notes: (fd.get('notes') as string) || undefined,
-      date: new Date().toISOString(),
-    };
     try {
-      const res = await fetch(`/api/veska/inventory/movements`, {
-        method: 'POST',
-        headers: fmtHeaders(),
-        body: JSON.stringify(body),
+      await send('POST', '/inventory/movements', {
+        product_id: fd.get('product_id') as string,
+        warehouse_id: fd.get('warehouse_id') as string,
+        type,
+        quantity: Number(fd.get('quantity')),
+        reference: (fd.get('reference') as string) || undefined,
+        notes: (fd.get('notes') as string) || undefined,
       });
-      if (!res.ok) throw new Error(await res.text());
       onSaved();
       onClose();
     } catch (err) {
@@ -104,12 +93,29 @@ function RecordMovementSlideOver({
         </div>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 px-6 py-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Product ID</label>
-            <input
-              name="productId"
-              className={inputClass}
-              placeholder="Product ID or leave blank"
-            />
+            <label className="block text-xs font-medium text-gray-700 mb-1">Product *</label>
+            <select
+              name="product_id"
+              required
+              defaultValue={initialProductId}
+              className={`${inputClass} bg-white`}
+            >
+              <option value="">Select a product</option>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.data.name}
+                  {p.data.sku ? ` (${p.data.sku})` : ''}
+                </option>
+              ))}
+            </select>
+            {products.length === 0 && (
+              <p className="text-xs text-gray-500 mt-1">
+                <Link href="/dashboard/inventory/products?new=true" className="underline">
+                  Add a product
+                </Link>{' '}
+                first.
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Movement Type *</label>
@@ -122,25 +128,46 @@ function RecordMovementSlideOver({
             >
               <option value="in">In (stock received)</option>
               <option value="out">Out (stock shipped)</option>
-              <option value="transfer">Transfer (between warehouses)</option>
+              <option value="adjustment">Adjustment (set the counted quantity)</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Quantity *</label>
-            <input name="quantity" type="number" min="1" required className={inputClass} />
+            <label className="block text-xs font-medium text-gray-700 mb-1">
+              {type === 'adjustment' ? 'Quantity counted *' : 'Quantity *'}
+            </label>
+            <input
+              name="quantity"
+              type="number"
+              min={type === 'adjustment' ? '0' : '0.01'}
+              step="any"
+              required
+              className={inputClass}
+            />
           </div>
-          {(type === 'out' || type === 'transfer') && (
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">From Warehouse</label>
-              <input name="fromWarehouse" className={inputClass} />
-            </div>
-          )}
-          {(type === 'in' || type === 'transfer') && (
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">To Warehouse</label>
-              <input name="toWarehouse" className={inputClass} />
-            </div>
-          )}
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Warehouse *</label>
+            <select
+              name="warehouse_id"
+              required
+              defaultValue={warehouses.length === 1 ? warehouses[0]?.id : ''}
+              className={`${inputClass} bg-white`}
+            >
+              <option value="">Select a warehouse</option>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.data.name}
+                </option>
+              ))}
+            </select>
+            {warehouses.length === 0 && (
+              <p className="text-xs text-gray-500 mt-1">
+                <Link href="/dashboard/inventory/warehouses?new=true" className="underline">
+                  Add a warehouse
+                </Link>{' '}
+                first.
+              </p>
+            )}
+          </div>
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Reference</label>
             <input
@@ -180,10 +207,19 @@ function RecordMovementSlideOver({
   );
 }
 
-export function MovementsClient({ movements: initial }: { movements: MovementRecord[] }) {
+export function MovementsClient({
+  movements: initial,
+  products,
+  warehouses,
+}: {
+  movements: MovementRecord[];
+  products: ProductOption[];
+  warehouses: WarehouseOption[];
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [showAdd, setShowAdd] = useState(false);
+  const searchParams = useSearchParams();
+  const [showAdd, setShowAdd] = useState(searchParams.get('new') === 'true');
 
   return (
     <div className="px-8 py-8 max-w-6xl">
@@ -213,25 +249,21 @@ export function MovementsClient({ movements: initial }: { movements: MovementRec
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Product</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Type</th>
                 <th className="text-right px-4 py-3 text-xs font-medium text-gray-500">Qty</th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">From</th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">To</th>
+                <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Warehouse</th>
                 <th className="text-left px-4 py-3 text-xs font-medium text-gray-500">Reference</th>
               </tr>
             </thead>
             <tbody>
               {initial.map((mv) => {
                 const d = mv.data;
-                const date = d.date ?? mv.createdAt ?? '';
                 return (
                   <tr
                     key={mv.id}
                     className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50"
                   >
-                    <td className="px-4 py-3 text-xs text-gray-400">
-                      {date ? date.slice(0, 10) : '—'}
-                    </td>
+                    <td className="px-4 py-3 text-xs text-gray-400">{fmtDate(mv.createdAt)}</td>
                     <td className="px-4 py-3 text-gray-700">
-                      {d.productName || d.productId || '—'}
+                      {d.product_name || d.product_id || '-'}
                     </td>
                     <td className="px-4 py-3">
                       <MovementTypeBadge type={d.type} />
@@ -239,9 +271,8 @@ export function MovementsClient({ movements: initial }: { movements: MovementRec
                     <td className="px-4 py-3 text-right font-semibold text-gray-900">
                       {d.quantity ?? 0}
                     </td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">{d.fromWarehouse || '—'}</td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">{d.toWarehouse || '—'}</td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">{d.reference || '—'}</td>
+                    <td className="px-4 py-3 text-gray-500 text-xs">{d.warehouse_name || '-'}</td>
+                    <td className="px-4 py-3 text-gray-500 text-xs">{d.reference || '-'}</td>
                   </tr>
                 );
               })}
@@ -252,6 +283,9 @@ export function MovementsClient({ movements: initial }: { movements: MovementRec
 
       {showAdd && (
         <RecordMovementSlideOver
+          products={products}
+          warehouses={warehouses}
+          initialProductId={searchParams.get('productId') ?? ''}
           onClose={() => setShowAdd(false)}
           onSaved={() => startTransition(() => router.refresh())}
         />

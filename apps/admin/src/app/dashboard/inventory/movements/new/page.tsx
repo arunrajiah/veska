@@ -1,10 +1,5 @@
-import { Suspense } from 'react';
-import MovementForm from './movement-form.js';
+import { redirect } from 'next/navigation';
 
-export default function NewMovementPage() {
-  return (
-    <Suspense>
-      <MovementForm />
-    </Suspense>
-  );
+export default function Page() {
+  redirect('/dashboard/inventory/movements?new=true');
 }

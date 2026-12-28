@@ -483,6 +483,31 @@ const recurringScheduleBodySchema = z.object({
   enabled: z.boolean().default(true),
 });
 
+/** GET /recurring-schedules: every invoice that repeats, with the invoice it copies */
+financeRouter.get('/recurring-schedules', async (c) => {
+  const { db, tenantId } = c.get('tenantCtx');
+  const schedules = await db.query.recurringInvoiceSchedules.findMany({
+    where: eq(schema.recurringInvoiceSchedules.tenantId, tenantId),
+  });
+  const ids = schedules.map((s) => s.templateInvoiceId);
+  const invoices = ids.length
+    ? await db.query.entityRecords.findMany({
+        where: and(eq(schema.entityRecords.tenantId, tenantId), inArray(schema.entityRecords.id, ids)),
+      })
+    : [];
+  const byId = new Map(invoices.map((i) => [i.id, i.data as Record<string, unknown>]));
+  return c.json(
+    schedules.map((s) => {
+      const invoice = byId.get(s.templateInvoiceId);
+      return {
+        ...s,
+        invoiceNumber: invoice?.['number'] ?? null,
+        customerName: invoice?.['customer_name'] ?? null,
+      };
+    }),
+  );
+});
+
 /** GET /invoices/:id/recurring — get the recurring schedule for an invoice */
 financeRouter.get('/invoices/:id/recurring', async (c) => {
   const id = c.req.param('id');

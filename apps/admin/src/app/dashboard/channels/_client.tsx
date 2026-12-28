@@ -10,11 +10,12 @@ import { RoutingTab } from './_routing-tab.js';
 interface Props {
   initialChannels: NotifChannel[];
   initialRoutes: NotifRoute[];
+  loadError: string;
 }
 
 type Tab = 'channels' | 'routing';
 
-export function ChannelsClient({ initialChannels, initialRoutes }: Props) {
+export function ChannelsClient({ initialChannels, initialRoutes, loadError }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('channels');
   const [channels, setChannels] = useState<NotifChannel[]>(initialChannels);
   const [routes, setRoutes] = useState<NotifRoute[]>(initialRoutes);
@@ -31,6 +32,7 @@ export function ChannelsClient({ initialChannels, initialRoutes }: Props) {
 
   function handleChannelDeleted(id: string) {
     setChannels((prev) => prev.filter((c) => c.id !== id));
+    setRoutes((prev) => prev.filter((r) => r.channelId !== id));
   }
 
   function handleToggle(id: string, enabled: boolean) {
@@ -62,6 +64,10 @@ export function ChannelsClient({ initialChannels, initialRoutes }: Props) {
         Connect Slack, WhatsApp, Telegram or email to chat with the assistant and receive support messages
       </a>
 
+      {loadError && (
+        <p className="mb-6 text-sm text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">{loadError}</p>
+      )}
+
       {/* Tabs */}
       <div className="flex border-b border-gray-200 mb-6">
         {(['channels', 'routing'] as Tab[]).map((tab) => (
@@ -87,7 +93,7 @@ export function ChannelsClient({ initialChannels, initialRoutes }: Props) {
               <Radio size={32} className="text-gray-300 mx-auto mb-3" />
               <p className="text-gray-500 font-medium mb-1">No channels configured</p>
               <p className="text-sm text-gray-400 mb-4">
-                Connect Slack, Email, WhatsApp or Telegram to start sending notifications.
+                Add Slack, email or a webhook to start sending notifications.
               </p>
               <button
                 onClick={() => setShowAddModal(true)}

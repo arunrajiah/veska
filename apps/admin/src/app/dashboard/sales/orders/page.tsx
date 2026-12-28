@@ -1,17 +1,18 @@
-import { apiFetch } from '@/lib/api.js';
 import { OrdersClient } from './_components.js';
-import type { OrderRecord } from './_components.js';
+import type { OrderRecord } from './_orders.js';
+import type { ProductOption } from '../../inventory/_shared.js';
+import { LoadError, baseCurrency, load } from '../../inventory/_server.js';
 
 export default async function SalesOrdersPage() {
-  let orders: OrderRecord[] = [];
-  try {
-    const res = await apiFetch<{ data: OrderRecord[] } | OrderRecord[]>(
-      '/api/v1/sales/orders?limit=50',
-      process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant',
-    );
-    orders = Array.isArray(res) ? res : ((res as { data: OrderRecord[] }).data ?? []);
-  } catch {
-    orders = [];
-  }
-  return <OrdersClient orders={orders} />;
+  const [orders, products, currency] = await Promise.all([
+    load<OrderRecord[]>('/sales/orders', []),
+    load<ProductOption[]>('/inventory/products', []),
+    baseCurrency(),
+  ]);
+  return (
+    <>
+      <LoadError errors={[orders.error, products.error]} />
+      <OrdersClient orders={orders.data} products={products.data} currency={currency} />
+    </>
+  );
 }

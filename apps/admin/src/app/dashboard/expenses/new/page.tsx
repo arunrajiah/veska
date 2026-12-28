@@ -1,8 +1,9 @@
 import Link from 'next/link';
+import { companyCurrency, loadEmployeeOptions } from '../../hr/_data';
 import { ExpenseForm } from './expense-form.js';
 
-export default function NewExpensePage() {
-  const tenantId = process.env.VESKA_TENANT_ID ?? '';
+export default async function NewExpensePage() {
+  const [employees, currency] = await Promise.all([loadEmployeeOptions(), companyCurrency()]);
 
   return (
     <div className="px-8 py-8 max-w-3xl">
@@ -19,7 +20,7 @@ export default function NewExpensePage() {
         </p>
       </div>
 
-      <ExpenseForm tenantId={tenantId} />
+      <ExpenseForm employees={employees} currency={currency} />
     </div>
   );
 }

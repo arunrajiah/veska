@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import type { Route } from 'next';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Search,
   FileText,
@@ -13,61 +15,45 @@ import {
   ShoppingCart,
 } from 'lucide-react';
 
-interface SearchResult {
-  id: string;
-  type: string;
-  data: Record<string, unknown>;
-  createdAt?: string;
-}
+import type { SearchResult } from './page.js';
 
 interface SearchPageClientProps {
   results: SearchResult[];
   query: string;
   initialTypes: string;
+  loadError: string | null;
 }
 
 const ENTITY_ICONS: Record<string, React.ElementType> = {
-  invoice: Receipt,
-  customer: Users,
-  employee: Users,
-  expense: FileText,
-  'purchase-order': ShoppingCart,
-  'inventory-item': Package,
-  project: Folder,
-  company: Building2,
-  contact: Users,
-  deal: Folder,
-  lead: Users,
+  Invoice: Receipt,
+  Employee: Users,
+  Expense: FileText,
+  PurchaseOrder: ShoppingCart,
+  InventoryItem: Package,
+  Project: Folder,
+  Company: Building2,
+  Contact: Users,
+  Deal: Folder,
+  Lead: Users,
 };
 
 const ENTITY_COLORS: Record<string, string> = {
-  invoice: 'bg-blue-50 text-blue-700',
-  customer: 'bg-green-50 text-green-700',
-  employee: 'bg-purple-50 text-purple-700',
-  expense: 'bg-orange-50 text-orange-700',
-  'purchase-order': 'bg-cyan-50 text-cyan-700',
-  'inventory-item': 'bg-yellow-50 text-yellow-700',
-  project: 'bg-pink-50 text-pink-700',
-  company: 'bg-indigo-50 text-indigo-700',
-  contact: 'bg-teal-50 text-teal-700',
-  deal: 'bg-rose-50 text-rose-700',
-  lead: 'bg-violet-50 text-violet-700',
+  Invoice: 'bg-blue-50 text-blue-700',
+  Employee: 'bg-purple-50 text-purple-700',
+  Expense: 'bg-orange-50 text-orange-700',
+  PurchaseOrder: 'bg-cyan-50 text-cyan-700',
+  InventoryItem: 'bg-yellow-50 text-yellow-700',
+  Project: 'bg-pink-50 text-pink-700',
+  Company: 'bg-indigo-50 text-indigo-700',
+  Contact: 'bg-teal-50 text-teal-700',
+  Deal: 'bg-rose-50 text-rose-700',
+  Lead: 'bg-violet-50 text-violet-700',
 };
 
-function getLabel(data: Record<string, unknown>): string {
-  if (typeof data.name === 'string' && data.name) return data.name;
-  if (typeof data.title === 'string' && data.title) return data.title;
-  if (typeof data.number === 'string' && data.number) return data.number;
-  if (typeof data.id === 'string' && data.id) return data.id;
-  return 'Untitled';
-}
-
-function getPreviewFields(data: Record<string, unknown>): [string, string][] {
-  const skip = new Set(['id', 'tenantId', 'createdAt', 'updatedAt', '__v', '_id']);
-  return Object.entries(data)
-    .filter(([k, v]) => !skip.has(k) && v !== null && v !== undefined && v !== '')
-    .slice(0, 3)
-    .map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)]);
+/** 'PurchaseOrder' to 'Purchase order' */
+function typeLabel(type: string): string {
+  const words = type.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function ResultSkeleton() {
@@ -85,7 +71,7 @@ function ResultSkeleton() {
   );
 }
 
-export function SearchPageClient({ results, query, initialTypes }: SearchPageClientProps) {
+export function SearchPageClient({ results, query, initialTypes, loadError }: SearchPageClientProps) {
   const router = useRouter();
   const [input, setInput] = useState(query);
   const [isPending, startTransition] = useTransition();
@@ -93,10 +79,10 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
     initialTypes ? initialTypes.split(',').filter(Boolean) : [],
   );
 
-  const allTypes = Array.from(new Set(results.map((r) => r.type)));
+  const allTypes = Array.from(new Set(results.map((r) => r.entityType)));
 
   const filtered =
-    activeTypes.length === 0 ? results : results.filter((r) => activeTypes.includes(r.type));
+    activeTypes.length === 0 ? results : results.filter((r) => activeTypes.includes(r.entityType));
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -109,23 +95,14 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
   }
 
   function toggleType(type: string) {
-    const next = activeTypes.includes(type)
-      ? activeTypes.filter((t) => t !== type)
-      : [...activeTypes, type];
-    setActiveTypes(next);
-    const params = new URLSearchParams();
-    if (input.trim()) params.set('q', input.trim());
-    if (next.length > 0) params.set('types', next.join(','));
-    startTransition(() => {
-      router.push(`/dashboard/search?${params.toString()}`);
-    });
+    setActiveTypes((prev) => (prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]));
   }
 
   return (
     <div className="px-8 py-8 max-w-4xl">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-gray-900">Global Search</h1>
-        <p className="text-sm text-gray-500 mt-1">Search across all entities in your workspace.</p>
+        <p className="text-sm text-gray-500 mt-1">Search records across your workspace.</p>
       </div>
 
       {/* Search input */}
@@ -153,12 +130,7 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
       {allTypes.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-6">
           <button
-            onClick={() => {
-              setActiveTypes([]);
-              const params = new URLSearchParams();
-              if (input.trim()) params.set('q', input.trim());
-              startTransition(() => router.push(`/dashboard/search?${params.toString()}`));
-            }}
+            onClick={() => setActiveTypes([])}
             className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
               activeTypes.length === 0
                 ? 'bg-gray-900 text-white border-gray-900'
@@ -168,7 +140,7 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
             All ({results.length})
           </button>
           {allTypes.map((type) => {
-            const count = results.filter((r) => r.type === type).length;
+            const count = results.filter((r) => r.entityType === type).length;
             const active = activeTypes.includes(type);
             return (
               <button
@@ -180,7 +152,7 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
                     : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'
                 }`}
               >
-                {type} ({count})
+                {typeLabel(type)} ({count})
               </button>
             );
           })}
@@ -194,11 +166,19 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
           <ResultSkeleton />
           <ResultSkeleton />
         </div>
+      ) : loadError ? (
+        <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+          Search failed: {loadError}
+        </p>
       ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center py-20 text-center">
           <Search size={40} className="text-gray-300 mb-4" />
           <p className="text-sm font-medium text-gray-500">
-            {query ? `No results found for "${query}"` : 'Enter a search term to get started'}
+            {query.length === 1
+              ? 'Type at least 2 letters to search'
+              : query
+                ? `No results found for "${query}"`
+                : 'Enter a search term to get started'}
           </p>
           <p className="text-xs text-gray-400 mt-1">
             Try different keywords or remove type filters.
@@ -207,50 +187,37 @@ export function SearchPageClient({ results, query, initialTypes }: SearchPageCli
       ) : (
         <div className="space-y-3">
           {filtered.map((result) => {
-            const Icon = ENTITY_ICONS[result.type] ?? FileText;
-            const colorClass = ENTITY_COLORS[result.type] ?? 'bg-gray-50 text-gray-700';
-            const label = getLabel(result.data);
-            const preview = getPreviewFields(result.data);
-            const date = result.createdAt
-              ? new Date(result.createdAt).toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                })
-              : null;
-
-            return (
-              <div
-                key={`${result.type}-${result.id}`}
-                className="bg-white border border-gray-200 rounded-xl p-4 hover:border-gray-300 hover:shadow-sm transition-all"
-              >
+            const Icon = ENTITY_ICONS[result.entityType] ?? FileText;
+            const colorClass = ENTITY_COLORS[result.entityType] ?? 'bg-gray-50 text-gray-700';
+            const card = (
                 <div className="flex items-start gap-3">
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${colorClass}`}
                   >
                     <Icon size={11} />
-                    {result.type}
+                    {typeLabel(result.entityType)}
                   </span>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="text-sm font-medium text-gray-900 truncate">{label}</p>
-                      {date && <span className="text-xs text-gray-400 flex-shrink-0">{date}</span>}
-                    </div>
-                    {preview.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
-                        {preview.map(([key, val]) => (
-                          <span key={key} className="text-xs text-gray-500">
-                            <span className="text-gray-400">{key}:</span>{' '}
-                            <span className="font-mono truncate max-w-[200px] inline-block align-bottom">
-                              {val.length > 50 ? val.slice(0, 50) + '…' : val}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <p className="text-sm font-medium text-gray-900 truncate">{result.title}</p>
+                    <p className="text-xs text-gray-500 mt-0.5 truncate">{result.subtitle}</p>
                   </div>
                 </div>
+            );
+            const key = `${result.entityType}-${result.id}`;
+            const box = 'block bg-white border border-gray-200 rounded-xl p-4';
+            // Types without a page of their own come back pointing at the dashboard
+            return result.href === '/dashboard' ? (
+              <div key={key} className={box}>
+                {card}
               </div>
+            ) : (
+              <Link
+                key={key}
+                href={result.href as Route}
+                className={`${box} hover:border-gray-300 hover:shadow-sm transition-all`}
+              >
+                {card}
+              </Link>
             );
           })}
         </div>

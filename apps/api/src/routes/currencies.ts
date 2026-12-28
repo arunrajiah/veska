@@ -79,7 +79,7 @@ currenciesRouter.patch('/settings', zValidator('json', settingsSchema), async (c
 
     const result = await db.execute(sql`
       INSERT INTO "tenantCurrencySettings" ("tenantId", "baseCurrency", "supportedCurrencies", "updatedAt")
-      VALUES (${tenantId}, ${baseCurrency}, ${supportedCurrencies}, now())
+      VALUES (${tenantId}, ${baseCurrency}, ${sql.param(supportedCurrencies)}::text[], now())
       ON CONFLICT ("tenantId") DO UPDATE SET
         "baseCurrency" = EXCLUDED."baseCurrency",
         "supportedCurrencies" = EXCLUDED."supportedCurrencies",

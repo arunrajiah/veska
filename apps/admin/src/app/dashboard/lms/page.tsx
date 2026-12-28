@@ -1,70 +1,51 @@
-import { apiFetch } from '@/lib/api';
+import { load, loadPeople } from '../service-desk/_load';
 import { LMSPageClient } from './_components';
 
 export interface Course {
   id: string;
-  data: {
-    title?: string;
-    description?: string;
-    category?: string;
-    status?: 'draft' | 'published';
-    instructor?: string;
-    enrollments?: number;
-    completions?: number;
-    duration?: string;
-    modules?: number;
-    rating?: number;
-    publishedAt?: string;
-    createdAt?: string;
-    updatedAt?: string;
-  };
+  title: string;
+  description: string | null;
+  category: string;
+  level: string;
+  durationMinutes: number;
+  content: unknown[];
+  status: 'draft' | 'published';
+  passingScore: number;
+  isMandatory: boolean;
+  authorId: string | null;
+  // Counts arrive as strings. The list has them on the course, the detail inside stats.
+  enrollmentCount?: string;
+  completedCount?: string;
+  stats?: { enrolledCount: string; completedCount: string; completionRate: string | null; avgScore: string | null };
+  publishedAt: string | null;
+  createdAt: string;
 }
 
 export interface Enrollment {
   id: string;
-  data: {
-    employeeName?: string;
-    courseName?: string;
-    courseId?: string;
-    employeeId?: string;
-    status?: 'not_started' | 'in_progress' | 'completed';
-    enrolledAt?: string;
-    completedAt?: string;
-    progress?: number;
-  };
+  courseId: string;
+  courseTitle: string;
+  userId: string;
+  status: 'enrolled' | 'in-progress' | 'completed' | 'failed';
+  progress: number;
+  score: number | null;
+  enrolledAt: string;
+  completedAt: string | null;
 }
-
-export interface LMSSummary {
-  totalCourses?: number;
-  totalEnrollments?: number;
-  completionRate?: number;
-  [key: string]: unknown;
-}
-
-const TENANT_ID = process.env.VESKA_TENANT_ID ?? process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
 
 export default async function LMSPage() {
-  let courses: Course[] = [];
-  let enrollments: Enrollment[] = [];
-  let summary: LMSSummary = {};
-
-  await Promise.all([
-    apiFetch<{ data: Course[] } | Course[]>('/api/v1/lms/courses?limit=50', TENANT_ID)
-      .then((res) => {
-        courses = Array.isArray(res) ? res : (res?.data ?? []);
-      })
-      .catch(() => {}),
-    apiFetch<{ data: Enrollment[] } | Enrollment[]>('/api/v1/lms/enrollments?limit=20', TENANT_ID)
-      .then((res) => {
-        enrollments = Array.isArray(res) ? res : (res?.data ?? []);
-      })
-      .catch(() => {}),
-    apiFetch<LMSSummary>('/api/v1/lms/summary', TENANT_ID)
-      .then((res) => {
-        summary = res ?? {};
-      })
-      .catch(() => {}),
+  const [courses, enrollments, people] = await Promise.all([
+    load<Course[]>('/lms/courses'),
+    load<Enrollment[]>('/lms/enrollments'),
+    loadPeople(),
   ]);
 
-  return <LMSPageClient courses={courses} enrollments={enrollments} summary={summary} />;
+  return (
+    <LMSPageClient
+      courses={courses.data ?? []}
+      enrollments={enrollments.data ?? []}
+      people={people}
+      loadError={courses.error ?? enrollments.error}
+    />
+  );
 }

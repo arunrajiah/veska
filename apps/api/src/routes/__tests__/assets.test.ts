@@ -64,7 +64,7 @@ describe('assets router', () => {
       const res = await req(app, 'GET', '/');
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ assets: [{ id: 'a1', name: 'Laptop' }] });
+      expect(res.body).toEqual({ assets: [{ id: 'a1', name: 'Laptop', currentBookValue: 0 }] });
       expect(sqlOf(h.execute.mock.calls[0][0])).toContain(TENANT_ID);
       expect(h.execute).toHaveBeenCalledTimes(1);
     });
@@ -75,7 +75,7 @@ describe('assets router', () => {
       const res = await req(app, 'GET', '/?status=active&category=vehicle');
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ assets: [{ id: 'a2' }] });
+      expect(res.body).toEqual({ assets: [{ id: 'a2', currentBookValue: 0 }] });
       const sql = sqlOf(h.execute.mock.calls[0][0]);
       expect(sql).toContain('active');
       expect(sql).toContain('vehicle');
@@ -161,7 +161,7 @@ describe('assets router', () => {
       const res = await req(app, 'GET', '/a1');
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ id: 'a1', name: 'Laptop' });
+      expect(res.body).toEqual({ id: 'a1', name: 'Laptop', currentBookValue: 0 });
       expect(sqlOf(h.execute.mock.calls[0][0])).toContain(TENANT_ID);
     });
 

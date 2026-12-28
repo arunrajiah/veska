@@ -35,6 +35,8 @@ function calcDepreciation(
   usefulLifeYears: number,
   purchaseDate: string | null,
 ): DepreciationResult {
+  // An asset cannot end up worth more than it cost.
+  salvageValue = Math.min(salvageValue, purchasePrice);
   const schedule: ScheduleEntry[] = [];
   const today = new Date();
   let currentYear = 0;
@@ -106,6 +108,19 @@ function calcDepreciation(
     currentBookValue,
     currentYear: clampedCurrentYear,
   };
+}
+
+/** The asset with what it is worth today. */
+function withBookValue(row: Record<string, unknown>) {
+  const { currentBookValue } = calcDepreciation(
+    String(row['id']),
+    String(row['depreciationMethod'] ?? 'none'),
+    Number(row['purchasePrice'] ?? 0),
+    Number(row['salvageValue'] ?? 0),
+    Number(row['usefulLifeYears'] ?? 5),
+    row['purchaseDate'] ? String(row['purchaseDate']) : null,
+  );
+  return { ...row, currentBookValue };
 }
 
 // ── Schemas ───────────────────────────────────────────────────
@@ -272,7 +287,7 @@ assetsRouter.get('/', async (c) => {
     `);
   }
 
-  return c.json({ assets: result.rows ?? [] });
+  return c.json({ assets: (result.rows ?? []).map(withBookValue) });
 });
 
 // ── POST /assets ──────────────────────────────────────────────
@@ -290,17 +305,17 @@ assetsRouter.post('/', zValidator('json', assetCreateSchema), async (c) => {
       ${tenantId},
       ${body.name},
       ${body.category},
-      ${body.serialNumber ?? null},
-      ${body.purchaseDate ? body.purchaseDate + '::date' : null},
+      ${body.serialNumber || null},
+      ${body.purchaseDate || null},
       ${body.purchasePrice},
       ${body.currency},
       ${body.depreciationMethod},
       ${body.usefulLifeYears},
       ${body.salvageValue},
-      ${body.assignedTo ?? null},
-      ${body.location ?? null},
+      ${body.assignedTo || null},
+      ${body.location || null},
       ${body.status},
-      ${body.notes ?? null}
+      ${body.notes || null}
     )
     RETURNING *
   `);
@@ -353,7 +368,7 @@ assetsRouter.get('/:id', async (c) => {
 
   const row = (result.rows ?? [])[0];
   if (!row) return c.json({ error: 'Not found' }, 404);
-  return c.json(row);
+  return c.json(withBookValue(row));
 });
 
 // ── PUT /assets/:id ───────────────────────────────────────────
@@ -395,17 +410,17 @@ assetsRouter.put('/:id', zValidator('json', assetUpdateSchema), async (c) => {
     SET
       name = ${name},
       category = ${category},
-      "serialNumber" = ${serialNumber ?? null},
-      "purchaseDate" = ${purchaseDate ?? null},
+      "serialNumber" = ${serialNumber || null},
+      "purchaseDate" = ${purchaseDate || null},
       "purchasePrice" = ${purchasePrice},
       currency = ${currency},
       "depreciationMethod" = ${depreciationMethod},
       "usefulLifeYears" = ${usefulLifeYears},
       "salvageValue" = ${salvageValue},
-      "assignedTo" = ${assignedTo ?? null},
-      location = ${location ?? null},
+      "assignedTo" = ${assignedTo || null},
+      location = ${location || null},
       status = ${status},
-      notes = ${notes ?? null},
+      notes = ${notes || null},
       "updatedAt" = now()
     WHERE id = ${id}
       AND "tenantId" = ${tenantId}

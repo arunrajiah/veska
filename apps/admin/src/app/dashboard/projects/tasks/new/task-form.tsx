@@ -2,15 +2,16 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? '';
+import { apiRequest } from '@/lib/api-client';
+import { errorOf, type Project } from '../../_shared';
 
 interface TaskFormProps {
+  projects: Project[] | null;
   projectId?: string;
   returnTo?: string;
 }
 
-export default function TaskForm({ projectId, returnTo }: TaskFormProps) {
+export default function TaskForm({ projects, projectId, returnTo }: TaskFormProps) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -34,15 +35,11 @@ export default function TaskForm({ projectId, returnTo }: TaskFormProps) {
     if (fd.get('notes')) body['notes'] = fd.get('notes');
 
     try {
-      const res = await fetch(`/api/veska/projects/tasks`, {
+      const res = await apiRequest('/projects/tasks', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Veska-Tenant-Id': TENANT_ID,
-        },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await errorOf(res));
       const dest = returnTo ?? (pid ? `/dashboard/projects/${pid}` : '/dashboard/projects/tasks');
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       router.push(dest as any);
@@ -83,12 +80,24 @@ export default function TaskForm({ projectId, returnTo }: TaskFormProps) {
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1">Project ID</label>
-          <input
+          <label className="block text-xs font-medium text-gray-700 mb-1">Project</label>
+          <select
             name="project_id"
             defaultValue={projectId ?? ''}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-          />
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+          >
+            <option value="">No project</option>
+            {projects?.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.data.name ?? 'Untitled project'}
+              </option>
+            ))}
+          </select>
+          {projects === null && (
+            <p className="text-xs text-red-500 mt-1">
+              Projects could not be loaded. Refresh to try again.
+            </p>
+          )}
         </div>
 
         <div>
@@ -116,6 +125,7 @@ export default function TaskForm({ projectId, returnTo }: TaskFormProps) {
             <label className="block text-xs font-medium text-gray-700 mb-1">Priority</label>
             <select
               name="priority"
+              defaultValue="medium"
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900 bg-white"
             >
               <option value="low">Low</option>

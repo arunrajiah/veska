@@ -3,24 +3,22 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X, LayoutGrid, List } from 'lucide-react';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
+import { ContactSelect } from './_contact-select';
+import { errorText } from '../../settings/_errors';
 
 function apiHeaders() {
   return {
     'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
   };
 }
 
-function formatCurrency(value: unknown): string {
-  if (value == null || value === '') return '—';
+function formatCurrency(value: unknown, currency: unknown): string {
+  if (value == null || value === '') return '-';
   const num = Number(value);
-  if (isNaN(num)) return '—';
+  if (isNaN(num)) return '-';
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'USD',
+    currency: String(currency || 'USD'),
     maximumFractionDigits: 0,
   }).format(num);
 }
@@ -34,23 +32,10 @@ const STAGE_BADGE: Record<string, string> = {
   closed_lost: 'bg-red-100 text-red-600',
 };
 
-const STAGE_LABEL: Record<string, string> = {
-  prospecting: 'Prospecting',
-  qualification: 'Qualification',
-  proposal: 'Proposal',
-  negotiation: 'Negotiation',
-  closed_won: 'Won',
-  closed_lost: 'Lost',
-};
-
-const ALL_STAGES = [
-  'prospecting',
-  'qualification',
-  'proposal',
-  'negotiation',
-  'closed_won',
-  'closed_lost',
-];
+export interface DealStage {
+  slug: string;
+  name: string;
+}
 
 interface Toast {
   id: number;
@@ -76,16 +61,17 @@ function ToastList({ toasts }: { toasts: Toast[] }) {
 // ─── New Deal Slide-Over ──────────────────────────────────────────────────────
 
 interface NewDealProps {
+  stages: DealStage[];
   onClose: () => void;
   onSaved: () => void;
 }
 
-function NewDealSlideOver({ onClose, onSaved }: NewDealProps) {
+function NewDealSlideOver({ stages, onClose, onSaved }: NewDealProps) {
   const [name, setName] = useState('');
   const [contactId, setContactId] = useState('');
   const [value, setValue] = useState('');
   const [probability, setProbability] = useState('');
-  const [stageId, setStageId] = useState('prospecting');
+  const [stageId, setStageId] = useState(stages[0]?.slug ?? '');
   const [closeDate, setCloseDate] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -112,10 +98,10 @@ function NewDealSlideOver({ onClose, onSaved }: NewDealProps) {
           notes,
         }),
       });
-      if (!res.ok) throw new Error('Failed');
+      if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
       onSaved();
-    } catch {
-      setError('Failed to save. Please try again.');
+    } catch (err) {
+      setError(errorText(err, 'Failed to save. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -144,20 +130,11 @@ function NewDealSlideOver({ onClose, onSaved }: NewDealProps) {
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Contact ID</label>
-            <input
-              type="text"
-              value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
-              placeholder="Contact UUID"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
-            />
-          </div>
+          <ContactSelect value={contactId} onChange={setContactId} />
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Value ($)</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Value</label>
               <input
                 type="number"
                 value={value}
@@ -187,9 +164,9 @@ function NewDealSlideOver({ onClose, onSaved }: NewDealProps) {
               onChange={(e) => setStageId(e.target.value)}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
             >
-              {ALL_STAGES.map((s) => (
-                <option key={s} value={s}>
-                  {STAGE_LABEL[s] ?? s}
+              {stages.map((s) => (
+                <option key={s.slug} value={s.slug}>
+                  {s.name}
                 </option>
               ))}
             </select>
@@ -256,31 +233,33 @@ const KANBAN_COL_BG: Record<string, string> = {
 };
 
 function KanbanView({
+  stages,
   deals,
   onNavigate,
 }: {
+  stages: DealStage[];
   deals: DealRecord[];
   onNavigate: (id: string) => void;
 }) {
   const byStage: Record<string, DealRecord[]> = {};
-  ALL_STAGES.forEach((s) => {
-    byStage[s] = [];
+  stages.forEach((s) => {
+    byStage[s.slug] = [];
   });
   deals.forEach((d) => {
-    const stage = String(d.data['stage'] ?? d.data['stageId'] ?? 'prospecting');
-    if (!byStage[stage]) byStage[stage] = [];
-    byStage[stage].push(d);
+    const stage = String(d.data['stage'] ?? '');
+    // A deal whose stage was renamed or removed shows in the first column, as in the pipeline totals.
+    (byStage[stage] ?? byStage[stages[0]?.slug ?? ''])?.push(d);
   });
 
   return (
     <div className="flex gap-3 overflow-x-auto pb-4">
-      {ALL_STAGES.map((stage) => {
+      {stages.map(({ slug: stage, name }) => {
         const stageDeals = byStage[stage] ?? [];
         return (
           <div key={stage} className="flex-shrink-0 w-56">
             <div className="flex items-center justify-between mb-2 px-1">
               <span className="text-xs font-medium text-gray-700">
-                {STAGE_LABEL[stage] ?? stage}
+                {name}
               </span>
               <span className="text-xs text-gray-400">{stageDeals.length}</span>
             </div>
@@ -297,7 +276,7 @@ function KanbanView({
                     {String(deal.data['name'] ?? '(Unnamed)')}
                   </p>
                   <p className="text-xs font-semibold text-gray-700">
-                    {formatCurrency(deal.data['value'])}
+                    {formatCurrency(deal.data['value'], deal.data['currency'])}
                   </p>
                   {Boolean(deal.data['close_date']) && (
                     <p className="text-xs text-gray-400 mt-1">
@@ -320,10 +299,11 @@ function KanbanView({
 // ─── Main Deals Table ─────────────────────────────────────────────────────────
 
 interface DealsTableProps {
+  stages: DealStage[];
   initialDeals: DealRecord[];
 }
 
-export function DealsTable({ initialDeals }: DealsTableProps) {
+export function DealsTable({ initialDeals, stages }: DealsTableProps) {
   const router = useRouter();
   const [showForm, setShowForm] = useState(false);
   const [view, setView] = useState<'table' | 'kanban'>('table');
@@ -377,7 +357,7 @@ export function DealsTable({ initialDeals }: DealsTableProps) {
       </div>
 
       {view === 'kanban' ? (
-        <KanbanView deals={initialDeals} onNavigate={navigate} />
+        <KanbanView stages={stages} deals={initialDeals} onNavigate={navigate} />
       ) : initialDeals.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm px-8 py-16 text-center">
           <p className="text-gray-400 text-sm">No deals yet.</p>
@@ -422,8 +402,8 @@ export function DealsTable({ initialDeals }: DealsTableProps) {
                   ? String(d['close_date']).slice(0, 10)
                   : d['closeDate']
                     ? String(d['closeDate']).slice(0, 10)
-                    : '—';
-                const prob = d['probability'] != null ? `${d['probability']}%` : '—';
+                    : '-';
+                const prob = d['probability'] != null ? `${d['probability']}%` : '-';
                 return (
                   <tr
                     key={record.id}
@@ -436,17 +416,17 @@ export function DealsTable({ initialDeals }: DealsTableProps) {
                       </p>
                     </td>
                     <td className="px-4 py-3 text-gray-600 text-xs">
-                      {String(d['contactId'] ?? d['contact_id'] ?? '—')}
+                      {String(d['contact_name'] ?? '-')}
                     </td>
                     <td className="px-4 py-3">
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full font-medium ${STAGE_BADGE[stage] ?? 'bg-gray-100 text-gray-600'}`}
                       >
-                        {(STAGE_LABEL[stage] ?? stage) || '—'}
+                        {String(d['stage_name'] ?? '') || stage || '-'}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-medium text-gray-900">
-                      {formatCurrency(d['value'])}
+                      {formatCurrency(d['value'], d['currency'])}
                     </td>
                     <td className="px-4 py-3 text-gray-500">{prob}</td>
                     <td className="px-4 py-3 text-gray-500 text-xs">{closeDate}</td>
@@ -460,7 +440,7 @@ export function DealsTable({ initialDeals }: DealsTableProps) {
         </div>
       )}
 
-      {showForm && <NewDealSlideOver onClose={() => setShowForm(false)} onSaved={handleSaved} />}
+      {showForm && <NewDealSlideOver stages={stages} onClose={() => setShowForm(false)} onSaved={handleSaved} />}
 
       <ToastList toasts={toasts} />
     </>

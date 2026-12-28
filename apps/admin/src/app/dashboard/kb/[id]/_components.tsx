@@ -3,29 +3,31 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, ThumbsUp, ThumbsDown, Tag, Edit, X } from 'lucide-react';
-import type { Article } from '../page.js';
-
-const TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
-function apiHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    'X-Veska-Tenant-Id': TENANT_ID,
-    'X-Veska-Identity-Id': process.env.NEXT_PUBLIC_ADMIN_IDENTITY_ID ?? 'admin',
-  };
-}
+import { LocalTime } from '@/components/local-time';
+import { callApi, messageOf, nameFor, type Person } from '../../service-desk/_api';
+import { flatCategories } from '../_components.js';
+import type { Article, KBCategory } from '../page.js';
 
 const STATUS_COLORS: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-600',
   published: 'bg-green-100 text-green-700',
+  archived: 'bg-amber-100 text-amber-700',
 };
 
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
-function EditModal({ article, onClose }: { article: Article; onClose: () => void }) {
-  const [title, setTitle] = useState(article.data.title ?? '');
-  const [content, setContent] = useState(article.data.content ?? '');
-  const [category, setCategory] = useState(article.data.category ?? '');
-  const [tags, setTags] = useState((article.data.tags ?? []).join(', '));
+function EditModal({
+  article,
+  categories,
+  onClose,
+}: {
+  article: Article;
+  categories: KBCategory[];
+  onClose: () => void;
+}) {
+  const [title, setTitle] = useState(article.title);
+  const [content, setContent] = useState(article.content);
+  const [categoryId, setCategoryId] = useState(article.categoryId ?? '');
+  const [tags, setTags] = useState(article.tags.join(', '));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const router = useRouter();
@@ -35,27 +37,20 @@ function EditModal({ article, onClose }: { article: Article; onClose: () => void
     setSaving(true);
     setError('');
     try {
-      const res = await fetch(`/api/veska/kb/${article.id}`, {
-        method: 'PATCH',
-        headers: apiHeaders(),
-        body: JSON.stringify({
-          title,
-          content,
-          category: category || undefined,
-          tags: tags
-            ? tags
-                .split(',')
-                .map((t) => t.trim())
-                .filter(Boolean)
-            : [],
-          status,
-        }),
+      await callApi(`/kb/articles/${article.id}`, 'PUT', {
+        title,
+        content,
+        categoryId: categoryId || null,
+        tags: tags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        status,
       });
-      if (!res.ok) throw new Error(await res.text());
       onClose();
       startTransition(() => router.refresh());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save');
+      setError(messageOf(err));
     } finally {
       setSaving(false);
     }
@@ -100,11 +95,18 @@ function EditModal({ article, onClose }: { article: Article; onClose: () => void
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
-              <input
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-gray-900"
-              />
+              >
+                <option value="">None</option>
+                {flatCategories(categories).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">
@@ -133,28 +135,34 @@ function EditModal({ article, onClose }: { article: Article; onClose: () => void
 }
 
 // ─── Main Client ──────────────────────────────────────────────────────────────
-export function ArticleDetailClient({ article }: { article: Article }) {
+export function ArticleDetailClient({
+  article,
+  categories,
+  people,
+}: {
+  article: Article;
+  categories: KBCategory[];
+  people: Person[];
+}) {
   const [showEdit, setShowEdit] = useState(false);
   const [toggling, setToggling] = useState(false);
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [currentStatus, setCurrentStatus] = useState(article.data.status ?? 'draft');
+  const [error, setError] = useState('');
+  const currentStatus = article.status;
 
-  const d = article.data;
+  const d = article;
 
   async function togglePublish() {
     setToggling(true);
-    const newStatus = currentStatus === 'published' ? 'draft' : 'published';
+    setError('');
     try {
-      await fetch(`/api/veska/kb/${article.id}`, {
-        method: 'PATCH',
-        headers: apiHeaders(),
-        body: JSON.stringify({ status: newStatus }),
+      await callApi(`/kb/articles/${article.id}`, 'PUT', {
+        status: currentStatus === 'published' ? 'draft' : 'published',
       });
-      setCurrentStatus(newStatus);
       startTransition(() => router.refresh());
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setToggling(false);
     }
@@ -181,13 +189,13 @@ export function ArticleDetailClient({ article }: { article: Article }) {
               >
                 {currentStatus}
               </span>
-              {d.category && (
+              {d.categoryName && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
-                  {d.category}
+                  {d.categoryName}
                 </span>
               )}
             </div>
-            <h1 className="text-xl font-semibold text-gray-900">{d.title ?? '—'}</h1>
+            <h1 className="text-xl font-semibold text-gray-900">{d.title}</h1>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
@@ -210,6 +218,12 @@ export function ArticleDetailClient({ article }: { article: Article }) {
           </div>
         </div>
 
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+            {error}
+          </p>
+        )}
+
         <div className="grid grid-cols-3 gap-6">
           {/* Main content */}
           <div className="col-span-2">
@@ -229,14 +243,14 @@ export function ArticleDetailClient({ article }: { article: Article }) {
             <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-5 space-y-3">
               <h3 className="text-sm font-semibold text-gray-900">Details</h3>
               {[
-                { label: 'Author', value: d.author ?? '—' },
+                { label: 'Author', value: nameFor(people, d.authorId) ?? '-' },
                 {
                   label: 'Published',
-                  value: d.publishedAt ? new Date(d.publishedAt).toLocaleDateString() : '—',
+                  value: <LocalTime value={d.publishedAt} dateOnly />,
                 },
                 {
                   label: 'Updated',
-                  value: d.updatedAt ? new Date(d.updatedAt).toLocaleDateString() : '—',
+                  value: <LocalTime value={d.updatedAt} dateOnly />,
                 },
               ].map(({ label, value }) => (
                 <div key={label}>
@@ -253,25 +267,25 @@ export function ArticleDetailClient({ article }: { article: Article }) {
                 <div className="flex items-center gap-3 text-sm">
                   <span className="flex items-center gap-1 text-green-600">
                     <ThumbsUp size={13} />
-                    {d.helpful ?? 0}
+                    {d.helpfulCount}
                   </span>
                   <span className="flex items-center gap-1 text-red-400">
                     <ThumbsDown size={13} />
-                    {d.notHelpful ?? 0}
+                    {d.notHelpfulCount}
                   </span>
                   <span className="flex items-center gap-1 text-gray-400">
                     <Eye size={13} />
-                    {d.views ?? 0} views
+                    {d.viewCount} views
                   </span>
                 </div>
               </div>
-              {(d.tags ?? []).length > 0 && (
+              {d.tags.length > 0 && (
                 <div>
                   <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
                     Tags
                   </p>
                   <div className="flex flex-wrap gap-1">
-                    {(d.tags ?? []).map((tag) => (
+                    {d.tags.map((tag) => (
                       <span
                         key={tag}
                         className="inline-flex items-center gap-0.5 text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600"
@@ -288,7 +302,7 @@ export function ArticleDetailClient({ article }: { article: Article }) {
         </div>
       </div>
 
-      {showEdit && <EditModal article={article} onClose={() => setShowEdit(false)} />}
+      {showEdit && <EditModal article={article} categories={categories} onClose={() => setShowEdit(false)} />}
     </>
   );
 }

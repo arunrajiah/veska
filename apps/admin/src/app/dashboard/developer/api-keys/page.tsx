@@ -1,29 +1,15 @@
 import { apiFetch } from '@/lib/api.js';
-import { ApiKeysClient } from './_components.js';
-
-export interface ApiKey {
-  id: string;
-  data: {
-    name?: string;
-    keyPrefix?: string;
-    scopes?: string[];
-    status?: 'active' | 'revoked';
-    lastUsedAt?: string;
-    createdAt?: string;
-    expiresAt?: string;
-  };
-}
+import { ApiKeysClient, type ApiKey } from './_components.js';
+import { errorText } from '../../settings/_errors.js';
 
 export default async function ApiKeysPage() {
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID ?? 'demo-tenant';
-
   let keys: ApiKey[] = [];
+  let loadError = '';
   try {
-    const res = await apiFetch<{ data: ApiKey[] }>('/api/v1/api-keys?limit=50', tenantId);
-    keys = Array.isArray(res) ? res : (res?.data ?? []);
-  } catch {
-    keys = [];
+    keys = (await apiFetch<{ keys: ApiKey[] }>('/api/v1/api-keys', '')).keys;
+  } catch (err) {
+    loadError = errorText(err, 'Could not load API keys.');
   }
 
-  return <ApiKeysClient apiKeys={keys} />;
+  return <ApiKeysClient apiKeys={keys} loadError={loadError} />;
 }

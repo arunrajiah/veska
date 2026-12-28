@@ -200,12 +200,14 @@ export default function NotificationBell({ userId }: { userId?: string }) {
   async function markRead(notif: Notification) {
     const actionUrl = notif.actionUrl ?? notif.link;
     try {
-      await fetch(`/api/veska/notifications/${notif.id}/read`, {
+      const res = await fetch(`/api/veska/notifications/${notif.id}/read`, {
         method: 'POST',
         headers: apiHeaders(),
       });
-      setNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n)));
-      setCount((c) => Math.max(0, c - 1));
+      if (res.ok && !notif.read) {
+        setNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n)));
+        setCount((c) => Math.max(0, c - 1));
+      }
     } catch {
       // ignore
     }
@@ -217,14 +219,17 @@ export default function NotificationBell({ userId }: { userId?: string }) {
   }
 
   async function markAllRead() {
+    if (!currentUserId) return;
     setMarkingAll(true);
     try {
-      await fetch(`/api/veska/notifications/read-all`, {
-        method: 'POST',
-        headers: apiHeaders(),
-      });
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-      setCount(0);
+      const res = await fetch(
+        `/api/veska/notifications/read-all?userId=${encodeURIComponent(currentUserId)}`,
+        { method: 'POST', headers: apiHeaders() },
+      );
+      if (res.ok) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+        setCount(0);
+      }
     } catch {
       // ignore
     } finally {
