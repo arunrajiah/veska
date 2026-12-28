@@ -1,11 +1,14 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
 import { sharedDb as db } from '../shared.js';
+import type { AnomalyRecord } from '@veska/core';
 import type { TenantContext } from '../middleware/tenant-context.js';
+import type { SessionContext } from '../middleware/session.js';
+import { userCan } from '../lib/permissions.js';
 import { inventoryTotals } from './inventory.js';
 import { OPEN, OVERDUE, OWED, TOTAL, invoicePayments, usdConverter } from '../lib/invoice-sql.js';
 
-export const dashboardRouter = new Hono<{ Variables: TenantContext }>();
+export const dashboardRouter = new Hono<{ Variables: TenantContext & SessionContext }>();
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -318,7 +321,7 @@ dashboardRouter.get('/activity', async (c) => {
       FROM "entityRecords"
       WHERE "tenantId" = ${tenantId}
         AND "deletedAt" IS NULL
-        AND "entityType" NOT IN ('Notification', 'TenantConfig')
+        AND "entityType" NOT IN ('Notification', 'TenantConfig', 'AIAlert')
       ORDER BY "updatedAt" DESC
       LIMIT ${limit}
     `);
@@ -345,6 +348,47 @@ dashboardRouter.get('/activity', async (c) => {
   } catch (err) {
     console.error('[dashboard/activity]', err);
     return c.json({ error: 'Could not load recent activity' }, 500);
+  }
+});
+
+// ── GET /alerts ───────────────────────────────────────────────
+
+/**
+ * What the last anomaly scan found (see workers/anomaly-worker.ts). A scan runs every 6 hours and
+ * stores nothing when all is well, so an older alert has been settled and is not shown.
+ */
+dashboardRouter.get('/alerts', async (c) => {
+  const { tenantId } = c.get('tenantCtx');
+  try {
+    const row = allRows(await db.execute(sql`
+      SELECT data, "createdAt"
+      FROM "entityRecords"
+      WHERE "tenantId" = ${tenantId}
+        AND "entityType" = 'AIAlert'
+        AND "deletedAt" IS NULL
+        AND "createdAt" > now() - INTERVAL '7 hours'
+      ORDER BY "createdAt" DESC
+      LIMIT 1
+    `))[0];
+    if (!row) return c.json({ summary: null, items: [], generatedAt: null });
+
+    const data = row['data'] as { summary?: string | null; anomalies?: AnomalyRecord[] };
+    // Budgets, invoices and contracts need invoices:read on their own pages, and the summary mentions them.
+    const seesFinance = await userCan(tenantId, c.get('userId'), 'invoices:read');
+    const items = (data.anomalies ?? []).filter((a) => seesFinance || a.type === 'sla_breach');
+    return c.json({
+      summary: seesFinance ? (data.summary ?? null) : null,
+      items: items.map((a) => ({
+        type: a.type,
+        description: a.description,
+        // A budget alert is about one line; the page to open is its budget.
+        targetId: a.type === 'budget_overrun' ? (a.metadata?.['budgetId'] ?? null) : (a.entityId ?? null),
+      })),
+      generatedAt: new Date(String(row['createdAt'])).toISOString(),
+    });
+  } catch (err) {
+    console.error('[dashboard/alerts]', err);
+    return c.json({ error: 'Could not load alerts' }, 500);
   }
 });
 

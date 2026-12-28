@@ -1,6 +1,7 @@
 import { serverFetch } from '@/lib/api.js';
 import { DashboardClientCurrency } from './_dashboard-client.js';
 import { DashboardBody } from './_dashboard-body.js';
+import type { DashboardAlerts } from './_alerts-panel.js';
 import { getTranslations } from 'next-intl/server';
 import { cookies } from 'next/headers';
 
@@ -64,7 +65,7 @@ export default async function DashboardOverviewPage() {
   let statsError = false;
   let activity: ActivityItem[] = [];
 
-  const [statsResult, activityResult] = await Promise.allSettled([
+  const [statsResult, activityResult, alertsResult] = await Promise.allSettled([
     serverFetch(
       `/api/v1/dashboard/stats?tenantId=${tenantId}`,
       {
@@ -91,6 +92,10 @@ export default async function DashboardOverviewPage() {
         if (Array.isArray(data)) return data;
         return (data as { activities?: ActivityItem[] }).activities ?? [];
       }),
+    serverFetch('/api/v1/dashboard/alerts', { cache: 'no-store', headers: authHeaders }).then((r) => {
+      if (!r.ok) throw new Error(`alerts ${r.status}`);
+      return r.json() as Promise<DashboardAlerts>;
+    }),
   ]);
 
   if (statsResult.status === 'fulfilled') {
@@ -119,6 +124,7 @@ export default async function DashboardOverviewPage() {
         statsError={statsError}
         activityError={activityResult.status === 'rejected'}
         activity={activity}
+        alerts={alertsResult.status === 'fulfilled' ? alertsResult.value : null}
         todayLabel={new Date().toLocaleDateString('en-US', {
           weekday: 'long',
           year: 'numeric',

@@ -11,6 +11,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { AIInsightsWidget } from './_components.js';
+import { AlertsPanel, type DashboardAlerts } from './_alerts-panel.js';
 import { DashboardRealtimeRefresh } from './_realtime-refresh.js';
 import { useDashboardCurrency } from './_dashboard-client.js';
 
@@ -112,6 +113,7 @@ export function DashboardBody({
   statsError,
   activityError,
   activity,
+  alerts,
   todayLabel,
   welcomeText,
   activeEmployeesLabel,
@@ -120,6 +122,8 @@ export function DashboardBody({
   statsError: boolean;
   activityError: boolean;
   activity: ActivityItem[];
+  /** Null when they could not be loaded. */
+  alerts: DashboardAlerts | null;
   todayLabel: string;
   welcomeText: string;
   activeEmployeesLabel: string;
@@ -211,6 +215,8 @@ export function DashboardBody({
           </div>
         </div>
       </div>
+
+      <AlertsPanel alerts={alerts} since={relativeTime} />
 
       {/* Main: KPIs + Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">

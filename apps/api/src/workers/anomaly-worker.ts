@@ -7,6 +7,8 @@ import type {
   AnomalyRecord,
   AnomalySummaryJob,
 } from '@veska/core';
+import { withActuals, type BudgetPeriod } from '../lib/budget-actuals.js';
+import { OVERDUE, OWED } from '../lib/invoice-sql.js';
 
 // ──────────────────────────────────────────────────────────────
 // Anomaly detection worker
@@ -26,35 +28,184 @@ interface TenantRow {
   id: string;
 }
 
-interface BudgetOverrunRow {
-  tenantId: string;
+interface BudgetLineRow extends BudgetPeriod {
   lineItemId: string;
+  budgetId: string;
   budgetName: string;
-  categoryName: string | null;
+  currency: string;
+  category: string;
+  entityType: string;
   plannedAmount: string;
-  actualAmount: string;
 }
 
 interface SlaBreachRow {
-  tenantId: string;
   ticketId: string;
-  subject: string | null;
+  number: string;
+  title: string;
   priority: string;
+  slaHours: number;
   createdAt: string;
 }
 
 interface OverdueInvoiceRow {
-  tenantId: string;
   invoiceId: string;
+  number: string | null;
   dueDate: string;
-  amount: string | null;
+  amount: string;
+  currency: string;
 }
 
 interface ExpiringContractRow {
-  tenantId: string;
   contractId: string;
-  title: string | null;
+  title: string;
   endDate: string;
+}
+
+type Check = (db: Database, tenantId: string) => Promise<AnomalyRecord[]>;
+
+/** Spending more than 10% over plan. Invoice lines are income, so going over plan there is good news. */
+const budgetOverruns: Check = async (db, tenantId) => {
+  const result = await db.execute(sql`
+    SELECT
+      bli.id AS "lineItemId", bli.category, bli."entityType", bli."plannedAmount",
+      b.id AS "budgetId", b.name AS "budgetName", b.currency,
+      b."fiscalYear", b.period, b.quarter, b.month
+    FROM "budgetLineItems" bli
+    JOIN "budgets" b ON b.id = bli."budgetId" AND b."tenantId" = bli."tenantId"
+    WHERE b."tenantId" = ${tenantId}
+      AND b.status IN ('approved', 'active')
+      AND bli."entityType" IS NOT NULL
+      AND bli."entityType" NOT IN ('', 'Invoice')
+    ORDER BY b.id, bli."sortOrder"
+  `);
+
+  const budgets = new Map<string, BudgetLineRow[]>();
+  for (const line of result.rows as unknown as BudgetLineRow[]) {
+    budgets.set(line.budgetId, [...(budgets.get(line.budgetId) ?? []), line]);
+  }
+
+  const anomalies: AnomalyRecord[] = [];
+  for (const lines of budgets.values()) {
+    for (const line of await withActuals(db, tenantId, lines[0]!, lines)) {
+      const planned = Number(line.plannedAmount);
+      const actual = line.actualAmount;
+      if (actual <= planned * 1.1) continue;
+      const overPct = planned > 0 ? Math.round(((actual - planned) / planned) * 100) : null;
+      const over = overPct === null ? 'has spending but nothing planned' : `is ${overPct}% over plan`;
+      anomalies.push({
+        type: 'budget_overrun',
+        description: `Budget "${line.budgetName}" line "${line.category}" ${over} (actual: ${actual.toFixed(2)} ${line.currency}, planned: ${planned.toFixed(2)} ${line.currency})`,
+        entityId: line.lineItemId,
+        metadata: {
+          budgetId: line.budgetId,
+          budgetName: line.budgetName,
+          plannedAmount: planned,
+          actualAmount: actual,
+          currency: line.currency,
+          overPct,
+        },
+      });
+    }
+  }
+  return anomalies;
+};
+
+/** High and critical tickets past their own SLA, by the rule the service desk uses. */
+const slaBreaches: Check = async (db, tenantId) => {
+  const result = await db.execute(sql`
+    SELECT id AS "ticketId", number, title, priority, "slaHours",
+      to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI "UTC"') AS "createdAt"
+    FROM "serviceTickets"
+    WHERE "tenantId" = ${tenantId}
+      AND status IN ('open', 'in-progress')
+      AND priority IN ('high', 'critical')
+      AND "createdAt" + ("slaHours" || ' hours')::interval < now()
+    ORDER BY "serviceTickets"."createdAt"
+  `);
+  return (result.rows as unknown as SlaBreachRow[]).map((row) => ({
+    type: 'sla_breach',
+    description: `Service ticket ${row.number} "${row.title}" (priority: ${row.priority}) has been open since ${row.createdAt}, past its ${row.slaHours} hour target`,
+    entityId: row.ticketId,
+    metadata: { priority: row.priority, createdAt: row.createdAt, slaHours: row.slaHours },
+  }));
+};
+
+const overdueInvoices: Check = async (db, tenantId) => {
+  const result = await db.execute(sql`
+    SELECT
+      id AS "invoiceId",
+      COALESCE(data->>'number', data->>'invoiceNumber') AS number,
+      "veskaDay"(data->>'due_date', data->>'dueDate')::text AS "dueDate",
+      ROUND(${OWED}, 2) AS amount,
+      COALESCE(data->>'currency', 'USD') AS currency
+    FROM "entityRecords"
+    WHERE "tenantId" = ${tenantId}
+      AND "entityType" = 'Invoice'
+      AND "deletedAt" IS NULL
+      AND ${OVERDUE}
+    ORDER BY 3
+  `);
+  return (result.rows as unknown as OverdueInvoiceRow[]).map((row) => ({
+    type: 'overdue_invoice',
+    description: `Invoice ${row.number ?? row.invoiceId} was due on ${row.dueDate} and remains unpaid (owed: ${row.amount} ${row.currency})`,
+    entityId: row.invoiceId,
+    metadata: { dueDate: row.dueDate, amount: row.amount, currency: row.currency },
+  }));
+};
+
+/** Active contracts that end within 30 days, today included. */
+const expiringContracts: Check = async (db, tenantId) => {
+  const result = await db.execute(sql`
+    SELECT id AS "contractId", title, "endDate"::text AS "endDate"
+    FROM "contracts"
+    WHERE "tenantId" = ${tenantId}
+      AND status = 'active'
+      AND "endDate" BETWEEN CURRENT_DATE AND CURRENT_DATE + 30
+    ORDER BY contracts."endDate"
+  `);
+  return (result.rows as unknown as ExpiringContractRow[]).map((row) => ({
+    type: 'expiring_contract',
+    description: `Contract "${row.title}" expires on ${row.endDate}`,
+    entityId: row.contractId,
+    metadata: { title: row.title, endDate: row.endDate },
+  }));
+};
+
+const CHECKS = { budgetOverruns, slaBreaches, overdueInvoices, expiringContracts };
+
+/**
+ * Look for anomalies in every tenant and queue a summary for each that has some.
+ * A check that fails is skipped, so it costs neither the tenant's other findings nor the other
+ * tenants. The scan still ends in an error then, so the queue shows the job as failed.
+ */
+export async function scanAnomalies(db: Database, queueService: Pick<QueueService, 'enqueue'>): Promise<void> {
+  const tenants = await db.execute(sql`SELECT id FROM "tenants" WHERE "deletedAt" IS NULL`);
+  const failures: string[] = [];
+
+  const attempt = async <T>(what: string, tenantId: string, run: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await run();
+    } catch (err) {
+      console.error(`[AnomalyWorker] ${what} failed for tenant ${tenantId}:`, err);
+      failures.push(`${what} (tenant ${tenantId})`);
+      return undefined;
+    }
+  };
+
+  for (const { id: tenantId } of tenants.rows as unknown as TenantRow[]) {
+    const anomalies: AnomalyRecord[] = [];
+    for (const [name, check] of Object.entries(CHECKS)) {
+      anomalies.push(...((await attempt(name, tenantId, () => check(db, tenantId))) ?? []));
+    }
+    if (anomalies.length > 0) {
+      await attempt('enqueue', tenantId, async () => {
+        await queueService.enqueue('ai.anomaly_summary', { tenantId, anomalies });
+        console.log(`[AnomalyWorker] Queued summary for tenant ${tenantId} with ${anomalies.length} anomalies`);
+      });
+    }
+  }
+
+  if (failures.length > 0) throw new Error(`Anomaly scan was incomplete: ${failures.join(', ')}`);
 }
 
 export function registerAnomalyWorker(
@@ -100,123 +251,7 @@ export function registerAnomalyWorker(
 
       console.log('[AnomalyWorker] Running anomaly scan…');
 
-      // Fetch all tenant IDs
-      const tenantsResult = await db.execute(sql`
-        SELECT DISTINCT id FROM tenants WHERE "deletedAt" IS NULL
-      `);
-
-      const tenants = tenantsResult.rows as unknown as TenantRow[];
-
-      for (const tenant of tenants) {
-        const tenantId = tenant.id;
-        const anomalies: AnomalyRecord[] = [];
-
-        // 1. Budget overruns: actualAmount > plannedAmount * 1.1
-        const budgetOverrunResult = await db.execute(sql`
-          SELECT
-            b."tenantId",
-            bli.id AS "lineItemId",
-            b.name AS "budgetName",
-            bli.category AS "categoryName",
-            bli."plannedAmount",
-            bli."actualAmount"
-          FROM "budgetLineItems" bli
-          JOIN budgets b ON b.id = bli."budgetId"
-          WHERE b."tenantId" = ${tenantId}
-            AND bli."actualAmount" > bli."plannedAmount" * 1.1
-        `);
-
-        for (const row of budgetOverrunResult.rows as unknown as BudgetOverrunRow[]) {
-          const overPct = Math.round(
-            ((Number(row.actualAmount) - Number(row.plannedAmount)) / Number(row.plannedAmount)) * 100,
-          );
-          anomalies.push({
-            type: 'budget_overrun',
-            description: `Budget "${row.budgetName}" line "${row.categoryName ?? row.lineItemId}" is ${overPct}% over plan (actual: ${row.actualAmount}, planned: ${row.plannedAmount})`,
-            entityId: row.lineItemId,
-            metadata: {
-              budgetName: row.budgetName,
-              plannedAmount: row.plannedAmount,
-              actualAmount: row.actualAmount,
-              overPct,
-            },
-          });
-        }
-
-        // 2. SLA breaches: high/critical tickets open > 48 hours
-        const slaBreachResult = await db.execute(sql`
-          SELECT
-            "tenantId",
-            id AS "ticketId",
-            subject,
-            priority,
-            "createdAt"
-          FROM "serviceTickets"
-          WHERE "tenantId" = ${tenantId}
-            AND status NOT IN ('resolved', 'closed')
-            AND "createdAt" < NOW() - INTERVAL '48 hours'
-            AND priority IN ('high', 'critical')
-        `);
-
-        for (const row of slaBreachResult.rows as unknown as SlaBreachRow[]) {
-          anomalies.push({
-            type: 'sla_breach',
-            description: `Service ticket "${row.subject ?? row.ticketId}" (priority: ${row.priority}) has been open since ${row.createdAt} without resolution`,
-            entityId: row.ticketId,
-            metadata: { priority: row.priority, createdAt: row.createdAt },
-          });
-        }
-
-        // 3. Overdue invoices
-        const overdueInvoiceResult = await db.execute(sql`
-          SELECT
-            "tenantId",
-            id AS "invoiceId",
-            data->>'dueDate' AS "dueDate",
-            data->>'amount' AS amount
-          FROM "entityRecords"
-          WHERE "tenantId" = ${tenantId}
-            AND "entityType" = 'Invoice'
-            AND (data->>'dueDate')::date < CURRENT_DATE
-            AND data->>'status' NOT IN ('paid', 'cancelled')
-        `);
-
-        for (const row of overdueInvoiceResult.rows as unknown as OverdueInvoiceRow[]) {
-          anomalies.push({
-            type: 'overdue_invoice',
-            description: `Invoice ${row.invoiceId} was due on ${row.dueDate} and remains unpaid${row.amount ? ` (amount: ${row.amount})` : ''}`,
-            entityId: row.invoiceId,
-            metadata: { dueDate: row.dueDate, amount: row.amount },
-          });
-        }
-
-        // 4. Expiring contracts within 30 days
-        const expiringContractResult = await db.execute(sql`
-          SELECT
-            "tenantId",
-            id AS "contractId",
-            title,
-            "endDate"
-          FROM contracts
-          WHERE "tenantId" = ${tenantId}
-            AND "endDate" BETWEEN NOW() AND NOW() + INTERVAL '30 days'
-            AND status = 'active'
-        `);
-
-        for (const row of expiringContractResult.rows as unknown as ExpiringContractRow[]) {
-          anomalies.push({
-            type: 'expiring_contract',
-            description: `Contract "${row.title ?? row.contractId}" expires on ${row.endDate}`,
-            entityId: row.contractId,
-            metadata: { title: row.title, endDate: row.endDate },
-          });
-        }
-
-        if (anomalies.length > 0) {
-          await queueService.enqueue('ai.anomaly_summary', { tenantId, anomalies });
-          console.log(`[AnomalyWorker] Queued summary for tenant ${tenantId} with ${anomalies.length} anomalies`);
-        }
-      }
+      await scanAnomalies(db, queueService);
     },
     2,
   );
@@ -234,7 +269,8 @@ export function registerAnomalyWorker(
 
       const userMessage = `Anomalies detected for this business:\n${anomalies.map((a: AnomalyRecord, i: number) => `${i + 1}. [${a.type}] ${a.description}`).join('\n')}\n\nProvide a 2-3 sentence summary.`;
 
-      let summary = 'Anomaly detection completed but summary generation failed.';
+      // Without a summary the alert still lists what was found.
+      let summary: string | null = null;
 
       try {
         const result = await llm.complete({

@@ -4,47 +4,11 @@ import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import { sharedDb } from '../shared.js';
 import type { TenantContext } from '../middleware/tenant-context.js';
-import { DAY, ISSUED, TOTAL, usdConverter } from '../lib/invoice-sql.js';
-import { getExchangeRates } from '../services/exchange-rates.service.js';
+import { totalIn, withActuals, type BudgetPeriod } from '../lib/budget-actuals.js';
+import { DAY, ISSUED, TOTAL } from '../lib/invoice-sql.js';
 import { handleRouteError } from '../lib/api-error.js';
 
 export const budgetsRouter = new Hono<{ Variables: TenantContext }>();
-
-// ── Helpers ────────────────────────────────────────────────────
-
-/** Compute the inclusive [startDate, endDate] for a budget's period. */
-function budgetDateRange(
-  fiscalYear: number,
-  period: string,
-  quarter: number | null,
-  month: number | null,
-): { startDate: string; endDate: string } {
-  if (period === 'monthly' && month != null) {
-    const start = new Date(Date.UTC(fiscalYear, month - 1, 1));
-    const end = new Date(Date.UTC(fiscalYear, month, 0)); // last day of month
-    return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
-  }
-  if (period === 'quarterly' && quarter != null) {
-    const startMonth = (quarter - 1) * 3; // 0-indexed
-    const start = new Date(Date.UTC(fiscalYear, startMonth, 1));
-    const end = new Date(Date.UTC(fiscalYear, startMonth + 3, 0));
-    return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
-  }
-  // annual (default)
-  return {
-    startDate: `${fiscalYear}-01-01`,
-    endDate: `${fiscalYear}-12-31`,
-  };
-}
-
-/** Amounts are recorded in many currencies; a budget is compared in its own. */
-async function totalIn(currency: string) {
-  const usd = await usdConverter();
-  const rate = (await getExchangeRates())[currency] ?? 1;
-  return sql`(${usd(TOTAL)} * ${rate}::numeric)`;
-}
-
-const EXPENSE_CATEGORIES = new Set(['travel', 'meals', 'equipment', 'software', 'office', 'other']);
 
 // ── Budget summary (must be before /:id) ─────────────────────
 
@@ -448,21 +412,7 @@ budgetsRouter.get('/:id/actuals', async (c) => {
     `);
     if (!budgetResult.rows[0]) return c.json({ error: 'Not found' }, 404);
 
-    const budget = budgetResult.rows[0] as {
-      fiscalYear: number;
-      period: string;
-      quarter: number | null;
-      month: number | null;
-      currency?: string;
-    };
-    const amount = await totalIn(budget.currency ?? 'USD');
-
-    const { startDate, endDate } = budgetDateRange(
-      budget.fiscalYear,
-      budget.period,
-      budget.quarter,
-      budget.month,
-    );
+    const budget = budgetResult.rows[0] as unknown as BudgetPeriod;
 
     const lineItemsResult = await sharedDb.execute(sql`
       SELECT * FROM "budgetLineItems"
@@ -477,48 +427,21 @@ budgetsRouter.get('/:id/actuals', async (c) => {
       entityType: string | null;
     }>;
 
-    // Fetch actuals for each line item that has an entityType
-    const enriched = await Promise.all(
-      lineItems.map(async (item) => {
-        let actualAmount = 0;
+    const enriched = (await withActuals(sharedDb, tenantId, budget, lineItems)).map((item) => {
+      const plannedAmount = Number(item.plannedAmount);
+      const variance = plannedAmount - item.actualAmount;
+      const variancePct = plannedAmount !== 0 ? Number(((variance / plannedAmount) * 100).toFixed(1)) : null;
 
-        if (item.entityType) {
-          // A line named after an expense category counts that category, so two lines do not count the same expense.
-          const category = item.category.trim().toLowerCase();
-          const ofCategory =
-            item.entityType === 'Expense' && EXPENSE_CATEGORIES.has(category)
-              ? sql`AND data->>'category' = ${category}`
-              : sql``;
-          const actualsResult = await sharedDb.execute(sql`
-            SELECT ROUND(COALESCE(SUM(${amount}), 0), 2) AS total
-            FROM "entityRecords"
-            WHERE "tenantId" = ${tenantId}
-              AND "entityType" = ${item.entityType}
-              ${ofCategory}
-              AND COALESCE(data->>'status', '') NOT IN ('rejected', 'cancelled')
-              AND ("entityType" <> 'Invoice' OR ${ISSUED})
-              AND ${DAY} >= ${startDate}::date
-              AND ${DAY} <= ${endDate}::date
-              AND "deletedAt" IS NULL
-          `);
-          actualAmount = Number((actualsResult.rows[0] as { total: string })?.total ?? 0);
-        }
-
-        const plannedAmount = Number(item.plannedAmount);
-        const variance = plannedAmount - actualAmount;
-        const variancePct = plannedAmount !== 0 ? ((variance / plannedAmount) * 100).toFixed(1) : null;
-
-        return {
-          id: item.id,
-          category: item.category,
-          plannedAmount,
-          actualAmount,
-          variance,
-          variancePct: variancePct !== null ? Number(variancePct) : null,
-          entityType: item.entityType,
-        };
-      }),
-    );
+      return {
+        id: item.id,
+        category: item.category,
+        plannedAmount,
+        actualAmount: item.actualAmount,
+        variance,
+        variancePct,
+        entityType: item.entityType,
+      };
+    });
 
     const totalPlanned = enriched.reduce((s, r) => s + r.plannedAmount, 0);
     const totalActual = enriched.reduce((s, r) => s + r.actualAmount, 0);
