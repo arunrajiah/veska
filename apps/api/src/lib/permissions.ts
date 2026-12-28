@@ -81,6 +81,11 @@ export const ROUTE_POLICY: Rule[] = [
   // Mail and calendar sign-in, used by the two pages above.
   { prefix: '/connections', write: 'crm:write' },
   { prefix: '/crm-quota', write: 'crm:write' },
+  // Transcripts and recordings are only for people who work with customers.
+  { prefix: '/crm-calls', read: 'crm:write', write: 'crm:write' },
+  { prefix: '/crm-calls/settings', read: 'crm:write', write: 'settings:write' },
+  { prefix: '/crm-chat', read: 'crm:write', write: 'crm:write' },
+  { prefix: '/crm-chat/widgets', read: 'crm:write', write: 'settings:write' },
   { prefix: '/support', write: 'support:write' },
   { prefix: '/inventory', write: 'inventory:write' },
   { prefix: '/sales', write: 'orders:write' },

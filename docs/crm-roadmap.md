@@ -145,6 +145,25 @@ Migration `0042_bank_connections.sql`. UI: **Finance > Bank**, **CRM > Scheduler
 
 **Google and Microsoft sign-in** (`/api/v1/connections`) for mailboxes and calendars. Tokens are stored encrypted. Setup is in SELF_HOSTING.md. Tested with stand-ins for both services, not yet with real accounts.
 
+## Shipped: calling and website chat
+
+Migration `0043_calls_chat.sql`. UI: **CRM > Calls**, **CRM > Website chat**, and a Call button on contacts and deals.
+
+**Calling** (`/api/v1/crm-calls`, webhooks at `/hooks/voice/:key`), through the company's own Twilio number.
+
+- Click to call rings the member's own phone first, then connects the contact. The member presses a key, so a mailbox never counts as an answer.
+- Incoming calls go to the owner of the contact, or to a fallback phone, then to voicemail. A missed call creates a task, a notification and the workflow event `call_missed`.
+- Every call lands on the timeline. Recording is off by default and announced to the other person.
+- With a speech-to-text service set up, recordings and voicemails become a transcript, a summary and follow-up tasks.
+
+**Website chat** (`/api/v1/crm-chat`, public `/chat/:key`). One line of code adds it to any website.
+
+- The AI answers only from the text and the article categories chosen for it. It cannot see CRM data, and links it makes up are removed.
+- An email address or phone number typed by the visitor creates a lead, or links the chat to an existing contact without changing it. Workflow event: `chat_lead`.
+- It hands over to the team when asked, when the AI is unavailable, or when the daily limit is reached. Replies also go by email when the visitor has left.
+
+Tested with stand-ins for Twilio, the transcription service and the AI model, not yet with real calls.
+
 ## Platform core (repaired 2026-12-28)
 
 - **Accounts**: first admin screen, invitations, password reset, working sign-out, and expired sessions return to the login page.
@@ -159,10 +178,10 @@ Migration `0042_bank_connections.sql`. UI: **Finance > Bank**, **CRM > Scheduler
 
 ## Remaining platform gaps
 
-1. **Plugins and sign-in against live accounts.** The plugins and the Google and Microsoft sign-in are tested with stand-ins for the other services. Try each one with a real test account before relying on it.
+1. **Plugins, sign-in and calling against live accounts.** The plugins, the Google and Microsoft sign-in and calling through Twilio are tested with stand-ins for the other services. Try each one with a real test account before relying on it.
 2. **Direct bank connections.** Statements are imported as files. Fetching them from the bank needs a paid provider.
 3. **Marketplace app.** `apps/marketplace` still shows sample listings.
 
 ## Next CRM features
 
-1. **Calling**: click to call, call logging and recording transcripts through a telephony plugin (meeting-notes extraction already handles the transcript).
+1. **Calls in the browser**: talk through the computer instead of a phone, and call queues for teams.

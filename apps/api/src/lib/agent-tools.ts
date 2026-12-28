@@ -117,6 +117,20 @@ export const AGENT_TOOLS: AgentTool[] = [
     call: (i) => ({ method: 'GET', path: '/crm-intel/deals/health', query: pick(i, 'ownerId') }),
   },
   {
+    name: 'list_calls',
+    description: 'Phone calls, newest first, with outcome and summary. Optionally for one contact, or only missed ones.',
+    properties: { contactId: text, missed: { type: 'boolean' }, limit },
+    route: ['GET', '/crm-calls'],
+    call: (i) => ({ method: 'GET', path: '/crm-calls', query: { ...pick(i, 'contactId'), ...(i['missed'] === true ? { missed: 'true' } : {}), limit: i['limit'] ?? 10 } }),
+  },
+  {
+    name: 'list_website_chats',
+    description: 'Conversations from the website chat. Status waiting means that a visitor waits for a person.',
+    properties: { status: { type: 'string', enum: ['ai', 'waiting', 'human', 'closed'] }, limit },
+    route: ['GET', '/crm-chat/sessions'],
+    call: (i) => ({ method: 'GET', path: '/crm-chat/sessions', query: { ...pick(i, 'status'), limit: i['limit'] ?? 10 } }),
+  },
+  {
     name: 'list_quotes',
     description: 'Quotes, optionally for one deal or in one status (draft, sent, accepted, declined).',
     properties: { dealId: text, status: text },
@@ -388,6 +402,15 @@ export const AGENT_TOOLS: AgentTool[] = [
     route: ['PATCH', '/finance/invoices/x/send'],
     call: (i) => ({ method: 'PATCH', path: `/finance/invoices/${id(i['invoiceId'])}/send`, body: {} }),
     confirm: (i) => `Send invoice ${String(i['invoiceId'])} to the customer`,
+  },
+  {
+    name: 'call_contact',
+    description: "Start a phone call: rings the user's own phone, then connects the contact.",
+    properties: { contactId: text, dealId: text },
+    required: ['contactId'],
+    route: ['POST', '/crm-calls'],
+    call: (i) => ({ method: 'POST', path: '/crm-calls', body: pick(i, 'contactId', 'dealId') }),
+    confirm: () => 'Ring your phone now and connect this contact',
   },
   {
     name: 'accept_bank_matches',

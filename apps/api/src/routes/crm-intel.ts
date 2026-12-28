@@ -329,6 +329,10 @@ crmIntelRouter.post('/contacts/merge', async (c) => {
         WHERE "tenantId" = ${tenantId} AND "contactId" IN (SELECT jsonb_array_elements_text(${dupJson}::jsonb))`);
       await t.execute(sql`UPDATE "crmActivities" SET "contactId" = ${primaryId}
         WHERE "tenantId" = ${tenantId} AND "contactId" IN (SELECT jsonb_array_elements_text(${dupJson}::jsonb))`);
+      await t.execute(sql`UPDATE "crmCalls" SET "contactId" = ${primaryId}
+        WHERE "tenantId" = ${tenantId} AND "contactId" IN (SELECT jsonb_array_elements_text(${dupJson}::jsonb))`);
+      await t.execute(sql`UPDATE "chatSessions" SET "contactId" = ${primaryId}
+        WHERE "tenantId" = ${tenantId} AND "contactId" IN (SELECT jsonb_array_elements_text(${dupJson}::jsonb))`);
       const upd = await t.execute(sql`
         UPDATE "crmContacts" SET
           email = ${m.email ?? null}, phone = ${m.phone ?? null}, company = ${m.company ?? null},

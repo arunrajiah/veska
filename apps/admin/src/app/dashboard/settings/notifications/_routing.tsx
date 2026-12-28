@@ -13,6 +13,8 @@ const EVENTS = [
   { key: 'so.won', label: 'Deal won → Sales Order created' },
   { key: 'grn.posted', label: 'GRN posted' },
   { key: 'user.invited', label: 'User invited' },
+  { key: 'crm.missed_call', label: 'Missed call' },
+  { key: 'crm.chat_waiting', label: 'Website visitor wants a person' },
 ];
 
 type Channel = {

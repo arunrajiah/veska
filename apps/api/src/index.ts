@@ -101,6 +101,8 @@ import { registerSequenceWorker } from './workers/sequence-worker.js';
 import { crmSequencesRouter } from './routes/crm-sequences.js';
 import { crmAiRouter } from './routes/crm-ai.js';
 import { connectionsRouter } from './routes/connections.js';
+import { crmCallsRouter, voiceHooksRouter } from './routes/crm-calls.js';
+import { crmChatRouter, publicChatRouter } from './routes/crm-chat.js';
 import { crmMailboxRouter } from './routes/crm-mailbox.js';
 import { crmQuotaRouter } from './routes/crm-quota.js';
 import { crmQuotesRouter, publicQuotesRouter } from './routes/crm-quotes.js';
@@ -128,6 +130,12 @@ app.use('/forms/*', async (c, next) => {
   c.res.headers.set('Content-Security-Policy', "frame-ancestors *");
   c.res.headers.set('Access-Control-Allow-Origin', '*');
   c.res.headers.delete('Access-Control-Allow-Credentials');
+});
+// The website chat is a script and a frame on the company's own site. Which sites may show it is set by its router.
+app.use('/chat/*', async (c, next) => {
+  await next();
+  c.res.headers.delete('X-Frame-Options');
+  c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
 });
 app.use('*', secureHeaders());
 
@@ -183,6 +191,10 @@ app.route('/forms/q', publicQuotesRouter);
 app.route('/forms/book', publicBookingRouter);
 app.route('/forms', publicFormsRouter);
 
+// Website chat: the script and window for a company's own site. Sending has a stricter limit in the router.
+app.use('/chat/*', inMemoryRateLimit({ windowMs: 60_000, max: 120 }));
+app.route('/chat', publicChatRouter);
+
 // Email open/click tracking. Higher limit: mail-client image proxies fetch in bursts.
 app.use('/track/*', inMemoryRateLimit({ windowMs: 60_000, max: 600 }));
 app.route('/track', trackingRouter);
@@ -190,6 +202,7 @@ app.route('/track', trackingRouter);
 // Chat channel webhooks: one secret address per connection, checked against the provider's signature.
 app.use('/hooks/*', inMemoryRateLimit({ windowMs: 60_000, max: 600 }));
 app.route('/hooks/channels', channelHooksRouter);
+app.route('/hooks/voice', voiceHooksRouter);
 app.route('/hooks/plugins', pluginHooksRouter);
 app.route('/hooks/workflows', workflowHooksRouter);
 
@@ -242,6 +255,8 @@ api.route('/crm-scheduler', crmSchedulerRouter);
 api.route('/crm-ai', crmAiRouter);
 api.route('/crm-mailbox', crmMailboxRouter);
 api.route('/connections', connectionsRouter);
+api.route('/crm-calls', crmCallsRouter);
+api.route('/crm-chat', crmChatRouter);
 api.route('/crm-quota', crmQuotaRouter);
 api.route('/payroll', payrollRouter);
 api.route('/payroll-runs', payrollRunsRouter);

@@ -65,6 +65,8 @@ import {
   Zap,
   Cpu,
   type LucideIcon,
+  MessagesSquare,
+  Phone,
   Landmark,
   Scale,
 } from 'lucide-react';
@@ -108,6 +110,8 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/dashboard/crm/quotes', icon: FileText, label: 'Quotes' },
       { href: '/dashboard/crm/scheduler', icon: CalendarClock, label: 'Scheduler' },
       { href: '/dashboard/crm/mailbox', icon: Inbox, label: 'Mailbox' },
+      { href: '/dashboard/crm/calls', icon: Phone, label: 'Calls' },
+      { href: '/dashboard/crm/chat', icon: MessagesSquare, label: 'Website chat' },
       { href: '/dashboard/crm/automation', icon: Workflow, label: 'Automation' },
       { href: '/dashboard/crm/leads', icon: Users, label: 'Leads' },
       { href: '/dashboard/crm/contacts', icon: Users, label: 'Contacts' },

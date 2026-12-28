@@ -200,6 +200,8 @@ const CRM_EVENTS = [
   ['quote_accepted', 'A quote is accepted'],
   ['quote_declined', 'A quote is declined'],
   ['meeting_booked', 'A meeting is booked'],
+  ['call_missed', 'A call is missed'],
+  ['chat_lead', 'A website visitor leaves contact details'],
 ] as const;
 
 const OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains'];

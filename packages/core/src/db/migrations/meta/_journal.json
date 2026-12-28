@@ -302,6 +302,13 @@
       "when": 1747000042000,
       "tag": "0042_bank_connections",
       "breakpoints": false
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1747000043000,
+      "tag": "0043_calls_chat",
+      "breakpoints": false
     }
   ]
 }

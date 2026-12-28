@@ -120,6 +120,24 @@ The redirect address for both is `<ADMIN_BASE_URL>/oauth/callback`. Restart the 
 
 Open **Finance > Bank**, add an account with its balance on the first day you want to import, and upload a CSV, OFX, QFX or CAMT.053 file. The opening balance is posted against Owner's equity if the books show something else for that day.
 
+## Calling
+
+Calls run through your own Twilio account, which charges for the number and for each minute.
+
+1. Buy a phone number with voice in Twilio, and make sure `API_PUBLIC_URL` is the public https address of the API.
+2. Open **CRM > Calls**, choose **Set up calling**, and enter the account SID, auth token and number.
+3. Each person saves their own phone number on the same page. The **Call** button on a contact or deal rings that phone first.
+
+Turning on incoming calls replaces the voice webhook that is set on the number in Twilio.
+
+Recording is off by default. When it is on, the other person hears a notice first. Many places require consent to record, so check the law where you and your customers are.
+
+For transcripts, summaries and follow-up tasks, set `TRANSCRIPTION_BASE_URL` to a service with the OpenAI `/audio/transcriptions` API, plus `TRANSCRIPTION_API_KEY` and `TRANSCRIPTION_MODEL` if it needs them. Recordings are sent to that service. A Whisper server on your own machine works too.
+
+## Website chat
+
+Open **CRM > Website chat > Setup**, describe what the AI may tell visitors, and paste the line of code into your website. It needs `API_PUBLIC_URL` too. Choose only knowledge base categories that the public may read. If your website sends a Content-Security-Policy header, allow the address of the API in `script-src` and `frame-src`. Chats of visitors who never leave contact details are deleted after 90 days without a message.
+
 ## Connecting chat channels
 
 Set `API_PUBLIC_URL`, then open **Channels > Chat channels**. Each channel shows its setup steps and its own webhook address.

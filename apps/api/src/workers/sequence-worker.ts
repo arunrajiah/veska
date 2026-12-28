@@ -2,6 +2,7 @@
 //  - crm.run_sequences    every 5 minutes: run due sales-sequence steps
 //  - crm.rescore_contacts daily: refresh lead scores so engagement decay shows up
 //  - crm.sync_mailboxes   every 5 minutes, on its own "crm-mail" queue so slow mail servers never delay sequences
+//  - crm.calls            every 5 minutes, also on "crm-mail": retry transcripts, end lost calls, forget old anonymous chats
 //  - crm.daily_digest     daily: pipeline digest to channels routed for 'crm.daily_digest'
 
 import type { Job, Queue } from 'bullmq';
@@ -12,6 +13,8 @@ import { scoreAndPersist } from '../routes/crm-intel.js';
 import { buildDigest } from '../lib/crm-ai.js';
 import { notifyEvent } from '../lib/notify.js';
 import { syncDueMailboxes } from '../lib/mailbox.js';
+import { closeLostCalls, transcribeWaiting } from '../lib/calls.js';
+import { forgetOldChats } from '../lib/chat.js';
 import { sharedDb } from '../shared.js';
 
 export const SEQUENCE_INTERVAL_MS = 5 * 60 * 1000;
@@ -31,6 +34,7 @@ export function registerSequenceWorker(queueService: QueueService): void {
       const mail: Queue | undefined =
         typeof svc.getQueue === 'function' ? (svc.getQueue('crm-mail') as Queue) : (svc.queues?.get('crm-mail') as Queue | undefined);
       await mail?.add('crm.sync_mailboxes', {}, { repeat: { every: SEQUENCE_INTERVAL_MS }, jobId: 'crm-mail-repeatable' });
+      await mail?.add('crm.calls', {}, { repeat: { every: SEQUENCE_INTERVAL_MS }, jobId: 'crm-calls-repeatable' });
     } catch (err) {
       console.warn('[SequenceWorker] Could not register repeatable job:', err);
     }
@@ -72,7 +76,13 @@ export function registerSequenceWorker(queueService: QueueService): void {
 
   queueService.registerWorker(
     'crm-mail',
-    async () => {
+    async (job: Job) => {
+      if (job.name === 'crm.calls') {
+        await closeLostCalls();
+        await transcribeWaiting();
+        await forgetOldChats();
+        return;
+      }
       const r = await syncDueMailboxes();
       if (r.logged || r.failed) console.info('[MailboxSync]', JSON.stringify(r));
     },
